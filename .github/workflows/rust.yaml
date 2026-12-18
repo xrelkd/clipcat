@@ -25,8 +25,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  SCCACHE_GHA_ENABLED: true
-  RUSTC_WRAPPER: "sccache"
+  RUSTC_WRAPPER: sccache
+  SCCACHE_CACHE_SIZE: 5G
+  CARGO_INCREMENTAL: "0"
 
 concurrency:
   group: rust-${{ github.ref }}
@@ -71,22 +72,26 @@ jobs:
 
       - uses: DeterminateSystems/magic-nix-cache-action@v15
 
-      - name: Pre Cache
-        run: |
-          rm -rf ~/.cargo/registry/index/ ~/.cargo/registry/cache/ ~/.cargo/git/db/ ./target/
-
-      - name: Cache
+      - name: Cache cargo
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ./target/
           key: ${{ runner.os }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
 
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure sccache
+        run: |
+          echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+
+      - name: Cache sccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-sccache-
 
       - name: Show cargo clippy version
         run: |
@@ -95,6 +100,11 @@ jobs:
       - name: Run cargo clippy
         run: |
           nix develop --command cargo clippy-all
+
+      - name: Show sccache stats
+        if: always()
+        run: |
+          nix develop --command sccache --show-stats || true
 
   test:
     name: Test
@@ -117,22 +127,27 @@ jobs:
 
       - uses: DeterminateSystems/magic-nix-cache-action@v15
 
-      - name: Pre Cache
-        run: |
-          rm -rf ~/.cargo/registry/index/ ~/.cargo/registry/cache/ ~/.cargo/git/db/ ./target/
-
-      - name: Cache
+      - name: Cache cargo
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ./target/
           key: ${{ runner.os }}-cargo-${{ matrix.mode }}-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
 
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure sccache
+        run: |
+          echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+
+      - name: Cache sccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-sccache-${{ matrix.mode }}-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-sccache-${{ matrix.mode }}-
+            ${{ runner.os }}-sccache-
 
       - name: Show cargo-nextest version
         run: |
@@ -141,6 +156,11 @@ jobs:
       - name: Test with cargo-nextest
         run: |
           nix develop --command cargo nextest-all ${{ matrix.mode == 'release' && '--release' || '' }}
+
+      - name: Show sccache stats
+        if: always()
+        run: |
+          nix develop --command sccache --show-stats || true
 
   test-macos:
     name: Test (macOS)
@@ -159,18 +179,27 @@ jobs:
       - name: Enable Nix cache
         uses: DeterminateSystems/magic-nix-cache-action@v15
 
-      - name: Cache
+      - name: Cache cargo
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ./target/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
 
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure sccache
+        run: |
+          echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+
+      - name: Cache sccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-sccache-
+            ${{ runner.os }}-sccache-
 
       - name: Show cargo-nextest version
         run: |
@@ -183,6 +212,11 @@ jobs:
       - name: Run doctests
         run: |
           nix develop --command cargo test --workspace --release --doc
+
+      - name: Show sccache stats
+        if: always()
+        run: |
+          nix develop --command sccache --show-stats || true
 
   doc:
     name: Doc
@@ -200,23 +234,32 @@ jobs:
 
       - uses: DeterminateSystems/magic-nix-cache-action@v15
 
-      - name: Pre Cache
-        run: |
-          rm -rf ~/.cargo/registry/index/ ~/.cargo/registry/cache/ ~/.cargo/git/db/ ./target/
-
-      - name: Cache
+      - name: Cache cargo
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ./target/
           key: ${{ runner.os }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
 
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure sccache
+        run: |
+          echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+
+      - name: Cache sccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-sccache-
 
       - name: Run cargo doc
         run: |
           nix develop --command cargo doc-all
+
+      - name: Show sccache stats
+        if: always()
+        run: |
+          nix develop --command sccache --show-stats || true
