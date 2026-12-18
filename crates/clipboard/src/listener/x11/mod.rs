@@ -180,10 +180,6 @@ fn build_thread(
         .expect("build thread for listening X11 clipboard")
 }
 
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "Reconnection contains many steps; refactoring would reduce readability"
-)]
 #[inline]
 fn try_reconnect(
     poll: &mio::Poll,

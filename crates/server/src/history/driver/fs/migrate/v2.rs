@@ -14,10 +14,6 @@ use crate::history::{
     error,
 };
 
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "Migration function contains many steps; refactoring would reduce readability"
-)]
 pub async fn migrate_to<P, Q, R>(
     file_path: P,
     header_file_path: Q,
