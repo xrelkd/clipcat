@@ -6,4 +6,7 @@ import "google/protobuf/empty.proto";
 
 service History {
   rpc Clear(google.protobuf.Empty) returns (google.protobuf.Empty);
+
+  // TODO: Deprecated in favor of Manager.Flush; remove in a future release.
+  rpc Flush(google.protobuf.Empty) returns (google.protobuf.Empty);
 }
