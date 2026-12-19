@@ -51,4 +51,4 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Typos
-        uses: crate-ci/typos@master
+        uses: crate-ci/typos@v1.53.0
