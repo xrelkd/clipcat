@@ -2,14 +2,14 @@ use std::path::PathBuf;
 
 use clipcat_base::ClipEntry;
 
-use crate::history::{Error, driver};
+use crate::history_repository::{Error, driver};
 
-pub(super) struct HistoryManagerState {
+pub(super) struct HistoryRepositoryState {
     file_path: PathBuf,
     driver: Box<dyn driver::Driver>,
 }
 
-impl HistoryManagerState {
+impl HistoryRepositoryState {
     pub(super) fn new(file_path: PathBuf, driver: Box<dyn driver::Driver>) -> Self {
         Self { file_path, driver }
     }

@@ -14,7 +14,10 @@ pub struct Toggle {
 }
 
 impl Toggle {
-    pub const fn new(is_watching: Arc<AtomicBool>, notification: notification::Notification) -> Self {
+    pub const fn new(
+        is_watching: Arc<AtomicBool>,
+        notification: notification::Notification,
+    ) -> Self {
         Self { is_watching, notification }
     }
 

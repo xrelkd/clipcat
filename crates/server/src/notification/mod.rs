@@ -1,8 +1,7 @@
 mod desktop;
-mod traits;
-
 #[cfg(test)]
 mod dummy;
+mod traits;
 
 use std::{path::Path, time::Duration};
 
@@ -81,7 +80,7 @@ impl NotificationWorker {
         match self {
             Self::Desktop(worker) => worker.serve(shutdown_signal).await,
             #[cfg(test)]
-            Self::Dummy(_worker) => {}
+            Self::Dummy(worker) => worker.serve(shutdown_signal).await,
         }
     }
 }
@@ -101,5 +100,15 @@ impl clipcat_clipboard::EventObserver for Notification {
                 self.on_wayland_connected(clipboard_kind, connection_info);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Notification;
+
+    #[test]
+    fn dummy_notification_can_be_constructed() {
+        let (_notification, _worker) = Notification::new_dummy();
     }
 }

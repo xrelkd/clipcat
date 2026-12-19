@@ -1,4 +1,5 @@
 pub mod backend;
+mod clipboard_history_store;
 pub mod config;
 mod coordinator;
 #[cfg(all(
@@ -13,8 +14,7 @@ mod coordinator;
 mod dbus;
 mod error;
 mod grpc;
-mod history;
-mod manager;
+mod history_repository;
 mod metrics;
 mod notification;
 mod snippets;
@@ -29,17 +29,17 @@ use snafu::ResultExt;
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
 
+use self::{
+    clipboard_history_store::ClipboardHistoryStore,
+    coordinator::Coordinator,
+    history_repository::HistoryRepository,
+    metrics::Metrics,
+    watcher::{ClipboardWatcher, ClipboardWatcherToggle, ClipboardWatcherWorker},
+};
 pub use self::{
     config::Config,
     error::{Error, Result},
     watcher::ClipboardWatcherOptions,
-};
-use self::{
-    coordinator::Coordinator,
-    history::HistoryManager,
-    manager::ClipboardManager,
-    metrics::Metrics,
-    watcher::{ClipboardWatcher, ClipboardWatcherToggle, ClipboardWatcherWorker},
 };
 use crate::snippets::SnippetWatcherEventReceiver;
 
@@ -84,29 +84,29 @@ pub async fn serve_with_shutdown(
     )
     .context(error::CreateClipboardBackendSnafu)?;
 
-    let (clipboard_coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker) = {
+    let (coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker) = {
         let ((snippets_watcher, snippet_event_receiver), snippets) =
             snippets::load_and_create_watcher(&snippets).await?;
         tracing::info!("History file path: `{path}`", path = history_file_path.display());
-        let history_manager = HistoryManager::new(&history_file_path)
+        let history_repository = HistoryRepository::new(&history_file_path)
             .await
-            .context(error::CreateHistoryManagerSnafu)?;
+            .context(error::CreateHistoryRepositorySnafu)?;
 
         let history_clips = if clear_history_on_start {
             tracing::info!(
                 "Clearing history at `{path}`",
-                path = history_manager.path().await.display()
+                path = history_repository.path().await.display()
             );
-            if let Err(err) = history_manager.clear().await {
+            if let Err(err) = history_repository.clear().await {
                 tracing::error!("Failed to clear clipboard history, error: {err}");
             }
             Vec::new()
         } else {
             tracing::info!(
                 "Load history from `{path}`",
-                path = history_manager.path().await.display()
+                path = history_repository.path().await.display()
             );
-            history_manager
+            history_repository
                 .load()
                 .await
                 .map_err(|err| {
@@ -128,29 +128,36 @@ pub async fn serve_with_shutdown(
             tracing::info!("{snippet_count} snippet(s) loaded");
         }
 
-        tracing::info!("Initialize ClipboardManager with capacity {max_history}");
-        let clipboard_manager = ClipboardManager::with_capacity(
+        tracing::info!("Initialize ClipboardHistoryStore with capacity {max_history}");
+        let clipboard_history_store = ClipboardHistoryStore::with_capacity(
             clipboard_backend.clone(),
             max_history,
             primary_threshold,
-            notification.clone(),
         );
+        let watcher_enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let watcher_toggle =
+            ClipboardWatcherToggle::new(watcher_enabled.clone(), notification.clone());
         let (clipboard_watcher, clipboard_watcher_worker) = ClipboardWatcher::new(
             clipboard_backend,
             watcher_opts.clone(),
             clip_filter,
+            watcher_enabled,
+        );
+        let coordinator = Coordinator::new(
+            clipboard_history_store,
+            history_repository,
+            clipboard_watcher,
+            watcher_toggle,
             notification.clone(),
         );
-        let clipboard_coordinator =
-            Coordinator::new(clipboard_manager, history_manager, clipboard_watcher);
 
-        tracing::info!("Import {clip_count} clip(s) into ClipboardManager");
-        clipboard_coordinator.import(&history_clips).await;
+        tracing::info!("Import {clip_count} clip(s) into ClipboardHistoryStore");
+        coordinator.import(&history_clips).await;
 
-        tracing::info!("Import {snippet_count} snippet(s) into ClipboardManager");
-        clipboard_coordinator.insert_snippets(&snippets).await;
+        tracing::info!("Import {snippet_count} snippet(s) into ClipboardHistoryStore");
+        coordinator.insert_snippets(&snippets).await;
 
-        (clipboard_coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker)
+        (coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker)
     };
 
     let lifecycle_manager = LifecycleManager::<Error>::new();
@@ -175,8 +182,8 @@ pub async fn serve_with_shutdown(
         let _handle = lifecycle_manager.spawn(
             "D-Bus",
             create_dbus_service_future(
-                clipboard_coordinator.watcher_toggle(),
-                clipboard_coordinator.clone(),
+                coordinator.watcher_toggle(),
+                coordinator.clone(),
                 dbus.identifier,
             ),
         );
@@ -191,8 +198,8 @@ pub async fn serve_with_shutdown(
             create_grpc_http_server_future(
                 grpc_listen_address,
                 grpc_access_token.clone(),
-                clipboard_coordinator.watcher_toggle(),
-                clipboard_coordinator.clone(),
+                coordinator.watcher_toggle(),
+                coordinator.clone(),
             ),
         );
     }
@@ -203,8 +210,8 @@ pub async fn serve_with_shutdown(
             create_grpc_local_socket_server_future(
                 grpc_local_socket,
                 grpc_access_token,
-                clipboard_coordinator.watcher_toggle(),
-                clipboard_coordinator.clone(),
+                coordinator.watcher_toggle(),
+                coordinator.clone(),
             ),
         );
     }
@@ -226,7 +233,7 @@ pub async fn serve_with_shutdown(
     let _handle = lifecycle_manager.spawn(
         "Clipboard worker",
         create_clipboard_worker_future(
-            clipboard_coordinator,
+            coordinator,
             synchronize_selection_with_clipboard,
             snippet_event_receiver,
             handle,

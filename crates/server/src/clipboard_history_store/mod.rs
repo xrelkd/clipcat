@@ -8,28 +8,22 @@ use snafu::ResultExt;
 use tokio::sync::{Mutex, broadcast};
 
 pub use self::error::Error;
-use self::state::ClipboardManagerState;
-use crate::{backend::ClipboardBackend, notification};
+use self::state::ClipStoreState;
+use crate::backend::ClipboardBackend;
 
 #[derive(Clone)]
-pub struct ClipboardManager {
-    state: Arc<Mutex<ClipboardManagerState>>,
+pub struct ClipboardHistoryStore {
+    state: Arc<Mutex<ClipStoreState>>,
 }
 
-impl ClipboardManager {
+impl ClipboardHistoryStore {
     pub fn with_capacity(
         backend: Arc<dyn ClipboardBackend>,
         capacity: usize,
         primary_threshold: time::Duration,
-        notification: notification::Notification,
     ) -> Self {
         Self {
-            state: Arc::new(Mutex::new(ClipboardManagerState::new(
-                backend,
-                capacity,
-                primary_threshold,
-                notification,
-            ))),
+            state: Arc::new(Mutex::new(ClipStoreState::new(backend, capacity, primary_threshold))),
         }
     }
 
@@ -38,16 +32,8 @@ impl ClipboardManager {
     }
 
     #[cfg(test)]
-    pub fn new(
-        backend: Arc<dyn ClipboardBackend>,
-        notification: notification::Notification,
-    ) -> Self {
-        Self::with_capacity(
-            backend,
-            state::DEFAULT_CAPACITY,
-            time::Duration::milliseconds(0),
-            notification,
-        )
+    pub fn new(backend: Arc<dyn ClipboardBackend>) -> Self {
+        Self::with_capacity(backend, state::DEFAULT_CAPACITY, time::Duration::milliseconds(0))
     }
 
     pub async fn capacity(&self) -> usize { self.state.lock().await.capacity() }
@@ -91,7 +77,11 @@ impl ClipboardManager {
         self.state.lock().await.replace(old_id, data, mime)
     }
 
-    pub async fn mark(&self, id: u64, clipboard_kind: ClipboardKind) -> Result<bool, Error> {
+    pub async fn mark(
+        &self,
+        id: u64,
+        clipboard_kind: ClipboardKind,
+    ) -> Result<Option<ClipEntry>, Error> {
         let (backend, clip) = {
             let mut state = self.state.lock().await;
             let clip = state.prepare_mark(id, clipboard_kind);
@@ -99,14 +89,14 @@ impl ClipboardManager {
         };
 
         let Some(clip) = clip else {
-            return Ok(false);
+            return Ok(None);
         };
 
         backend
             .store(clipboard_kind, clip.as_ref().clone())
             .await
             .context(error::StoreClipboardContentSnafu)?;
-        Ok(true)
+        Ok(Some(clip))
     }
 
     pub async fn is_snippet(&self, id: u64) -> bool { self.state.lock().await.is_snippet(id) }
@@ -119,9 +109,7 @@ mod tests {
     use clipcat_base::{ClipEntry, ClipboardKind};
     use tokio::sync::broadcast::error::TryRecvError;
 
-    use crate::{
-        backend::LocalClipboardBackend, manager::ClipboardManager, notification::Notification,
-    };
+    use crate::{backend::LocalClipboardBackend, clipboard_history_store::ClipboardHistoryStore};
 
     fn create_clips(n: usize) -> Vec<ClipEntry> {
         (0..n)
@@ -134,9 +122,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_construction() {
-        let (notification, _worker) = Notification::new_dummy();
         let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardManager::new(backend, notification.clone());
+        let mgr = ClipboardHistoryStore::new(backend);
         assert!(mgr.is_empty().await);
         assert_eq!(mgr.len().await, 0);
         assert_eq!(mgr.capacity().await, super::state::DEFAULT_CAPACITY);
@@ -145,12 +132,8 @@ mod tests {
 
         let cap = 20;
         let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardManager::with_capacity(
-            backend,
-            cap,
-            time::Duration::milliseconds(0),
-            notification,
-        );
+        let mgr =
+            ClipboardHistoryStore::with_capacity(backend, cap, time::Duration::milliseconds(0));
         assert!(mgr.is_empty().await);
         assert_eq!(mgr.len().await, 0);
         assert_eq!(mgr.capacity().await, cap);
@@ -161,14 +144,9 @@ mod tests {
     #[tokio::test]
     async fn test_capacity() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
         let cap = 10;
-        let mgr = ClipboardManager::with_capacity(
-            backend,
-            cap,
-            time::Duration::milliseconds(0),
-            notification,
-        );
+        let mgr =
+            ClipboardHistoryStore::with_capacity(backend, cap, time::Duration::milliseconds(0));
         assert_eq!(mgr.len().await, 0);
         assert_eq!(mgr.capacity().await, cap);
 
@@ -201,8 +179,7 @@ mod tests {
         let n = 20;
         let clips = create_clips(n);
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
-        let mgr = ClipboardManager::new(backend, notification);
+        let mgr = ClipboardHistoryStore::new(backend);
         for clip in &clips {
             let _ = mgr.insert(clip.clone()).await;
         }
@@ -222,13 +199,8 @@ mod tests {
         let n = 10;
         let mut clips = create_clips(n);
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
-        let mgr = ClipboardManager::with_capacity(
-            backend,
-            20,
-            time::Duration::milliseconds(0),
-            notification,
-        );
+        let mgr =
+            ClipboardHistoryStore::with_capacity(backend, 20, time::Duration::milliseconds(0));
 
         mgr.import(&clips).await;
         assert_eq!(mgr.len().await, n);
@@ -252,8 +224,7 @@ mod tests {
         let data2 = "АБВГД";
         let clip = ClipEntry::new(data1.as_bytes(), &MIME, ClipboardKind::Clipboard, None).unwrap();
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
-        let mgr = ClipboardManager::new(backend, notification);
+        let mgr = ClipboardHistoryStore::new(backend);
         let old_id = mgr.insert(clip).await;
         assert_eq!(mgr.len().await, 1);
 
@@ -270,8 +241,7 @@ mod tests {
     #[tokio::test]
     async fn test_remove() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
-        let mgr = ClipboardManager::new(backend, notification);
+        let mgr = ClipboardHistoryStore::new(backend);
         assert_eq!(mgr.len().await, 0);
         assert!(!mgr.remove(43).await);
 
@@ -294,10 +264,9 @@ mod tests {
     #[tokio::test]
     async fn test_clear() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
         let n = 20;
         let clips = create_clips(n);
-        let mgr = ClipboardManager::new(backend, notification);
+        let mgr = ClipboardHistoryStore::new(backend);
 
         mgr.import(&clips).await;
         assert!(!mgr.is_empty().await);
@@ -311,14 +280,9 @@ mod tests {
     #[tokio::test]
     async fn test_capacity_zero_disables_history() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
         let cap = 0;
-        let mgr = ClipboardManager::with_capacity(
-            backend,
-            cap,
-            time::Duration::milliseconds(0),
-            notification,
-        );
+        let mgr =
+            ClipboardHistoryStore::with_capacity(backend, cap, time::Duration::milliseconds(0));
         assert_eq!(mgr.capacity().await, cap);
 
         let clips = create_clips(5);
@@ -333,8 +297,7 @@ mod tests {
     #[tokio::test]
     async fn test_subscribe_receives_inserted_clips() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
-        let mgr = ClipboardManager::new(backend, notification);
+        let mgr = ClipboardHistoryStore::new(backend);
         let mut rx = mgr.subscribe().await;
 
         let clips = create_clips(3);
@@ -353,8 +316,7 @@ mod tests {
     #[tokio::test]
     async fn test_subscribe_no_subscriber_does_not_panic() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
-        let mgr = ClipboardManager::new(backend, notification);
+        let mgr = ClipboardHistoryStore::new(backend);
 
         for clip in create_clips(5) {
             let _ = mgr.insert(clip).await;
@@ -367,8 +329,7 @@ mod tests {
         const MIME: mime::Mime = mime::TEXT_PLAIN_UTF_8;
 
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
-        let mgr = ClipboardManager::new(backend, notification);
+        let mgr = ClipboardHistoryStore::new(backend);
         let old_id = mgr
             .insert(ClipEntry::new(b"original", &MIME, ClipboardKind::Clipboard, None).unwrap())
             .await;
@@ -386,12 +347,10 @@ mod tests {
     #[tokio::test]
     async fn test_subscribe_lagged_when_overrun() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let (notification, _worker) = Notification::new_dummy();
-        let mgr = ClipboardManager::with_capacity(
+        let mgr = ClipboardHistoryStore::with_capacity(
             backend,
             super::state::channel_capacity() * 2,
             time::Duration::milliseconds(0),
-            notification,
         );
         let mut rx = mgr.subscribe().await;
 

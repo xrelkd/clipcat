@@ -18,16 +18,11 @@ pub use self::{
     options::{Error as ClipboardWatcherOptionsError, Options as ClipboardWatcherOptions},
     toggle::Toggle as ClipboardWatcherToggle,
 };
-use crate::{
-    backend::{ClipboardBackend, Error as BackendError},
-    notification,
-};
+use crate::backend::{ClipboardBackend, Error as BackendError};
 
 #[derive(Clone)]
 pub struct ClipboardWatcher {
-    is_watching: Arc<AtomicBool>,
     clip_sender: broadcast::Sender<ClipEntry>,
-    notification: notification::Notification,
 }
 
 impl ClipboardWatcher {
@@ -35,15 +30,10 @@ impl ClipboardWatcher {
         backend: Arc<dyn ClipboardBackend>,
         opts: ClipboardWatcherOptions,
         clip_filter: Arc<ClipFilter>,
-        notification: notification::Notification,
+        is_watching: Arc<AtomicBool>,
     ) -> (Self, ClipboardWatcherWorker) {
         let (clip_sender, _event_receiver) = broadcast::channel(16);
-        let is_watching = Arc::new(AtomicBool::new(true));
-        let watcher = Self {
-            is_watching: is_watching.clone(),
-            clip_sender: clip_sender.clone(),
-            notification,
-        };
+        let watcher = Self { clip_sender: clip_sender.clone() };
         let worker =
             ClipboardWatcherWorker { backend, clip_sender, clip_filter, is_watching, opts };
         (watcher, worker)
@@ -51,11 +41,6 @@ impl ClipboardWatcher {
 
     #[inline]
     pub fn subscribe(&self) -> broadcast::Receiver<ClipEntry> { self.clip_sender.subscribe() }
-
-    #[inline]
-    pub fn get_toggle(&self) -> ClipboardWatcherToggle {
-        ClipboardWatcherToggle::new(self.is_watching.clone(), self.notification.clone())
-    }
 }
 
 pub struct Worker {

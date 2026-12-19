@@ -8,19 +8,22 @@ use sigfinn::{Handle, Shutdown};
 use tokio::sync::broadcast;
 
 use crate::{
+    clipboard_history_store::{ClipboardHistoryStore, Error as ManagerError},
     error::Error,
-    history::HistoryManager,
-    manager::{ClipboardManager, Error as ManagerError},
+    history_repository::HistoryRepository,
+    notification,
     snippets::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
     watcher::{ClipboardWatcher, ClipboardWatcherToggle},
 };
 
 #[derive(Clone)]
 pub struct Coordinator {
-    manager: ClipboardManager,
-    history: HistoryManager,
+    manager: ClipboardHistoryStore,
+    history: HistoryRepository,
     dirty: Arc<AtomicBool>,
     watcher: ClipboardWatcher,
+    watcher_toggle: ClipboardWatcherToggle,
+    notification: notification::Notification,
 }
 
 enum Event {
@@ -32,14 +35,23 @@ enum Event {
 
 impl Coordinator {
     pub fn new(
-        manager: ClipboardManager,
-        history: HistoryManager,
+        manager: ClipboardHistoryStore,
+        history: HistoryRepository,
         watcher: ClipboardWatcher,
+        watcher_toggle: ClipboardWatcherToggle,
+        notification: notification::Notification,
     ) -> Self {
-        Self { manager, history, dirty: Arc::new(AtomicBool::new(false)), watcher }
+        Self {
+            manager,
+            history,
+            dirty: Arc::new(AtomicBool::new(false)),
+            watcher,
+            watcher_toggle,
+            notification,
+        }
     }
 
-    pub fn watcher_toggle(&self) -> ClipboardWatcherToggle { self.watcher.get_toggle() }
+    pub fn watcher_toggle(&self) -> ClipboardWatcherToggle { self.watcher_toggle.clone() }
 
     pub async fn subscribe(&self) -> broadcast::Receiver<ClipEntry> {
         self.manager.subscribe().await
@@ -63,7 +75,8 @@ impl Coordinator {
 
     pub async fn len(&self) -> usize { self.manager.len().await }
 
-    pub async fn insert(&self, data: ClipEntry) -> Result<u64, crate::history::Error> {
+    pub async fn insert(&self, data: ClipEntry) -> Result<u64, crate::history_repository::Error> {
+        self.notify_inserted(&data);
         let id = self.manager.insert(data.clone()).await;
         if !self.manager.is_snippet(id).await {
             self.history.put(&data).await?;
@@ -93,9 +106,10 @@ impl Coordinator {
         removed
     }
 
-    pub async fn clear(&self) -> Result<(), crate::history::Error> {
+    pub async fn clear(&self) -> Result<(), crate::history_repository::Error> {
         self.manager.clear().await;
         self.history.clear().await?;
+        self.notification.on_history_cleared();
         self.dirty.store(false, Ordering::Release);
         Ok(())
     }
@@ -110,15 +124,16 @@ impl Coordinator {
 
     pub async fn mark(&self, id: u64, clipboard_kind: ClipboardKind) -> Result<bool, ManagerError> {
         let changed = self.manager.mark(id, clipboard_kind).await?;
-        if changed {
+        if changed.is_some() {
             self.dirty.store(true, Ordering::Release);
+            return Ok(true);
         }
-        Ok(changed)
+        Ok(false)
     }
 
     pub async fn remove_snippet(&self, id: u64) -> bool { self.manager.remove_snippet(id).await }
 
-    pub async fn flush_if_dirty(&self) -> Result<(), crate::history::Error> {
+    pub async fn flush_if_dirty(&self) -> Result<(), crate::history_repository::Error> {
         if !self.dirty.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
@@ -127,7 +142,7 @@ impl Coordinator {
         self.history.save_and_shrink_to(&clips, capacity).await
     }
 
-    pub async fn shutdown_flush(&self) -> Result<(), crate::history::Error> {
+    pub async fn shutdown_flush(&self) -> Result<(), crate::history_repository::Error> {
         let clips = self.manager.export(false).await;
         let capacity = self.manager.capacity().await;
         if self.dirty.swap(false, Ordering::AcqRel) {
@@ -141,6 +156,17 @@ impl Coordinator {
     }
 
     pub async fn history_path(&self) -> std::path::PathBuf { self.history.path().await }
+
+    fn notify_inserted(&self, entry: &ClipEntry) {
+        match entry.as_ref() {
+            clipcat_base::ClipboardContent::Image { width, height, bytes } => {
+                self.notification.on_image_fetched(bytes.len(), *width, *height);
+            }
+            clipcat_base::ClipboardContent::Plaintext(text) => {
+                self.notification.on_plaintext_fetched(text.chars().count());
+            }
+        }
+    }
 
     pub async fn run(
         &self,

@@ -7,11 +7,11 @@ use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardContent, ClipboardKind
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 
-use crate::{backend::ClipboardBackend, notification};
+use crate::backend::ClipboardBackend;
 
 const CLIP_EVENT_CHANNEL_CAPACITY: usize = 64;
 
-pub(super) struct ClipboardManagerState {
+pub(super) struct ClipStoreState {
     backend: Arc<dyn ClipboardBackend>,
 
     primary_threshold: time::Duration,
@@ -26,17 +26,14 @@ pub(super) struct ClipboardManagerState {
 
     snippet_ids: HashSet<u64>,
 
-    notification: notification::Notification,
-
     clip_sender: broadcast::Sender<ClipEntry>,
 }
 
-impl ClipboardManagerState {
+impl ClipStoreState {
     pub(super) fn new(
         backend: Arc<dyn ClipboardBackend>,
         capacity: usize,
         primary_threshold: time::Duration,
-        notification: notification::Notification,
     ) -> Self {
         let (clip_sender, _) = broadcast::channel(CLIP_EVENT_CHANNEL_CAPACITY);
         Self {
@@ -47,7 +44,6 @@ impl ClipboardManagerState {
             current_clips: [None; ClipboardKind::MAX_LENGTH],
             timestamp_to_id: BTreeMap::new(),
             snippet_ids: HashSet::new(),
-            notification,
             clip_sender,
         }
     }
@@ -110,27 +106,19 @@ impl ClipboardManagerState {
     pub(super) fn insert(&mut self, data: ClipEntry) -> u64 { self.insert_inner(data) }
 
     fn insert_inner(&mut self, entry: ClipEntry) -> u64 {
-        match entry.as_ref() {
-            ClipboardContent::Image { width, height, bytes } => {
-                self.notification.on_image_fetched(bytes.len(), *width, *height);
-            }
-            ClipboardContent::Plaintext(text) => {
-                self.notification.on_plaintext_fetched(text.chars().count());
-
-                if let Some(id) = self.current_clips[usize::from(entry.kind())]
-                    && let Some(current_clip) = self.clips.get(&id)
-                    && entry.timestamp() - current_clip.timestamp() < self.primary_threshold
-                    && let ClipboardContent::Plaintext(current_text) = current_clip.as_ref()
-                {
-                    let text = text.as_bytes();
-                    let current_text = current_text.as_bytes();
-                    let len = text.len().min(current_text.len());
-                    if text[..len] == current_text[..len]
-                        && let Some(clip) = self.clips.remove(&id)
-                    {
-                        let _id = self.timestamp_to_id.remove(&clip.timestamp());
-                    }
-                }
+        if let Some(id) = self.current_clips[usize::from(entry.kind())]
+            && let ClipboardContent::Plaintext(text) = entry.as_ref()
+            && let Some(current_clip) = self.clips.get(&id)
+            && entry.timestamp() - current_clip.timestamp() < self.primary_threshold
+            && let ClipboardContent::Plaintext(current_text) = current_clip.as_ref()
+        {
+            let text = text.as_bytes();
+            let current_text = current_text.as_bytes();
+            let len = text.len().min(current_text.len());
+            if text[..len] == current_text[..len]
+                && let Some(clip) = self.clips.remove(&id)
+            {
+                let _id = self.timestamp_to_id.remove(&clip.timestamp());
             }
         }
 
@@ -198,7 +186,6 @@ impl ClipboardManagerState {
         self.timestamp_to_id.retain(|_, id| self.snippet_ids.contains(id));
         self.current_clips = [None; ClipboardKind::MAX_LENGTH];
         self.clips.retain(|id, _| self.snippet_ids.contains(id));
-        self.notification.on_history_cleared();
     }
 
     pub(super) fn replace(&mut self, old_id: u64, data: &[u8], mime: &mime::Mime) -> (bool, u64) {

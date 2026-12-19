@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use clipcat_base::ClipEntry;
 
 pub use self::fs::FileSystemDriver;
-use crate::history::Error;
+use crate::history_repository::Error;
 
 #[async_trait]
 pub trait Driver: Send + Sync {

@@ -11,14 +11,14 @@ use clipcat_base::ClipEntry;
 use tokio::sync::Mutex;
 
 pub use self::error::Error;
-use self::state::HistoryManagerState;
+use self::state::HistoryRepositoryState;
 
 #[derive(Clone)]
-pub struct HistoryManager {
-    state: Arc<Mutex<HistoryManagerState>>,
+pub struct HistoryRepository {
+    state: Arc<Mutex<HistoryRepositoryState>>,
 }
 
-impl HistoryManager {
+impl HistoryRepository {
     pub async fn new<P>(file_path: P) -> Result<Self, Error>
     where
         P: AsRef<Path> + Send,
@@ -26,7 +26,7 @@ impl HistoryManager {
         let file_path = file_path.as_ref().to_owned();
         let driver = driver::FileSystemDriver::new(&file_path).await?;
         Ok(Self {
-            state: Arc::new(Mutex::new(HistoryManagerState::new(file_path, Box::new(driver)))),
+            state: Arc::new(Mutex::new(HistoryRepositoryState::new(file_path, Box::new(driver)))),
         })
     }
 
