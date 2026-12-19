@@ -77,24 +77,14 @@ impl ManagerService {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let ok = self.service.remove(id).await;
-        self.service
-            .flush_if_dirty()
-            .await
-            .map_err(|err| Error::Failed(format!("Failed to persist history: {err}")))?;
-        Ok(ok)
+        Ok(self.service.remove(id).await)
     }
 
     async fn batch_remove(&self, ids: Vec<u64>) -> Result<Vec<u64>> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let removed = self.service.batch_remove(&ids).await;
-        self.service
-            .flush_if_dirty()
-            .await
-            .map_err(|err| Error::Failed(format!("Failed to persist history: {err}")))?;
-        Ok(removed)
+        Ok(self.service.batch_remove(&ids).await)
     }
 
     async fn clear(&self) -> Result<()> {
@@ -141,32 +131,17 @@ impl ManagerService {
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
         let mime = mime::Mime::from_str(mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        let (ok, new_id) = self.service.replace(id, data, &mime).await;
-        if ok {
-            self.service
-                .flush_if_dirty()
-                .await
-                .map_err(|err| Error::Failed(format!("Failed to persist history: {err}")))?;
-        }
-        Ok((ok, new_id))
+        Ok(self.service.replace(id, data, &mime).await)
     }
 
     async fn mark(&self, id: u64, kind: dbus_variant::ClipboardKind) -> Result<bool> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let ok = self
-            .service
+        self.service
             .mark(id, kind.into())
             .await
-            .map_err(|err| Error::Failed(format!("Failed to mark clip: {err}")))?;
-        if ok {
-            self.service
-                .flush_if_dirty()
-                .await
-                .map_err(|err| Error::Failed(format!("Failed to persist history: {err}")))?;
-        }
-        Ok(ok)
+            .map_err(|err| Error::Failed(format!("Failed to mark clip: {err}")))
     }
 
     #[zbus(property)]
@@ -175,5 +150,15 @@ impl ManagerService {
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
         self.service.len().await as u64
+    }
+
+    async fn flush(&self) -> Result<()> {
+        metrics::dbus::REQUESTS_TOTAL.inc();
+        let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
+
+        self.service
+            .flush()
+            .await
+            .map_err(|err| Error::Failed(format!("Failed to flush history: {err}")))
     }
 }

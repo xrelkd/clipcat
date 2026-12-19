@@ -3,6 +3,7 @@ use std::{net::SocketAddr, path::PathBuf, time::Duration};
 use crate::ClipboardWatcherOptions;
 
 pub const DEFAULT_MAX_HISTORY: usize = 50;
+pub const DEFAULT_HISTORY_FLUSH_INTERVAL: time::Duration = time::Duration::seconds(30);
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -21,6 +22,8 @@ pub struct Config {
     pub synchronize_selection_with_clipboard: bool,
 
     pub history_file_path: PathBuf,
+
+    pub history_flush_interval: Duration,
 
     pub watcher: ClipboardWatcherOptions,
 

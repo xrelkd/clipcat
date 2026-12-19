@@ -48,10 +48,6 @@ impl proto::Manager for ManagerService {
     ) -> Result<Response<proto::RemoveResponse>, Status> {
         let id = request.into_inner().id;
         let ok = self.service.remove(id).await;
-        self.service
-            .flush_if_dirty()
-            .await
-            .map_err(|err| Status::internal(format!("Failed to persist history: {err}")))?;
         Ok(Response::new(proto::RemoveResponse { ok }))
     }
 
@@ -60,10 +56,6 @@ impl proto::Manager for ManagerService {
         request: Request<proto::BatchRemoveRequest>,
     ) -> Result<Response<proto::BatchRemoveResponse>, Status> {
         let ids = self.service.batch_remove(&request.into_inner().ids).await;
-        self.service
-            .flush_if_dirty()
-            .await
-            .map_err(|err| Status::internal(format!("Failed to persist history: {err}")))?;
         Ok(Response::new(proto::BatchRemoveResponse { ids }))
     }
 
@@ -115,12 +107,6 @@ impl proto::Manager for ManagerService {
         let proto::UpdateRequest { id, data, mime } = request.into_inner();
         let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
         let (ok, new_id) = self.service.replace(id, &data, &mime).await;
-        if ok {
-            self.service
-                .flush_if_dirty()
-                .await
-                .map_err(|err| Status::internal(format!("Failed to persist history: {err}")))?;
-        }
         Ok(Response::new(proto::UpdateResponse { ok, new_id }))
     }
 
@@ -134,12 +120,6 @@ impl proto::Manager for ManagerService {
             .mark(id, kind.into())
             .await
             .map_err(|err| Status::internal(format!("Failed to mark clip: {err}")))?;
-        if ok {
-            self.service
-                .flush_if_dirty()
-                .await
-                .map_err(|err| Status::internal(format!("Failed to persist history: {err}")))?;
-        }
         Ok(Response::new(proto::MarkResponse { ok }))
     }
 
@@ -149,6 +129,14 @@ impl proto::Manager for ManagerService {
     ) -> Result<Response<proto::LengthResponse>, Status> {
         let length = self.service.len().await as u64;
         Ok(Response::new(proto::LengthResponse { length }))
+    }
+
+    async fn flush(&self, _request: Request<()>) -> Result<Response<()>, Status> {
+        self.service
+            .flush()
+            .await
+            .map_err(|err| Status::internal(format!("Failed to flush history: {err}")))?;
+        Ok(Response::new(()))
     }
 
     async fn subscribe(

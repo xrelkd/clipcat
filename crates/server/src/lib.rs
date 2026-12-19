@@ -60,6 +60,7 @@ pub async fn serve_with_shutdown(
         max_history,
         clear_history_on_start,
         history_file_path,
+        history_flush_interval,
         synchronize_selection_with_clipboard,
         watcher: watcher_opts,
         desktop_notification: desktop_notification_config,
@@ -145,6 +146,7 @@ pub async fn serve_with_shutdown(
             history_repository,
             clipboard_watcher,
             notification.clone(),
+            history_flush_interval,
         );
 
         tracing::info!("Import {clip_count} clip(s) into ClipboardHistoryStore");

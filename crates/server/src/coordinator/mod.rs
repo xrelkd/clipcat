@@ -1,6 +1,9 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
@@ -21,6 +24,7 @@ pub struct Coordinator {
     manager: ClipboardHistoryStore,
     history: HistoryRepository,
     dirty: Arc<AtomicBool>,
+    history_flush_interval: Duration,
     watcher: ClipboardWatcher,
     notification: notification::Notification,
 }
@@ -38,8 +42,16 @@ impl Coordinator {
         history: HistoryRepository,
         watcher: ClipboardWatcher,
         notification: notification::Notification,
+        history_flush_interval: Duration,
     ) -> Self {
-        Self { manager, history, dirty: Arc::new(AtomicBool::new(false)), watcher, notification }
+        Self {
+            manager,
+            history,
+            dirty: Arc::new(AtomicBool::new(false)),
+            history_flush_interval,
+            watcher,
+            notification,
+        }
     }
 
     pub fn watcher(&self) -> ClipboardWatcher { self.watcher.clone() }
@@ -124,26 +136,55 @@ impl Coordinator {
 
     pub async fn remove_snippet(&self, id: u64) -> bool { self.manager.remove_snippet(id).await }
 
-    pub async fn flush_if_dirty(&self) -> Result<(), crate::history_repository::Error> {
-        if !self.dirty.swap(false, Ordering::AcqRel) {
-            return Ok(());
-        }
-        let clips = self.manager.export(false).await;
-        let capacity = self.manager.capacity().await;
-        self.history.save_and_shrink_to(&clips, capacity).await
+    pub async fn flush(&self) -> Result<(), crate::history_repository::Error> {
+        self.persist_history(true).await
     }
 
-    pub async fn shutdown_flush(&self) -> Result<(), crate::history_repository::Error> {
+    async fn flush_if_dirty(&self) -> Result<(), crate::history_repository::Error> {
+        self.persist_history(false).await
+    }
+
+    async fn persist_history(&self, force: bool) -> Result<(), crate::history_repository::Error> {
+        let was_dirty = if force {
+            self.dirty.swap(false, Ordering::AcqRel)
+        } else {
+            if !self.dirty.swap(false, Ordering::AcqRel) {
+                return Ok(());
+            }
+            true
+        };
+
         let clips = self.manager.export(false).await;
         let capacity = self.manager.capacity().await;
-        if self.dirty.swap(false, Ordering::AcqRel) {
-            self.history.save_and_shrink_to(&clips, capacity).await?;
-        } else {
-            // ensure on-disk representation is compacted to current capacity at
-            // shutdown
-            self.history.shrink_to(capacity).await?;
+        match self.history.save_and_shrink_to(&clips, capacity).await {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                if was_dirty {
+                    self.dirty.store(true, Ordering::Release);
+                }
+                Err(err)
+            }
         }
-        Ok(())
+    }
+
+    async fn shutdown_flush(&self) -> Result<(), crate::history_repository::Error> {
+        let was_dirty = self.dirty.swap(false, Ordering::AcqRel);
+        let clips = self.manager.export(false).await;
+        let capacity = self.manager.capacity().await;
+        let result = if was_dirty {
+            self.history.save_and_shrink_to(&clips, capacity).await
+        } else {
+            self.history.shrink_to(capacity).await
+        };
+        match result {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                if was_dirty {
+                    self.dirty.store(true, Ordering::Release);
+                }
+                Err(err)
+            }
+        }
     }
 
     pub async fn history_path(&self) -> std::path::PathBuf { self.history.path().await }
@@ -208,36 +249,50 @@ impl Coordinator {
             drop(send.send(Event::Shutdown));
         });
 
-        while let Some(event) = recv.recv().await {
-            match event {
-                Event::Shutdown => break,
-                Event::RemoveSnippet(clip_id) => {
-                    let _ = self.remove_snippet(clip_id).await;
-                }
-                Event::NewSnippet(snippet) => {
-                    self.insert_snippets(&[snippet]).await;
-                }
-                Event::NewClip(clip) => {
-                    tracing::debug!(
-                        "New clip: {kind} [{basic_info}]",
-                        kind = clip.kind(),
-                        basic_info = clip.basic_information()
-                    );
+        let mut flush_timer = tokio::time::interval(self.history_flush_interval);
+        flush_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        flush_timer.reset();
 
-                    match self.insert(clip.clone()).await {
-                        Ok(id) => {
-                            if synchronize_selection_with_clipboard
-                                && clip.kind() == ClipboardKind::Clipboard
-                                && let Err(err) = self.mark(id, ClipboardKind::Primary).await
-                            {
-                                tracing::warn!("{err}");
-                            }
+        loop {
+            tokio::select! {
+                _ = flush_timer.tick() => {
+                    if let Err(err) = self.flush_if_dirty().await {
+                        tracing::warn!("Failed to flush clipboard history, error: {err}");
+                    }
+                }
+                Some(event) = recv.recv() => {
+                    match event {
+                        Event::Shutdown => break,
+                        Event::RemoveSnippet(clip_id) => {
+                            let _ = self.remove_snippet(clip_id).await;
                         }
-                        Err(err) => {
-                            tracing::error!("{err}");
+                        Event::NewSnippet(snippet) => {
+                            self.insert_snippets(&[snippet]).await;
+                        }
+                        Event::NewClip(clip) => {
+                            tracing::debug!(
+                                "New clip: {kind} [{basic_info}]",
+                                kind = clip.kind(),
+                                basic_info = clip.basic_information()
+                            );
+
+                            match self.insert(clip.clone()).await {
+                                Ok(id) => {
+                                    if synchronize_selection_with_clipboard
+                                        && clip.kind() == ClipboardKind::Clipboard
+                                        && let Err(err) = self.mark(id, ClipboardKind::Primary).await
+                                    {
+                                        tracing::warn!("{err}");
+                                    }
+                                }
+                                Err(err) => {
+                                    tracing::error!("{err}");
+                                }
+                            }
                         }
                     }
                 }
+                else => break,
             }
         }
 

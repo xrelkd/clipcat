@@ -21,4 +21,13 @@ impl proto::History for HistoryService {
         })?;
         Ok(Response::new(()))
     }
+
+    async fn flush(&self, _request: tonic::Request<()>) -> Result<Response<()>, Status> {
+        self.service.flush().await.map_err(|err| {
+            let message = format!("Failed to flush history: {err}");
+            tracing::error!(message);
+            Status::internal(message)
+        })?;
+        Ok(Response::new(()))
+    }
 }
