@@ -4,18 +4,18 @@ use clipcat_clipboard::{ClipboardLoad, ClipboardStore, ClipboardSubscribe, Local
 use snafu::ResultExt;
 use tokio::task;
 
-use crate::backend::{ClipboardKind, Error, Result, Subscriber, error, traits};
+use crate::platform_clipboard::{ClipboardKind, Error, Result, Subscriber, error, traits};
 
 #[derive(Clone, Debug, Default)]
-pub struct Backend(LocalClipboard);
+pub struct Clipboard(LocalClipboard);
 
-impl Backend {
+impl Clipboard {
     #[must_use]
     pub fn new() -> Self { Self::default() }
 }
 
 #[async_trait]
-impl traits::Backend for Backend {
+impl traits::PlatformClipboard for Clipboard {
     #[inline]
     async fn load(
         &self,

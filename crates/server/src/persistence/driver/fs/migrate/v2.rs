@@ -8,18 +8,14 @@ use tokio::{
     io::{AsyncSeekExt, AsyncWriteExt, SeekFrom},
 };
 
-use crate::history_repository::{
-    Error,
-    driver::fs::{image_dir_path, image_file_path_from_digest, model},
-    error,
-};
+use crate::persistence::driver::fs::{error, image_dir_path, image_file_path_from_digest, model};
 
 pub async fn migrate_to<P, Q, R>(
     file_path: P,
     header_file_path: Q,
     clips_file_path: R,
     clips: Vec<ClipEntry>,
-) -> Result<(), Error>
+) -> Result<(), crate::persistence::Error>
 where
     P: AsRef<Path> + Send,
     Q: AsRef<Path> + Send,

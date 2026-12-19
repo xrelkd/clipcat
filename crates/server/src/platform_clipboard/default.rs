@@ -6,16 +6,16 @@ use clipcat_clipboard::{Clipboard, ClipboardLoad, ClipboardStore, ClipboardSubsc
 use snafu::ResultExt;
 use tokio::task;
 
-use crate::backend::{Error, Result, Subscriber, error, traits};
+use crate::platform_clipboard::{Error, Result, Subscriber, error, traits};
 
 #[derive(Clone)]
-pub struct Backend {
+pub struct DefaultClipboard {
     clipboards: Vec<Arc<Clipboard>>,
 
     supported_clipboard_kinds: Vec<ClipboardKind>,
 }
 
-impl Backend {
+impl DefaultClipboard {
     /// # Errors
     pub fn new<I>(
         kinds: I,
@@ -70,7 +70,7 @@ impl Backend {
 }
 
 #[async_trait]
-impl traits::Backend for Backend {
+impl traits::PlatformClipboard for DefaultClipboard {
     #[inline]
     async fn load(
         &self,

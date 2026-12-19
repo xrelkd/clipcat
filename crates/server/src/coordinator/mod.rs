@@ -11,18 +11,18 @@ use sigfinn::{Handle, Shutdown};
 use tokio::sync::broadcast;
 
 use crate::{
-    clipboard_history_store::{ClipboardHistoryStore, Error as ManagerError},
     error::Error,
-    history_repository::HistoryRepository,
+    memory_store::{Error as MemoryStoreError, MemoryStore},
     notification,
+    persistence::Persistence,
     snippets::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
     watcher::ClipboardWatcher,
 };
 
 #[derive(Clone)]
 pub struct Coordinator {
-    store: ClipboardHistoryStore,
-    history: HistoryRepository,
+    store: MemoryStore,
+    history: Persistence,
     dirty: Arc<AtomicBool>,
     history_flush_interval: Duration,
     watcher: ClipboardWatcher,
@@ -39,8 +39,8 @@ enum Event {
 
 impl Coordinator {
     pub fn new(
-        store: ClipboardHistoryStore,
-        history: HistoryRepository,
+        store: MemoryStore,
+        history: Persistence,
         watcher: ClipboardWatcher,
         notification: notification::Notification,
         history_flush_interval: Duration,
@@ -85,7 +85,7 @@ impl Coordinator {
     #[inline]
     pub async fn len(&self) -> usize { self.store.len().await }
 
-    pub async fn insert(&self, data: ClipEntry) -> Result<u64, crate::history_repository::Error> {
+    pub async fn insert(&self, data: ClipEntry) -> Result<u64, crate::persistence::Error> {
         self.notify_inserted(&data);
         let id = self.store.insert(data.clone()).await;
         if !self.store.is_snippet(id).await {
@@ -117,7 +117,7 @@ impl Coordinator {
         removed
     }
 
-    pub async fn clear(&self) -> Result<(), crate::history_repository::Error> {
+    pub async fn clear(&self) -> Result<(), crate::persistence::Error> {
         self.store.clear().await;
         self.history.clear().await?;
         self.notification.on_history_cleared();
@@ -133,7 +133,11 @@ impl Coordinator {
         (ok, new_id)
     }
 
-    pub async fn mark(&self, id: u64, clipboard_kind: ClipboardKind) -> Result<bool, ManagerError> {
+    pub async fn mark(
+        &self,
+        id: u64,
+        clipboard_kind: ClipboardKind,
+    ) -> Result<bool, MemoryStoreError> {
         let changed = self.store.mark(id, clipboard_kind).await?;
         if changed.is_some() {
             self.dirty.store(true, Ordering::Release);
@@ -146,16 +150,16 @@ impl Coordinator {
     pub async fn remove_snippet(&self, id: u64) -> bool { self.store.remove_snippet(id).await }
 
     #[inline]
-    pub async fn flush(&self) -> Result<(), crate::history_repository::Error> {
+    pub async fn flush(&self) -> Result<(), crate::persistence::Error> {
         self.persist_history(true).await
     }
 
     #[inline]
-    async fn flush_if_dirty(&self) -> Result<(), crate::history_repository::Error> {
+    async fn flush_if_dirty(&self) -> Result<(), crate::persistence::Error> {
         self.persist_history(false).await
     }
 
-    async fn persist_history(&self, force: bool) -> Result<(), crate::history_repository::Error> {
+    async fn persist_history(&self, force: bool) -> Result<(), crate::persistence::Error> {
         let capacity = self.store.capacity().await;
         let clips = self.store.export(false).await;
         let was_dirty = if force {
@@ -178,7 +182,7 @@ impl Coordinator {
         }
     }
 
-    async fn shutdown_flush(&self) -> Result<(), crate::history_repository::Error> {
+    async fn shutdown_flush(&self) -> Result<(), crate::persistence::Error> {
         let capacity = self.store.capacity().await;
         let was_dirty = self.dirty.swap(false, Ordering::AcqRel);
         let result = if was_dirty {

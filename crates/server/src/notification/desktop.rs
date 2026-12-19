@@ -182,11 +182,11 @@ impl Worker {
 impl clipcat_clipboard::EventObserver for Notification {
     fn on_connected(
         &self,
-        backend_kind: clipcat_clipboard::ListenerKind,
+        listener_kind: clipcat_clipboard::ListenerKind,
         clipboard_kind: ClipboardKind,
         connection_info: &str,
     ) {
-        match backend_kind {
+        match listener_kind {
             clipcat_clipboard::ListenerKind::X11 => {
                 traits::NotificationBackend::on_x11_connected(
                     self,

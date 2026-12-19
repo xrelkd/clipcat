@@ -11,23 +11,21 @@ use clipcat_base::ClipEntry;
 use tokio::sync::Mutex;
 
 pub use self::error::Error;
-use self::state::HistoryRepositoryState;
+use self::state::PersistenceState;
 
 #[derive(Clone)]
-pub struct HistoryRepository {
-    state: Arc<Mutex<HistoryRepositoryState>>,
+pub struct Persistence {
+    state: Arc<Mutex<PersistenceState>>,
 }
 
-impl HistoryRepository {
+impl Persistence {
     pub async fn new<P>(file_path: P) -> Result<Self, Error>
     where
         P: AsRef<Path> + Send,
     {
         let file_path = file_path.as_ref().to_owned();
         let driver = driver::FileSystemDriver::new(&file_path).await?;
-        Ok(Self {
-            state: Arc::new(Mutex::new(HistoryRepositoryState::new(file_path, Box::new(driver)))),
-        })
+        Ok(Self { state: Arc::new(Mutex::new(PersistenceState::new(file_path, Box::new(driver)))) })
     }
 
     pub async fn path(&self) -> PathBuf { self.state.lock().await.path() }
