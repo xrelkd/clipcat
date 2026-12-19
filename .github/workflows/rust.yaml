@@ -41,9 +41,13 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Show rustfmt version
         run: |
@@ -68,9 +72,13 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache cargo
         uses: actions/cache@v6
@@ -79,7 +87,9 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Configure sccache
         run: |
@@ -89,9 +99,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/sccache
-          key: ${{ runner.os }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-sccache-
+            ${{ runner.os }}-${{ runner.arch }}-sccache-
 
       - name: Show cargo clippy version
         run: |
@@ -123,9 +133,13 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache cargo
         uses: actions/cache@v6
@@ -134,7 +148,9 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ matrix.mode }}-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Configure sccache
         run: |
@@ -144,10 +160,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/sccache
-          key: ${{ runner.os }}-sccache-${{ matrix.mode }}-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-sccache-${{ matrix.mode }}-
-            ${{ runner.os }}-sccache-
+            ${{ runner.os }}-${{ runner.arch }}-sccache-
 
       - name: Show cargo-nextest version
         run: |
@@ -174,10 +189,13 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - name: Enable Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache cargo
         uses: actions/cache@v6
@@ -187,6 +205,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Configure sccache
         run: |
@@ -199,7 +219,6 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-sccache-
-            ${{ runner.os }}-sccache-
 
       - name: Show cargo-nextest version
         run: |
@@ -230,9 +249,13 @@ jobs:
           submodules: "true"
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache cargo
         uses: actions/cache@v6
@@ -241,7 +264,9 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Configure sccache
         run: |
@@ -251,9 +276,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/sccache
-          key: ${{ runner.os }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-sccache-
+            ${{ runner.os }}-${{ runner.arch }}-sccache-
 
       - name: Run cargo doc
         run: |
