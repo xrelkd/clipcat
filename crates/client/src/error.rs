@@ -261,3 +261,16 @@ impl fmt::Display for ClearHistoryError {
         }
     }
 }
+
+#[derive(Debug)]
+pub enum FlushHistoryError {
+    Status { source: tonic::Status },
+}
+
+impl fmt::Display for FlushHistoryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Status { source } => source.fmt(f),
+        }
+    }
+}
