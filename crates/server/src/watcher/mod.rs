@@ -1,13 +1,12 @@
 mod error;
 mod options;
-mod toggle;
 
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
-use clipcat_base::{ClipEntry, ClipFilter, ClipboardContent, ClipboardKind};
+use clipcat_base::{ClipEntry, ClipFilter, ClipboardContent, ClipboardKind, ClipboardWatcherState};
 use futures::{FutureExt, StreamExt};
 use snafu::OptionExt;
 use tokio::sync::broadcast;
@@ -16,13 +15,17 @@ pub use self::{
     Worker as ClipboardWatcherWorker,
     error::Error,
     options::{Error as ClipboardWatcherOptionsError, Options as ClipboardWatcherOptions},
-    toggle::Toggle as ClipboardWatcherToggle,
 };
-use crate::backend::{ClipboardBackend, Error as BackendError};
+use crate::{
+    backend::{ClipboardBackend, Error as BackendError},
+    notification,
+};
 
 #[derive(Clone)]
 pub struct ClipboardWatcher {
+    is_watching: Arc<AtomicBool>,
     clip_sender: broadcast::Sender<ClipEntry>,
+    notification: notification::Notification,
 }
 
 impl ClipboardWatcher {
@@ -30,10 +33,15 @@ impl ClipboardWatcher {
         backend: Arc<dyn ClipboardBackend>,
         opts: ClipboardWatcherOptions,
         clip_filter: Arc<ClipFilter>,
-        is_watching: Arc<AtomicBool>,
+        notification: notification::Notification,
     ) -> (Self, ClipboardWatcherWorker) {
         let (clip_sender, _event_receiver) = broadcast::channel(16);
-        let watcher = Self { clip_sender: clip_sender.clone() };
+        let is_watching = Arc::new(AtomicBool::new(true));
+        let watcher = Self {
+            is_watching: is_watching.clone(),
+            clip_sender: clip_sender.clone(),
+            notification,
+        };
         let worker =
             ClipboardWatcherWorker { backend, clip_sender, clip_filter, is_watching, opts };
         (watcher, worker)
@@ -41,6 +49,43 @@ impl ClipboardWatcher {
 
     #[inline]
     pub fn subscribe(&self) -> broadcast::Receiver<ClipEntry> { self.clip_sender.subscribe() }
+
+    #[inline]
+    pub fn enable(&self) {
+        self.is_watching.store(true, Ordering::Release);
+        self.notification.on_watcher_enabled();
+        tracing::info!("ClipboardWatcher is watching for clipboard event");
+    }
+
+    #[inline]
+    pub fn disable(&self) {
+        self.is_watching.store(false, Ordering::Release);
+        self.notification.on_watcher_disabled();
+        tracing::info!("ClipboardWatcher is not watching for clipboard event");
+    }
+
+    #[inline]
+    pub fn toggle(&self) {
+        if self.is_watching() {
+            self.disable();
+        } else {
+            self.enable();
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_watching(&self) -> bool { self.is_watching.load(Ordering::Acquire) }
+
+    #[inline]
+    #[must_use]
+    pub fn state(&self) -> ClipboardWatcherState {
+        if self.is_watching() {
+            ClipboardWatcherState::Enabled
+        } else {
+            ClipboardWatcherState::Disabled
+        }
+    }
 }
 
 pub struct Worker {

@@ -1,15 +1,15 @@
 use clipcat_proto as proto;
 use tonic::{Request, Response, Status};
 
-use crate::watcher::ClipboardWatcherToggle;
+use crate::watcher::ClipboardWatcher;
 
 pub struct WatcherService {
-    watcher_toggle: ClipboardWatcherToggle,
+    watcher: ClipboardWatcher,
 }
 
 impl WatcherService {
     #[inline]
-    pub const fn new(watcher_toggle: ClipboardWatcherToggle) -> Self { Self { watcher_toggle } }
+    pub const fn new(watcher: ClipboardWatcher) -> Self { Self { watcher } }
 }
 
 #[tonic::async_trait]
@@ -18,8 +18,8 @@ impl proto::Watcher for WatcherService {
         &self,
         _request: Request<()>,
     ) -> Result<Response<proto::WatcherStateReply>, Status> {
-        self.watcher_toggle.enable();
-        let state = proto::WatcherStateReply { state: self.watcher_toggle.state().into() };
+        self.watcher.enable();
+        let state = proto::WatcherStateReply { state: self.watcher.state().into() };
         Ok(Response::new(state))
     }
 
@@ -27,8 +27,8 @@ impl proto::Watcher for WatcherService {
         &self,
         _request: Request<()>,
     ) -> Result<Response<proto::WatcherStateReply>, Status> {
-        self.watcher_toggle.disable();
-        let state = proto::WatcherStateReply { state: self.watcher_toggle.state().into() };
+        self.watcher.disable();
+        let state = proto::WatcherStateReply { state: self.watcher.state().into() };
         Ok(Response::new(state))
     }
 
@@ -36,8 +36,8 @@ impl proto::Watcher for WatcherService {
         &self,
         _request: Request<()>,
     ) -> Result<Response<proto::WatcherStateReply>, Status> {
-        self.watcher_toggle.toggle();
-        let state = proto::WatcherStateReply { state: self.watcher_toggle.state().into() };
+        self.watcher.toggle();
+        let state = proto::WatcherStateReply { state: self.watcher.state().into() };
         Ok(Response::new(state))
     }
 
@@ -45,7 +45,7 @@ impl proto::Watcher for WatcherService {
         &self,
         _request: Request<()>,
     ) -> Result<Response<proto::WatcherStateReply>, Status> {
-        let state = proto::WatcherStateReply { state: self.watcher_toggle.state().into() };
+        let state = proto::WatcherStateReply { state: self.watcher.state().into() };
         Ok(Response::new(state))
     }
 }

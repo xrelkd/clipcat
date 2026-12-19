@@ -13,7 +13,7 @@ use crate::{
     history_repository::HistoryRepository,
     notification,
     snippets::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
-    watcher::{ClipboardWatcher, ClipboardWatcherToggle},
+    watcher::ClipboardWatcher,
 };
 
 #[derive(Clone)]
@@ -22,7 +22,6 @@ pub struct Coordinator {
     history: HistoryRepository,
     dirty: Arc<AtomicBool>,
     watcher: ClipboardWatcher,
-    watcher_toggle: ClipboardWatcherToggle,
     notification: notification::Notification,
 }
 
@@ -38,20 +37,12 @@ impl Coordinator {
         manager: ClipboardHistoryStore,
         history: HistoryRepository,
         watcher: ClipboardWatcher,
-        watcher_toggle: ClipboardWatcherToggle,
         notification: notification::Notification,
     ) -> Self {
-        Self {
-            manager,
-            history,
-            dirty: Arc::new(AtomicBool::new(false)),
-            watcher,
-            watcher_toggle,
-            notification,
-        }
+        Self { manager, history, dirty: Arc::new(AtomicBool::new(false)), watcher, notification }
     }
 
-    pub fn watcher_toggle(&self) -> ClipboardWatcherToggle { self.watcher_toggle.clone() }
+    pub fn watcher(&self) -> ClipboardWatcher { self.watcher.clone() }
 
     pub async fn subscribe(&self) -> broadcast::Receiver<ClipEntry> {
         self.manager.subscribe().await

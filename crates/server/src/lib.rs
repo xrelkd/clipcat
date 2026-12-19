@@ -34,7 +34,7 @@ use self::{
     coordinator::Coordinator,
     history_repository::HistoryRepository,
     metrics::Metrics,
-    watcher::{ClipboardWatcher, ClipboardWatcherToggle, ClipboardWatcherWorker},
+    watcher::{ClipboardWatcher, ClipboardWatcherWorker},
 };
 pub use self::{
     config::Config,
@@ -134,20 +134,16 @@ pub async fn serve_with_shutdown(
             max_history,
             primary_threshold,
         );
-        let watcher_enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let watcher_toggle =
-            ClipboardWatcherToggle::new(watcher_enabled.clone(), notification.clone());
         let (clipboard_watcher, clipboard_watcher_worker) = ClipboardWatcher::new(
             clipboard_backend,
             watcher_opts.clone(),
             clip_filter,
-            watcher_enabled,
+            notification.clone(),
         );
         let coordinator = Coordinator::new(
             clipboard_history_store,
             history_repository,
             clipboard_watcher,
-            watcher_toggle,
             notification.clone(),
         );
 
@@ -181,11 +177,7 @@ pub async fn serve_with_shutdown(
     if dbus.enable {
         let _handle = lifecycle_manager.spawn(
             "D-Bus",
-            create_dbus_service_future(
-                coordinator.watcher_toggle(),
-                coordinator.clone(),
-                dbus.identifier,
-            ),
+            create_dbus_service_future(coordinator.watcher(), coordinator.clone(), dbus.identifier),
         );
     }
 
@@ -198,7 +190,7 @@ pub async fn serve_with_shutdown(
             create_grpc_http_server_future(
                 grpc_listen_address,
                 grpc_access_token.clone(),
-                coordinator.watcher_toggle(),
+                coordinator.watcher(),
                 coordinator.clone(),
             ),
         );
@@ -210,7 +202,7 @@ pub async fn serve_with_shutdown(
             create_grpc_local_socket_server_future(
                 grpc_local_socket,
                 grpc_access_token,
-                coordinator.watcher_toggle(),
+                coordinator.watcher(),
                 coordinator.clone(),
             ),
         );
@@ -254,7 +246,7 @@ pub async fn serve_with_shutdown(
 fn create_grpc_local_socket_server_future(
     local_socket: PathBuf,
     grpc_access_token: Option<String>,
-    clipboard_watcher_toggle: ClipboardWatcherToggle,
+    clipboard_watcher: ClipboardWatcher,
     coordinator: Coordinator,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
@@ -282,7 +274,7 @@ fn create_grpc_local_socket_server_future(
                     interceptor.clone(),
                 ))
                 .add_service(WatcherServer::with_interceptor(
-                    grpc::WatcherService::new(clipboard_watcher_toggle),
+                    grpc::WatcherService::new(clipboard_watcher),
                     interceptor.clone(),
                 ))
                 .add_service(ManagerServer::with_interceptor(
@@ -324,13 +316,13 @@ fn create_grpc_local_socket_server_future(
     ))
 ))]
 fn create_dbus_service_future(
-    clipboard_watcher_toggle: ClipboardWatcherToggle,
+    clipboard_watcher: ClipboardWatcher,
     coordinator: Coordinator,
     identifier: Option<String>,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
         async move {
-            match serve_dbus(clipboard_watcher_toggle, coordinator, identifier, signal).await {
+            match serve_dbus(clipboard_watcher, coordinator, identifier, signal).await {
                 Ok(()) => {
                     tracing::info!("D-Bus service is shut down gracefully");
                     ExitStatus::Success
@@ -379,7 +371,7 @@ fn create_clipboard_watcher_worker_future(
 fn create_grpc_http_server_future(
     listen_address: SocketAddr,
     grpc_access_token: Option<String>,
-    clipboard_watcher_toggle: ClipboardWatcherToggle,
+    clipboard_watcher: ClipboardWatcher,
     coordinator: Coordinator,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
@@ -393,7 +385,7 @@ fn create_grpc_http_server_future(
                     interceptor.clone(),
                 ))
                 .add_service(WatcherServer::with_interceptor(
-                    grpc::WatcherService::new(clipboard_watcher_toggle),
+                    grpc::WatcherService::new(clipboard_watcher),
                     interceptor.clone(),
                 ))
                 .add_service(ManagerServer::with_interceptor(
@@ -490,7 +482,7 @@ async fn serve_worker(
     ))
 ))]
 async fn serve_dbus(
-    clipboard_watcher_toggle: ClipboardWatcherToggle,
+    clipboard_watcher: ClipboardWatcher,
     coordinator: Coordinator,
     identifier: Option<String>,
     signal: Shutdown,
@@ -503,7 +495,7 @@ async fn serve_dbus(
     tracing::info!("Provide Clipcat D-Bus service at {dbus_service_name}");
 
     let system = dbus::SystemService::new();
-    let watcher = dbus::WatcherService::new(clipboard_watcher_toggle);
+    let watcher = dbus::WatcherService::new(clipboard_watcher);
     let manager = dbus::ManagerService::new(coordinator.clone());
     let history = dbus::HistoryService::new(coordinator);
     let _conn = zbus::connection::Builder::session()
