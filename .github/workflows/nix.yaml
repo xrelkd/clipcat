@@ -33,6 +33,12 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@v32
 
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build Nix Flake
         run: nix build
 
