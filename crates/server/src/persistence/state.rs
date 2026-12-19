@@ -15,16 +15,16 @@ impl State {
 
     pub(super) async fn clear(&mut self) -> Result<(), Error> { self.driver.clear().await }
 
+    pub(super) async fn remove(&mut self, id: u64) -> Result<(), Error> {
+        self.driver.remove(id).await
+    }
+
     pub(super) async fn load(&mut self) -> Result<Vec<ClipEntry>, Error> {
         self.driver.load().await
     }
 
     pub(super) async fn save(&mut self, data: &[ClipEntry]) -> Result<(), Error> {
         self.driver.save(data).await
-    }
-
-    pub(super) async fn shrink_to(&mut self, min_capacity: usize) -> Result<(), Error> {
-        self.driver.shrink_to(min_capacity).await
     }
 
     pub(super) async fn save_and_shrink_to(

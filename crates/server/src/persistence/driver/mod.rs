@@ -15,6 +15,8 @@ pub trait Driver: Send + Sync {
 
     async fn put(&mut self, clip_entry: &ClipEntry) -> Result<(), Error>;
 
+    async fn remove(&mut self, id: u64) -> Result<(), Error>;
+
     async fn shrink_to(&mut self, min_capacity: usize) -> Result<(), Error>;
 
     async fn save_and_shrink_to(

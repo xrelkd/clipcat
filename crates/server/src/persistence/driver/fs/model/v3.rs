@@ -87,5 +87,6 @@ impl PartialEq for ClipboardValue {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum Record {
     Put { entry: ClipboardValue },
+    Remove { id: u64 },
     Clear,
 }

@@ -22,6 +22,7 @@ use tokio::{
 use crate::persistence::{Error, driver::Driver, error};
 
 const CURRENT_SCHEMA: u64 = model::v3::Manifest::SCHEMA_VERSION;
+const LOG_COMPACTION_THRESHOLD_BYTES: u64 = 4 * 1024 * 1024;
 
 pub struct FileSystemDriver {
     file_path: PathBuf,
@@ -170,6 +171,11 @@ impl FileSystemDriver {
         if clip.mime().type_() != mime::IMAGE {
             return Ok(());
         }
+        let file_path =
+            image_file_path_from_digest(image_dir_path(&self.file_path), clip.sha256_digest());
+        if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
+            return Ok(());
+        }
         let content = match clip.encoded() {
             Ok(content) => content,
             Err(err) => {
@@ -177,8 +183,6 @@ impl FileSystemDriver {
                 return Ok(());
             }
         };
-        let file_path =
-            image_file_path_from_digest(image_dir_path(&self.file_path), clip.sha256_digest());
         if let Some(parent) = file_path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -298,6 +302,9 @@ impl FileSystemDriver {
                             clips.push(clip);
                         }
                     }
+                    model::v3::Record::Remove { id } => {
+                        clips.retain(|clip| clip.id() != id);
+                    }
                     model::v3::Record::Clear => clips.clear(),
                 }
             }
@@ -328,9 +335,12 @@ impl Driver for FileSystemDriver {
 
     async fn load(&mut self) -> Result<Vec<ClipEntry>, Error> {
         let (clips, corrupted) = self.load_clips().await?;
-        if corrupted {
+        let log_path = log_file_path(&self.file_path);
+        let log_bytes = std::fs::metadata(&log_path).map_or(0, |m| m.len());
+        let should_compact = corrupted || log_bytes > LOG_COMPACTION_THRESHOLD_BYTES;
+        if should_compact {
             tracing::info!(
-                "Compacting recovered clipboard history snapshot at `{}`",
+                "Compacting clipboard history snapshot at `{}`",
                 snapshot_file_path(&self.file_path).display()
             );
             self.compact_snapshot(&clips).await?;
@@ -338,16 +348,17 @@ impl Driver for FileSystemDriver {
         Ok(clips)
     }
 
-    async fn clear(&mut self) -> Result<(), Error> {
-        self.append_record(&model::v3::Record::Clear).await?;
-        self.flush_log().await?;
-        self.compact_snapshot(&[]).await
-    }
+    async fn clear(&mut self) -> Result<(), Error> { self.compact_snapshot(&[]).await }
 
     async fn put(&mut self, clip: &ClipEntry) -> Result<(), Error> {
         self.store_image_if_needed(clip).await?;
         let record = model::v3::Record::Put { entry: model::v3::ClipboardValue::from_clip(clip) };
         self.append_record(&record).await?;
+        self.flush_log().await
+    }
+
+    async fn remove(&mut self, id: u64) -> Result<(), Error> {
+        self.append_record(&model::v3::Record::Remove { id }).await?;
         self.flush_log().await
     }
 

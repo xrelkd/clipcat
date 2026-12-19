@@ -37,6 +37,9 @@ impl Persistence {
                     Event::Put { data, reply_sender } => {
                         drop(reply_sender.send(state.put(&data).await));
                     }
+                    Event::Remove { id, reply_sender } => {
+                        drop(reply_sender.send(state.remove(id).await));
+                    }
                     Event::Clear { reply_sender } => {
                         drop(reply_sender.send(state.clear().await));
                     }
@@ -45,9 +48,6 @@ impl Persistence {
                     }
                     Event::Save { data, reply_sender } => {
                         drop(reply_sender.send(state.save(&data).await));
-                    }
-                    Event::ShrinkTo { min_capacity, reply_sender } => {
-                        drop(reply_sender.send(state.shrink_to(min_capacity).await));
                     }
                     Event::SaveAndShrinkTo { data, min_capacity, reply_sender } => {
                         drop(
@@ -68,6 +68,14 @@ impl Persistence {
         let (reply_sender, reply_receiver) = oneshot::channel();
         self.command_sender
             .send(Event::Put { data: data.clone(), reply_sender })
+            .map_err(|_| Error::TaskClosed)?;
+        reply_receiver.await.unwrap_or(Err(Error::TaskClosed))
+    }
+
+    pub async fn remove(&self, id: u64) -> Result<(), Error> {
+        let (reply_sender, reply_receiver) = oneshot::channel();
+        self.command_sender
+            .send(Event::Remove { id, reply_sender })
             .map_err(|_| Error::TaskClosed)?;
         reply_receiver.await.unwrap_or(Err(Error::TaskClosed))
     }
@@ -93,14 +101,6 @@ impl Persistence {
         reply_receiver.await.unwrap_or(Err(Error::TaskClosed))
     }
 
-    pub async fn shrink_to(&self, min_capacity: usize) -> Result<(), Error> {
-        let (reply_sender, reply_receiver) = oneshot::channel();
-        self.command_sender
-            .send(Event::ShrinkTo { min_capacity, reply_sender })
-            .map_err(|_| Error::TaskClosed)?;
-        reply_receiver.await.unwrap_or(Err(Error::TaskClosed))
-    }
-
     pub async fn save_and_shrink_to(
         &self,
         data: &[ClipEntry],
@@ -119,6 +119,10 @@ enum Event {
         data: ClipEntry,
         reply_sender: oneshot::Sender<Result<(), Error>>,
     },
+    Remove {
+        id: u64,
+        reply_sender: oneshot::Sender<Result<(), Error>>,
+    },
     Clear {
         reply_sender: oneshot::Sender<Result<(), Error>>,
     },
@@ -127,10 +131,6 @@ enum Event {
     },
     Save {
         data: Vec<ClipEntry>,
-        reply_sender: oneshot::Sender<Result<(), Error>>,
-    },
-    ShrinkTo {
-        min_capacity: usize,
         reply_sender: oneshot::Sender<Result<(), Error>>,
     },
     SaveAndShrinkTo {

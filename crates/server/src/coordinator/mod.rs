@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 use crate::{
     error::Error,
     memory_store::{Error as MemoryStoreError, MemoryStore},
-    notification,
+    notification::Notification,
     persistence::Persistence,
     snippets::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
     watcher::ClipboardWatcher,
@@ -27,7 +27,7 @@ pub struct Coordinator {
     dirty: Arc<AtomicBool>,
     history_flush_interval: Duration,
     watcher: ClipboardWatcher,
-    notification: notification::Notification,
+    notification: Notification,
 }
 
 enum Event {
@@ -43,7 +43,7 @@ impl Coordinator {
         store: MemoryStore,
         history: Persistence,
         watcher: ClipboardWatcher,
-        notification: notification::Notification,
+        notification: Notification,
         history_flush_interval: Duration,
     ) -> Self {
         Self {
@@ -91,7 +91,6 @@ impl Coordinator {
         let id = self.store.insert(data.clone()).await;
         if !self.store.is_snippet(id).await {
             self.history.put(&data).await?;
-            self.dirty.store(false, Ordering::Release);
         }
         Ok(id)
     }
@@ -99,7 +98,8 @@ impl Coordinator {
     #[inline]
     pub async fn remove(&self, id: u64) -> bool {
         let removed = self.store.remove(id).await;
-        if removed {
+        if removed && let Err(err) = self.history.remove(id).await {
+            tracing::warn!("Failed to persist clipboard removal, id {id}, error: {err}");
             self.dirty.store(true, Ordering::Release);
         }
         removed
@@ -109,11 +109,12 @@ impl Coordinator {
         let mut removed = Vec::new();
         for &id in ids {
             if self.store.remove(id).await {
+                if let Err(err) = self.history.remove(id).await {
+                    tracing::warn!("Failed to persist clipboard removal, id {id}, error: {err}");
+                    self.dirty.store(true, Ordering::Release);
+                }
                 removed.push(id);
             }
-        }
-        if !removed.is_empty() {
-            self.dirty.store(true, Ordering::Release);
         }
         removed
     }
@@ -184,20 +185,16 @@ impl Coordinator {
     }
 
     async fn shutdown_flush(&self) -> Result<(), crate::persistence::Error> {
-        let capacity = self.store.capacity().await;
         let was_dirty = self.dirty.swap(false, Ordering::AcqRel);
-        let result = if was_dirty {
-            let clips = self.store.export(false).await;
-            self.history.save_and_shrink_to(&clips, capacity).await
-        } else {
-            self.history.shrink_to(capacity).await
-        };
-        match result {
+        if !was_dirty {
+            return Ok(());
+        }
+        let capacity = self.store.capacity().await;
+        let clips = self.store.export(false).await;
+        match self.history.save_and_shrink_to(&clips, capacity).await {
             Ok(()) => Ok(()),
             Err(err) => {
-                if was_dirty {
-                    self.dirty.store(true, Ordering::Release);
-                }
+                self.dirty.store(true, Ordering::Release);
                 Err(err)
             }
         }
