@@ -91,14 +91,15 @@ impl Cli {
 
                 Runtime::new().context(error::InitializeTokioRuntimeSnafu)?.block_on(
                     async move {
-                        let backend = clipcat_server::backend::new(
+                        let platform_clipboard = clipcat_server::platform_clipboard::new(
                             clipboard_kinds,
                             &Arc::new(ClipFilter::default()),
                             &[],
                         )
-                        .context(error::InitializeClipboardBackendSnafu)?;
-                        let mut subscriber =
-                            backend.subscribe().context(error::SubscribeClipboardSnafu)?;
+                        .context(error::InitializePlatformClipboardSnafu)?;
+                        let mut subscriber = platform_clipboard
+                            .subscribe()
+                            .context(error::SubscribeClipboardSnafu)?;
 
                         while let Some((kind, mime)) = subscriber.next().await {
                             match kind {
@@ -118,7 +119,7 @@ impl Cli {
                             return Ok(());
                         }
 
-                        drop(backend);
+                        drop(platform_clipboard);
 
                         Err(Error::WaitForClipboardEvent)
                     },
