@@ -16,9 +16,13 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Update flake.lock
         uses: DeterminateSystems/update-flake-lock@v29
