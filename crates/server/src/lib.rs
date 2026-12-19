@@ -1,7 +1,15 @@
-pub mod backend;
-mod clipboard_history_store;
 pub mod config;
 mod coordinator;
+mod error;
+mod grpc;
+mod memory_store;
+mod metrics;
+mod notification;
+mod persistence;
+pub mod platform_clipboard;
+mod snippets;
+mod watcher;
+
 #[cfg(all(
     unix,
     not(any(
@@ -12,13 +20,6 @@ mod coordinator;
     ))
 ))]
 mod dbus;
-mod error;
-mod grpc;
-mod history_repository;
-mod metrics;
-mod notification;
-mod snippets;
-mod watcher;
 
 use std::{future::Future, net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc};
 
@@ -29,17 +30,17 @@ use snafu::ResultExt;
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
 
-use self::{
-    clipboard_history_store::ClipboardHistoryStore,
-    coordinator::Coordinator,
-    history_repository::HistoryRepository,
-    metrics::Metrics,
-    watcher::{ClipboardWatcher, ClipboardWatcherWorker},
-};
 pub use self::{
     config::Config,
     error::{Error, Result},
     watcher::ClipboardWatcherOptions,
+};
+use self::{
+    coordinator::Coordinator,
+    memory_store::MemoryStore,
+    metrics::Metrics,
+    persistence::Persistence,
+    watcher::{ClipboardWatcher, ClipboardWatcherWorker},
 };
 use crate::snippets::SnippetWatcherEventReceiver;
 
@@ -78,18 +79,18 @@ pub async fn serve_with_shutdown(
         desktop_notification_config.long_plaintext_length,
     );
 
-    let clipboard_backend = backend::new_shared(
+    let platform_clipboard = platform_clipboard::new_shared(
         watcher_opts.clipboard_kinds(),
         &clip_filter,
         &[Arc::new(notification.clone())],
     )
-    .context(error::CreateClipboardBackendSnafu)?;
+    .context(error::CreatePlatformClipboardSnafu)?;
 
     let (coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker) = {
         let ((snippets_watcher, snippet_event_receiver), snippets) =
             snippets::load_and_create_watcher(&snippets).await?;
         tracing::info!("History file path: `{path}`", path = history_file_path.display());
-        let history_repository = HistoryRepository::new(&history_file_path)
+        let history_repository = Persistence::new(&history_file_path)
             .await
             .context(error::CreateHistoryRepositorySnafu)?;
 
@@ -129,14 +130,11 @@ pub async fn serve_with_shutdown(
             tracing::info!("{snippet_count} snippet(s) loaded");
         }
 
-        tracing::info!("Initialize ClipboardHistoryStore with capacity {max_history}");
-        let clipboard_history_store = ClipboardHistoryStore::with_capacity(
-            clipboard_backend.clone(),
-            max_history,
-            primary_threshold,
-        );
+        tracing::info!("Initialize MemoryStore with capacity {max_history}");
+        let clipboard_history_store =
+            MemoryStore::with_capacity(platform_clipboard.clone(), max_history, primary_threshold);
         let (clipboard_watcher, clipboard_watcher_worker) = ClipboardWatcher::new(
-            clipboard_backend,
+            platform_clipboard,
             watcher_opts.clone(),
             clip_filter,
             notification.clone(),
@@ -149,10 +147,10 @@ pub async fn serve_with_shutdown(
             history_flush_interval,
         );
 
-        tracing::info!("Import {clip_count} clip(s) into ClipboardHistoryStore");
+        tracing::info!("Import {clip_count} clip(s) into MemoryStore");
         coordinator.import(&history_clips).await;
 
-        tracing::info!("Import {snippet_count} snippet(s) into ClipboardHistoryStore");
+        tracing::info!("Import {snippet_count} snippet(s) into MemoryStore");
         coordinator.insert_snippets(&snippets).await;
 
         (coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker)

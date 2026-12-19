@@ -9,21 +9,25 @@ use tokio::sync::{Mutex, broadcast};
 
 pub use self::error::Error;
 use self::state::ClipStoreState;
-use crate::backend::ClipboardBackend;
+use crate::platform_clipboard::PlatformClipboard;
 
 #[derive(Clone)]
-pub struct ClipboardHistoryStore {
+pub struct MemoryStore {
     state: Arc<Mutex<ClipStoreState>>,
 }
 
-impl ClipboardHistoryStore {
+impl MemoryStore {
     pub fn with_capacity(
-        backend: Arc<dyn ClipboardBackend>,
+        platform_clipboard: Arc<dyn PlatformClipboard>,
         capacity: usize,
         primary_threshold: time::Duration,
     ) -> Self {
         Self {
-            state: Arc::new(Mutex::new(ClipStoreState::new(backend, capacity, primary_threshold))),
+            state: Arc::new(Mutex::new(ClipStoreState::new(
+                platform_clipboard,
+                capacity,
+                primary_threshold,
+            ))),
         }
     }
 
@@ -32,8 +36,12 @@ impl ClipboardHistoryStore {
     }
 
     #[cfg(test)]
-    pub fn new(backend: Arc<dyn ClipboardBackend>) -> Self {
-        Self::with_capacity(backend, state::DEFAULT_CAPACITY, time::Duration::milliseconds(0))
+    pub fn new(platform_clipboard: Arc<dyn PlatformClipboard>) -> Self {
+        Self::with_capacity(
+            platform_clipboard,
+            state::DEFAULT_CAPACITY,
+            time::Duration::milliseconds(0),
+        )
     }
 
     pub async fn capacity(&self) -> usize { self.state.lock().await.capacity() }
@@ -82,17 +90,17 @@ impl ClipboardHistoryStore {
         id: u64,
         clipboard_kind: ClipboardKind,
     ) -> Result<Option<ClipEntry>, Error> {
-        let (backend, clip) = {
+        let (platform_clipboard, clip) = {
             let mut state = self.state.lock().await;
             let clip = state.prepare_mark(id, clipboard_kind);
-            (state.backend(), clip)
+            (state.platform_clipboard(), clip)
         };
 
         let Some(clip) = clip else {
             return Ok(None);
         };
 
-        backend
+        platform_clipboard
             .store(clipboard_kind, clip.as_ref().clone())
             .await
             .context(error::StoreClipboardContentSnafu)?;
@@ -109,7 +117,7 @@ mod tests {
     use clipcat_base::{ClipEntry, ClipboardKind};
     use tokio::sync::broadcast::error::TryRecvError;
 
-    use crate::{backend::LocalClipboardBackend, clipboard_history_store::ClipboardHistoryStore};
+    use crate::{memory_store::MemoryStore, platform_clipboard::LocalPlatformClipboard};
 
     fn create_clips(n: usize) -> Vec<ClipEntry> {
         (0..n)
@@ -122,53 +130,53 @@ mod tests {
 
     #[tokio::test]
     async fn test_construction() {
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardHistoryStore::new(backend);
-        assert!(mgr.is_empty().await);
-        assert_eq!(mgr.len().await, 0);
-        assert_eq!(mgr.capacity().await, super::state::DEFAULT_CAPACITY);
-        assert!(mgr.get_current_clip(ClipboardKind::Clipboard).await.is_none());
-        assert!(mgr.get_current_clip(ClipboardKind::Primary).await.is_none());
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard);
+        assert!(store.is_empty().await);
+        assert_eq!(store.len().await, 0);
+        assert_eq!(store.capacity().await, super::state::DEFAULT_CAPACITY);
+        assert!(store.get_current_clip(ClipboardKind::Clipboard).await.is_none());
+        assert!(store.get_current_clip(ClipboardKind::Primary).await.is_none());
 
         let cap = 20;
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr =
-            ClipboardHistoryStore::with_capacity(backend, cap, time::Duration::milliseconds(0));
-        assert!(mgr.is_empty().await);
-        assert_eq!(mgr.len().await, 0);
-        assert_eq!(mgr.capacity().await, cap);
-        assert!(mgr.get_current_clip(ClipboardKind::Clipboard).await.is_none());
-        assert!(mgr.get_current_clip(ClipboardKind::Primary).await.is_none());
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store =
+            MemoryStore::with_capacity(platform_clipboard, cap, time::Duration::milliseconds(0));
+        assert!(store.is_empty().await);
+        assert_eq!(store.len().await, 0);
+        assert_eq!(store.capacity().await, cap);
+        assert!(store.get_current_clip(ClipboardKind::Clipboard).await.is_none());
+        assert!(store.get_current_clip(ClipboardKind::Primary).await.is_none());
     }
 
     #[tokio::test]
     async fn test_capacity() {
-        let backend = Arc::new(LocalClipboardBackend::new());
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
         let cap = 10;
-        let mgr =
-            ClipboardHistoryStore::with_capacity(backend, cap, time::Duration::milliseconds(0));
-        assert_eq!(mgr.len().await, 0);
-        assert_eq!(mgr.capacity().await, cap);
+        let store =
+            MemoryStore::with_capacity(platform_clipboard, cap, time::Duration::milliseconds(0));
+        assert_eq!(store.len().await, 0);
+        assert_eq!(store.capacity().await, cap);
 
         let n = 20;
         let clips = create_clips(n);
         for clip in clips {
-            let _ = mgr.insert(clip).await;
+            let _ = store.insert(clip).await;
         }
 
-        assert_eq!(mgr.len().await, cap);
-        assert_eq!(mgr.capacity().await, cap);
+        assert_eq!(store.len().await, cap);
+        assert_eq!(store.capacity().await, cap);
 
         let n = 25;
         let clips = create_clips(n);
-        mgr.import(&clips).await;
+        store.import(&clips).await;
 
-        assert_eq!(mgr.len().await, cap);
-        assert_eq!(mgr.capacity().await, cap);
+        assert_eq!(store.len().await, cap);
+        assert_eq!(store.capacity().await, cap);
 
-        let mut exported = mgr.export(false).await;
+        let mut exported = store.export(false).await;
         exported.sort_unstable();
-        let mut clips = clips[(n - mgr.capacity().await)..].to_vec();
+        let mut clips = clips[(n - store.capacity().await)..].to_vec();
         clips.sort_unstable();
         assert_eq!(exported.len(), clips.len());
         assert_eq!(exported, clips);
@@ -178,17 +186,17 @@ mod tests {
     async fn test_insert() {
         let n = 20;
         let clips = create_clips(n);
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardHistoryStore::new(backend);
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard);
         for clip in &clips {
-            let _ = mgr.insert(clip.clone()).await;
+            let _ = store.insert(clip.clone()).await;
         }
 
-        assert!(mgr.get_current_clip(ClipboardKind::Primary).await.is_some());
-        assert_eq!(mgr.get_current_clip(ClipboardKind::Primary).await, clips.last().cloned());
-        assert_eq!(mgr.len().await, n);
+        assert!(store.get_current_clip(ClipboardKind::Primary).await.is_some());
+        assert_eq!(store.get_current_clip(ClipboardKind::Primary).await, clips.last().cloned());
+        assert_eq!(store.len().await, n);
 
-        let dumped = mgr.export(false).await.into_iter().collect::<HashSet<_>>();
+        let dumped = store.export(false).await.into_iter().collect::<HashSet<_>>();
         let clips = clips.into_iter().collect::<HashSet<_>>();
 
         assert_eq!(dumped, clips);
@@ -198,18 +206,18 @@ mod tests {
     async fn test_import() {
         let n = 10;
         let mut clips = create_clips(n);
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr =
-            ClipboardHistoryStore::with_capacity(backend, 20, time::Duration::milliseconds(0));
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store =
+            MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::milliseconds(0));
 
-        mgr.import(&clips).await;
-        assert_eq!(mgr.len().await, n);
+        store.import(&clips).await;
+        assert_eq!(store.len().await, n);
 
-        assert!(mgr.get_current_clip(ClipboardKind::Clipboard).await.is_none());
-        assert!(mgr.get_current_clip(ClipboardKind::Primary).await.is_none());
-        assert_eq!(mgr.len().await, n);
+        assert!(store.get_current_clip(ClipboardKind::Clipboard).await.is_none());
+        assert!(store.get_current_clip(ClipboardKind::Primary).await.is_none());
+        assert_eq!(store.len().await, n);
 
-        let mut exported = mgr.export(false).await;
+        let mut exported = store.export(false).await;
         clips.sort_unstable();
         exported.sort_unstable();
 
@@ -223,87 +231,87 @@ mod tests {
         let data1 = "ABCDEFG";
         let data2 = "АБВГД";
         let clip = ClipEntry::new(data1.as_bytes(), &MIME, ClipboardKind::Clipboard, None).unwrap();
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardHistoryStore::new(backend);
-        let old_id = mgr.insert(clip).await;
-        assert_eq!(mgr.len().await, 1);
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard);
+        let old_id = store.insert(clip).await;
+        assert_eq!(store.len().await, 1);
 
-        let (ok, new_id) = mgr.replace(old_id, data2.as_bytes(), &MIME).await;
+        let (ok, new_id) = store.replace(old_id, data2.as_bytes(), &MIME).await;
         assert!(ok);
         assert_ne!(old_id, new_id);
-        assert_eq!(mgr.len().await, 1);
+        assert_eq!(store.len().await, 1);
 
-        let clip = mgr.get(new_id).await.unwrap();
+        let clip = store.get(new_id).await.unwrap();
         assert_eq!(clip.as_bytes(), data2.as_bytes());
         assert_eq!(clip.kind(), ClipboardKind::Clipboard);
     }
 
     #[tokio::test]
     async fn test_remove() {
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardHistoryStore::new(backend);
-        assert_eq!(mgr.len().await, 0);
-        assert!(!mgr.remove(43).await);
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard);
+        assert_eq!(store.len().await, 0);
+        assert!(!store.remove(43).await);
 
         let clip = ClipEntry::from_string("АБВГДЕ", ClipboardKind::Primary);
-        let id = mgr.insert(clip).await;
-        assert_eq!(mgr.len().await, 1);
-        assert!(mgr.get_current_clip(ClipboardKind::Clipboard).await.is_none());
-        assert!(mgr.get_current_clip(ClipboardKind::Primary).await.is_some());
+        let id = store.insert(clip).await;
+        assert_eq!(store.len().await, 1);
+        assert!(store.get_current_clip(ClipboardKind::Clipboard).await.is_none());
+        assert!(store.get_current_clip(ClipboardKind::Primary).await.is_some());
 
-        let ok = mgr.remove(id).await;
+        let ok = store.remove(id).await;
         assert!(ok);
-        assert_eq!(mgr.len().await, 0);
-        assert!(mgr.get_current_clip(ClipboardKind::Clipboard).await.is_none());
-        assert!(mgr.get_current_clip(ClipboardKind::Primary).await.is_none());
+        assert_eq!(store.len().await, 0);
+        assert!(store.get_current_clip(ClipboardKind::Clipboard).await.is_none());
+        assert!(store.get_current_clip(ClipboardKind::Primary).await.is_none());
 
-        let ok = mgr.remove(id).await;
+        let ok = store.remove(id).await;
         assert!(!ok);
     }
 
     #[tokio::test]
     async fn test_clear() {
-        let backend = Arc::new(LocalClipboardBackend::new());
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
         let n = 20;
         let clips = create_clips(n);
-        let mgr = ClipboardHistoryStore::new(backend);
+        let store = MemoryStore::new(platform_clipboard);
 
-        mgr.import(&clips).await;
-        assert!(!mgr.is_empty().await);
-        assert_eq!(mgr.len().await, n);
+        store.import(&clips).await;
+        assert!(!store.is_empty().await);
+        assert_eq!(store.len().await, n);
 
-        mgr.clear().await;
-        assert!(mgr.is_empty().await);
-        assert_eq!(mgr.len().await, 0);
+        store.clear().await;
+        assert!(store.is_empty().await);
+        assert_eq!(store.len().await, 0);
     }
 
     #[tokio::test]
     async fn test_capacity_zero_disables_history() {
-        let backend = Arc::new(LocalClipboardBackend::new());
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
         let cap = 0;
-        let mgr =
-            ClipboardHistoryStore::with_capacity(backend, cap, time::Duration::milliseconds(0));
-        assert_eq!(mgr.capacity().await, cap);
+        let store =
+            MemoryStore::with_capacity(platform_clipboard, cap, time::Duration::milliseconds(0));
+        assert_eq!(store.capacity().await, cap);
 
         let clips = create_clips(5);
         for clip in clips {
-            let _ = mgr.insert(clip).await;
+            let _ = store.insert(clip).await;
         }
 
-        assert_eq!(mgr.len().await, 0, "With capacity 0, clips should be immediately evicted");
-        assert!(mgr.export(false).await.is_empty(), "exported clips should be empty");
+        assert_eq!(store.len().await, 0, "With capacity 0, clips should be immediately evicted");
+        assert!(store.export(false).await.is_empty(), "exported clips should be empty");
     }
 
     #[tokio::test]
     async fn test_subscribe_receives_inserted_clips() {
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardHistoryStore::new(backend);
-        let mut rx = mgr.subscribe().await;
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard);
+        let mut rx = store.subscribe().await;
 
         let clips = create_clips(3);
         let ids: Vec<u64> = clips.iter().map(ClipEntry::id).collect();
         for clip in clips {
-            let _ = mgr.insert(clip).await;
+            let _ = store.insert(clip).await;
         }
 
         for expected_id in ids {
@@ -315,27 +323,27 @@ mod tests {
 
     #[tokio::test]
     async fn test_subscribe_no_subscriber_does_not_panic() {
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardHistoryStore::new(backend);
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard);
 
         for clip in create_clips(5) {
-            let _ = mgr.insert(clip).await;
+            let _ = store.insert(clip).await;
         }
-        assert_eq!(mgr.len().await, 5);
+        assert_eq!(store.len().await, 5);
     }
 
     #[tokio::test]
     async fn test_subscribe_receives_replaced_clip() {
         const MIME: mime::Mime = mime::TEXT_PLAIN_UTF_8;
 
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardHistoryStore::new(backend);
-        let old_id = mgr
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard);
+        let old_id = store
             .insert(ClipEntry::new(b"original", &MIME, ClipboardKind::Clipboard, None).unwrap())
             .await;
 
-        let mut rx = mgr.subscribe().await;
-        let (ok, new_id) = mgr.replace(old_id, b"transformed", &MIME).await;
+        let mut rx = store.subscribe().await;
+        let (ok, new_id) = store.replace(old_id, b"transformed", &MIME).await;
         assert!(ok);
 
         let received = rx.try_recv().expect("subscriber should receive replace event");
@@ -346,16 +354,16 @@ mod tests {
 
     #[tokio::test]
     async fn test_subscribe_lagged_when_overrun() {
-        let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardHistoryStore::with_capacity(
-            backend,
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(
+            platform_clipboard,
             super::state::channel_capacity() * 2,
             time::Duration::milliseconds(0),
         );
-        let mut rx = mgr.subscribe().await;
+        let mut rx = store.subscribe().await;
 
         for clip in create_clips(super::state::channel_capacity() + 5) {
-            let _ = mgr.insert(clip).await;
+            let _ = store.insert(clip).await;
         }
 
         match rx.try_recv() {

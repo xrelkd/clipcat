@@ -7,12 +7,12 @@ use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardContent, ClipboardKind
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 
-use crate::backend::ClipboardBackend;
+use crate::platform_clipboard::PlatformClipboard;
 
 const CLIP_EVENT_CHANNEL_CAPACITY: usize = 64;
 
 pub(super) struct ClipStoreState {
-    backend: Arc<dyn ClipboardBackend>,
+    platform_clipboard: Arc<dyn PlatformClipboard>,
 
     primary_threshold: time::Duration,
 
@@ -31,13 +31,13 @@ pub(super) struct ClipStoreState {
 
 impl ClipStoreState {
     pub(super) fn new(
-        backend: Arc<dyn ClipboardBackend>,
+        platform_clipboard: Arc<dyn PlatformClipboard>,
         capacity: usize,
         primary_threshold: time::Duration,
     ) -> Self {
         let (clip_sender, _) = broadcast::channel(CLIP_EVENT_CHANNEL_CAPACITY);
         Self {
-            backend,
+            platform_clipboard,
             primary_threshold,
             capacity,
             clips: HashMap::new(),
@@ -54,7 +54,9 @@ impl ClipStoreState {
 
     pub(super) const fn capacity(&self) -> usize { self.capacity }
 
-    pub(super) fn backend(&self) -> Arc<dyn ClipboardBackend> { self.backend.clone() }
+    pub(super) fn platform_clipboard(&self) -> Arc<dyn PlatformClipboard> {
+        self.platform_clipboard.clone()
+    }
 
     pub(super) fn import(&mut self, clips: &[ClipEntry]) { self.import_iter(clips.iter()); }
 

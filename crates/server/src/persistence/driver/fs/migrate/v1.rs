@@ -4,7 +4,7 @@ use clipcat_base::ClipEntry;
 use snafu::ResultExt;
 use tokio::fs::OpenOptions;
 
-use crate::history_repository::{Error, driver::fs::model, error};
+use crate::persistence::{Error, driver::fs::model, error};
 
 pub async fn load<P>(clips_file_path: P) -> Result<Vec<ClipEntry>, Error>
 where

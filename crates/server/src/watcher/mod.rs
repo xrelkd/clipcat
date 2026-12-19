@@ -17,8 +17,8 @@ pub use self::{
     options::{Error as ClipboardWatcherOptionsError, Options as ClipboardWatcherOptions},
 };
 use crate::{
-    backend::{ClipboardBackend, Error as BackendError},
     notification,
+    platform_clipboard::{Error as PlatformClipboardError, PlatformClipboard},
 };
 
 #[derive(Clone)]
@@ -30,7 +30,7 @@ pub struct ClipboardWatcher {
 
 impl ClipboardWatcher {
     pub fn new(
-        backend: Arc<dyn ClipboardBackend>,
+        platform_clipboard: Arc<dyn PlatformClipboard>,
         opts: ClipboardWatcherOptions,
         clip_filter: Arc<ClipFilter>,
         notification: notification::Notification,
@@ -42,8 +42,13 @@ impl ClipboardWatcher {
             clip_sender: clip_sender.clone(),
             notification,
         };
-        let worker =
-            ClipboardWatcherWorker { backend, clip_sender, clip_filter, is_watching, opts };
+        let worker = ClipboardWatcherWorker {
+            platform_clipboard,
+            clip_sender,
+            clip_filter,
+            is_watching,
+            opts,
+        };
         (watcher, worker)
     }
 
@@ -89,7 +94,7 @@ impl ClipboardWatcher {
 }
 
 pub struct Worker {
-    backend: Arc<dyn ClipboardBackend>,
+    platform_clipboard: Arc<dyn PlatformClipboard>,
     clip_sender: broadcast::Sender<ClipEntry>,
     clip_filter: Arc<ClipFilter>,
     is_watching: Arc<AtomicBool>,
@@ -104,8 +109,8 @@ impl Worker {
     )]
     pub async fn serve(self, shutdown_signal: sigfinn::Shutdown) -> Result<(), Error> {
         let enabled_kinds = self.opts.get_enable_kinds();
-        let Self { backend, is_watching, clip_sender, clip_filter, .. } = self;
-        let mut subscriber = backend.subscribe()?;
+        let Self { platform_clipboard, is_watching, clip_sender, clip_filter, .. } = self;
+        let mut subscriber = platform_clipboard.subscribe()?;
         let mut shutdown_signal = shutdown_signal.into_stream();
         let mut current_contents: [ClipboardContent; ClipboardKind::MAX_LENGTH] =
             [ClipboardContent::default(), ClipboardContent::default(), ClipboardContent::default()];
@@ -116,7 +121,7 @@ impl Worker {
             .map(|(kind, &enable)| (ClipboardKind::from(kind), enable))
         {
             if enable {
-                match backend.load(kind, None).await {
+                match platform_clipboard.load(kind, None).await {
                     Ok(data) => {
                         if !clip_filter.filter_clipboard_content(data.as_ref()) {
                             current_contents[usize::from(kind)] = data.clone();
@@ -129,10 +134,10 @@ impl Worker {
                         }
                     }
                     Err(
-                        BackendError::EmptyClipboard
-                        | BackendError::MatchMime { .. }
-                        | BackendError::UnknownContentType
-                        | BackendError::UnsupportedClipboardKind { .. },
+                        PlatformClipboardError::EmptyClipboard
+                        | PlatformClipboardError::MatchMime { .. }
+                        | PlatformClipboardError::UnknownContentType
+                        | PlatformClipboardError::UnsupportedClipboardKind { .. },
                     ) => {}
                     Err(error) => {
                         tracing::error!("Failed to load clipboard, error: {error}");
@@ -148,7 +153,7 @@ impl Worker {
             };
             let (kind, mime) = maybe_event.context(error::SubscriberClosedSnafu)?;
             if is_watching.load(Ordering::Relaxed) && enabled_kinds[usize::from(kind)] {
-                match backend.load(kind, Some(mime)).await {
+                match platform_clipboard.load(kind, Some(mime)).await {
                     Ok(new_content)
                         if !clip_filter.filter_clipboard_content(new_content.as_ref())
                             && current_contents[usize::from(kind)] != new_content =>
@@ -162,9 +167,9 @@ impl Worker {
                     }
                     Ok(_)
                     | Err(
-                        BackendError::EmptyClipboard
-                        | BackendError::MatchMime { .. }
-                        | BackendError::UnknownContentType,
+                        PlatformClipboardError::EmptyClipboard
+                        | PlatformClipboardError::MatchMime { .. }
+                        | PlatformClipboardError::UnknownContentType,
                     ) => {}
                     Err(error) => {
                         tracing::error!("Failed to load clipboard, error: {error}");
