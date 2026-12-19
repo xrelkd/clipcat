@@ -1,53 +1,64 @@
-use std::{str::FromStr, sync::Arc};
+use std::str::FromStr;
 
 use clipcat_dbus_variant as dbus_variant;
-use tokio::sync::Mutex;
-use zbus::interface;
+use zbus::{
+    fdo::{Error, Result},
+    interface,
+};
 
-use crate::{ClipboardManager, metrics, notification};
+use crate::{coordinator::Coordinator, metrics};
 
-pub struct ManagerService<Notification> {
-    manager: Arc<Mutex<ClipboardManager<Notification>>>,
+pub struct ManagerService {
+    service: Coordinator,
 }
 
-impl<Notification> ManagerService<Notification> {
-    pub const fn new(manager: Arc<Mutex<ClipboardManager<Notification>>>) -> Self {
-        Self { manager }
-    }
+impl ManagerService {
+    pub const fn new(service: Coordinator) -> Self { Self { service } }
 }
 
 #[interface(name = "org.clipcat.clipcat.Manager")]
-impl<Notification> ManagerService<Notification>
-where
-    Notification: notification::Notification + 'static,
-{
-    async fn insert(&self, kind: dbus_variant::ClipboardKind, data: &[u8], mime: &str) -> u64 {
+impl ManagerService {
+    async fn insert(
+        &self,
+        kind: dbus_variant::ClipboardKind,
+        data: &[u8],
+        mime: &str,
+    ) -> Result<u64> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
         let mime = mime::Mime::from_str(mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        let mut manager = self.manager.lock().await;
-        let id = manager.insert(
-            clipcat_base::ClipEntry::new(data, &mime, kind.into(), None).unwrap_or_default(),
-        );
-        let _unused = manager.mark(id, kind.into()).await;
-        drop(manager);
-        id
+        let id = self
+            .service
+            .insert(
+                clipcat_base::ClipEntry::new(data, &mime, kind.into(), None).unwrap_or_default(),
+            )
+            .await
+            .map_err(|err| Error::Failed(format!("Failed to insert clip: {err}")))?;
+        if let Err(err) = self.service.mark(id, kind.into()).await {
+            tracing::warn!("Failed to mark inserted clip {id}: {err}");
+        }
+        Ok(id)
     }
 
     #[zbus(property)]
-    async fn set_clipboard_text_contents(&self, data: &str) {
+    async fn set_clipboard_text_contents(&self, data: &str) -> Result<()> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
         let kind = clipcat_base::ClipboardKind::Clipboard;
-        let mut manager = self.manager.lock().await;
-        let id = manager.insert(
-            clipcat_base::ClipEntry::new(data.as_bytes(), &mime::TEXT_PLAIN_UTF_8, kind, None)
-                .unwrap_or_default(),
-        );
-        let _unused = manager.mark(id, kind).await;
-        drop(manager);
+        let id = self
+            .service
+            .insert(
+                clipcat_base::ClipEntry::new(data.as_bytes(), &mime::TEXT_PLAIN_UTF_8, kind, None)
+                    .unwrap_or_default(),
+            )
+            .await
+            .map_err(|err| Error::Failed(format!("Failed to insert clip: {err}")))?;
+        if let Err(err) = self.service.mark(id, kind).await {
+            tracing::warn!("Failed to mark inserted clip {id}: {err}");
+        }
+        Ok(())
     }
 
     #[zbus(property)]
@@ -55,43 +66,42 @@ where
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let manager = self.manager.lock().await;
-        manager
+        self.service
             .get_current_clip(clipcat_base::ClipboardKind::Clipboard)
-            .map(clipcat_base::ClipEntry::as_utf8_string)
+            .await
+            .map(|clip| clip.as_utf8_string())
             .unwrap_or_default()
     }
 
-    async fn remove(&self, id: u64) -> bool {
+    async fn remove(&self, id: u64) -> Result<bool> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let mut manager = self.manager.lock().await;
-        manager.remove(id)
+        Ok(self.service.remove(id).await)
     }
 
-    async fn batch_remove(&self, ids: Vec<u64>) -> Vec<u64> {
+    async fn batch_remove(&self, ids: Vec<u64>) -> Result<Vec<u64>> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let mut manager = self.manager.lock().await;
-        ids.into_iter().filter(|&id| manager.remove(id)).collect()
+        Ok(self.service.batch_remove(&ids).await)
     }
 
-    async fn clear(&self) {
+    async fn clear(&self) -> Result<()> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let mut manager = self.manager.lock().await;
-        manager.clear();
+        self.service
+            .clear()
+            .await
+            .map_err(|err| Error::Failed(format!("Failed to clear history: {err}")))
     }
 
     async fn get(&self, id: u64) -> zbus::Optional<dbus_variant::ClipEntry> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let manager = self.manager.lock().await;
-        zbus::Optional::from(manager.get(id).map(Into::into))
+        zbus::Optional::from(self.service.get(id).await.map(Into::into))
     }
 
     async fn get_current_clip(
@@ -101,40 +111,37 @@ where
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let manager = self.manager.lock().await;
-        zbus::Optional::from(manager.get_current_clip(kind.into()).map(|clip| clip.clone().into()))
+        zbus::Optional::from(self.service.get_current_clip(kind.into()).await.map(Into::into))
     }
 
     async fn list(&self, preview_length: u64) -> Vec<dbus_variant::ClipEntryMetadata> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let manager = self.manager.lock().await;
-        manager
+        self.service
             .list(usize::try_from(preview_length).unwrap_or(30))
+            .await
             .into_iter()
             .map(dbus_variant::ClipEntryMetadata::from)
             .collect()
     }
 
-    async fn update(&self, id: u64, data: &[u8], mime: &str) -> (bool, u64) {
+    async fn update(&self, id: u64, data: &[u8], mime: &str) -> Result<(bool, u64)> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let (ok, new_id) = {
-            let mime = mime::Mime::from_str(mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-            let mut manager = self.manager.lock().await;
-            manager.replace(id, data, &mime)
-        };
-        (ok, new_id)
+        let mime = mime::Mime::from_str(mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
+        Ok(self.service.replace(id, data, &mime).await)
     }
 
-    async fn mark(&self, id: u64, kind: dbus_variant::ClipboardKind) -> bool {
+    async fn mark(&self, id: u64, kind: dbus_variant::ClipboardKind) -> Result<bool> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let mut manager = self.manager.lock().await;
-        manager.mark(id, kind.into()).await.is_ok()
+        self.service
+            .mark(id, kind.into())
+            .await
+            .map_err(|err| Error::Failed(format!("Failed to mark clip: {err}")))
     }
 
     #[zbus(property)]
@@ -142,7 +149,16 @@ where
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let manager = self.manager.lock().await;
-        manager.len() as u64
+        self.service.len().await as u64
+    }
+
+    async fn flush(&self) -> Result<()> {
+        metrics::dbus::REQUESTS_TOTAL.inc();
+        let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
+
+        self.service
+            .flush()
+            .await
+            .map_err(|err| Error::Failed(format!("Failed to flush history: {err}")))
     }
 }

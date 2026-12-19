@@ -15,7 +15,7 @@ use tokio::{
     io::{AsyncSeekExt, AsyncWriteExt, SeekFrom},
 };
 
-use crate::history::{Error, driver::Driver, error};
+use crate::history_repository::{Error, driver::Driver, error};
 
 const CURRENT_SCHEMA: u64 = model::v2::FileHeader::SCHEMA_VERSION;
 

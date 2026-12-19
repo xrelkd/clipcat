@@ -8,9 +8,9 @@ use tonic::Request;
 use crate::{
     Client,
     error::{
-        BatchRemoveClipError, ClearClipError, GetClipError, GetCurrentClipError, GetLengthError,
-        InsertClipError, ListClipError, MarkClipError, RemoveClipError, SubscribeClipError,
-        UpdateClipError,
+        BatchRemoveClipError, ClearClipError, FlushHistoryError, GetClipError, GetCurrentClipError,
+        GetLengthError, InsertClipError, ListClipError, MarkClipError, RemoveClipError,
+        SubscribeClipError, UpdateClipError,
     },
 };
 
@@ -63,6 +63,8 @@ pub trait Manager {
     async fn batch_remove(&self, ids: &[u64]) -> Result<Vec<u64>, BatchRemoveClipError>;
 
     async fn clear(&self) -> Result<(), ClearClipError>;
+
+    async fn flush(&self) -> Result<(), FlushHistoryError>;
 }
 
 impl Manager for Client {
@@ -223,5 +225,14 @@ impl Manager for Client {
             .await
             .map(|_| ())
             .map_err(|source| ClearClipError::Status { source })
+    }
+
+    async fn flush(&self) -> Result<(), FlushHistoryError> {
+        proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+            .max_decoding_message_size(self.max_decoding_message_size)
+            .flush(Request::new(()))
+            .await
+            .map(|_| ())
+            .map_err(|source| FlushHistoryError::Status { source })
     }
 }

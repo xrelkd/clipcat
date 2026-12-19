@@ -1,30 +1,25 @@
 use clipcat_proto as proto;
 use tonic::{Request, Response, Status};
 
-use crate::{ClipboardWatcherToggle, notification};
+use crate::watcher::ClipboardWatcher;
 
-pub struct WatcherService<Notification> {
-    watcher_toggle: ClipboardWatcherToggle<Notification>,
+pub struct WatcherService {
+    watcher: ClipboardWatcher,
 }
 
-impl<Notification> WatcherService<Notification> {
+impl WatcherService {
     #[inline]
-    pub const fn new(watcher_toggle: ClipboardWatcherToggle<Notification>) -> Self {
-        Self { watcher_toggle }
-    }
+    pub const fn new(watcher: ClipboardWatcher) -> Self { Self { watcher } }
 }
 
 #[tonic::async_trait]
-impl<Notification> proto::Watcher for WatcherService<Notification>
-where
-    Notification: notification::Notification + 'static,
-{
+impl proto::Watcher for WatcherService {
     async fn enable_watcher(
         &self,
         _request: Request<()>,
     ) -> Result<Response<proto::WatcherStateReply>, Status> {
-        self.watcher_toggle.enable();
-        let state = proto::WatcherStateReply { state: self.watcher_toggle.state().into() };
+        self.watcher.enable();
+        let state = proto::WatcherStateReply { state: self.watcher.state().into() };
         Ok(Response::new(state))
     }
 
@@ -32,8 +27,8 @@ where
         &self,
         _request: Request<()>,
     ) -> Result<Response<proto::WatcherStateReply>, Status> {
-        self.watcher_toggle.disable();
-        let state = proto::WatcherStateReply { state: self.watcher_toggle.state().into() };
+        self.watcher.disable();
+        let state = proto::WatcherStateReply { state: self.watcher.state().into() };
         Ok(Response::new(state))
     }
 
@@ -41,8 +36,8 @@ where
         &self,
         _request: Request<()>,
     ) -> Result<Response<proto::WatcherStateReply>, Status> {
-        self.watcher_toggle.toggle();
-        let state = proto::WatcherStateReply { state: self.watcher_toggle.state().into() };
+        self.watcher.toggle();
+        let state = proto::WatcherStateReply { state: self.watcher.state().into() };
         Ok(Response::new(state))
     }
 
@@ -50,7 +45,7 @@ where
         &self,
         _request: Request<()>,
     ) -> Result<Response<proto::WatcherStateReply>, Status> {
-        let state = proto::WatcherStateReply { state: self.watcher_toggle.state().into() };
+        let state = proto::WatcherStateReply { state: self.watcher.state().into() };
         Ok(Response::new(state))
     }
 }

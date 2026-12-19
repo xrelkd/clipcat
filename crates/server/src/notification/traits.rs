@@ -1,8 +1,6 @@
-use std::fmt;
-
 use clipcat_base::ClipboardKind;
 
-pub trait Notification: Send + Sync {
+pub trait NotificationBackend: Send + Sync {
     fn on_started(&self) {}
 
     fn on_image_fetched(&self, _size: usize, _width: usize, _height: usize) {}
@@ -15,15 +13,7 @@ pub trait Notification: Send + Sync {
 
     fn on_watcher_disabled(&self) {}
 
-    fn on_x11_connected<C>(&self, _clipboard_kind: ClipboardKind, _connection_info: C)
-    where
-        C: fmt::Display,
-    {
-    }
+    fn on_x11_connected(&self, _clipboard_kind: ClipboardKind, _connection_info: &str) {}
 
-    fn on_wayland_connected<C>(&self, _clipboard_kind: ClipboardKind, _connection_info: C)
-    where
-        C: fmt::Display,
-    {
-    }
+    fn on_wayland_connected(&self, _clipboard_kind: ClipboardKind, _connection_info: &str) {}
 }

@@ -22,6 +22,8 @@ service Manager {
 
   rpc Length(google.protobuf.Empty) returns (LengthResponse);
 
+  rpc Flush(google.protobuf.Empty) returns (google.protobuf.Empty);
+
   rpc Subscribe(SubscribeRequest) returns (stream SubscribeEvent);
 }
 

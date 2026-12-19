@@ -8,7 +8,7 @@ use tokio::{
     io::{AsyncSeekExt, AsyncWriteExt, SeekFrom},
 };
 
-use crate::history::{
+use crate::history_repository::{
     Error,
     driver::fs::{image_dir_path, image_file_path_from_digest, model},
     error,
