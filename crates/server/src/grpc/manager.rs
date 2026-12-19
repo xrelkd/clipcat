@@ -8,21 +8,18 @@ use tokio_stream::{
 };
 use tonic::{Request, Response, Status};
 
-use crate::{coordinator::Coordinator, notification};
+use crate::coordinator::Coordinator;
 
-pub struct ManagerService<Notification> {
-    service: Coordinator<Notification>,
+pub struct ManagerService {
+    service: Coordinator,
 }
 
-impl<Notification> ManagerService<Notification> {
-    pub const fn new(service: Coordinator<Notification>) -> Self { Self { service } }
+impl ManagerService {
+    pub const fn new(service: Coordinator) -> Self { Self { service } }
 }
 
 #[tonic::async_trait]
-impl<Notification> proto::Manager for ManagerService<Notification>
-where
-    Notification: notification::Notification + 'static,
-{
+impl proto::Manager for ManagerService {
     type SubscribeStream =
         Pin<Box<dyn Stream<Item = Result<proto::SubscribeEvent, Status>> + Send + 'static>>;
 

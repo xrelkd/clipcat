@@ -1,5 +1,4 @@
 use std::{
-    fmt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -67,23 +66,17 @@ impl traits::Notification for Notification {
 
     fn on_watcher_disabled(&self) { drop(self.event_sender.send(Event::WatcherDisabled)); }
 
-    fn on_x11_connected<C>(&self, clipboard_kind: ClipboardKind, connection_info: C)
-    where
-        C: fmt::Display,
-    {
+    fn on_x11_connected(&self, clipboard_kind: ClipboardKind, connection_info: &str) {
         drop(self.event_sender.send(Event::X11Connected {
             clipboard_kind,
-            connection_info: connection_info.to_string(),
+            connection_info: connection_info.to_owned(),
         }));
     }
 
-    fn on_wayland_connected<C>(&self, clipboard_kind: ClipboardKind, connection_info: C)
-    where
-        C: fmt::Display,
-    {
+    fn on_wayland_connected(&self, clipboard_kind: ClipboardKind, connection_info: &str) {
         drop(self.event_sender.send(Event::WaylandConnected {
             clipboard_kind,
-            connection_info: connection_info.to_string(),
+            connection_info: connection_info.to_owned(),
         }));
     }
 }

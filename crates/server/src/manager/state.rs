@@ -11,7 +11,7 @@ use crate::{backend::ClipboardBackend, notification};
 
 const CLIP_EVENT_CHANNEL_CAPACITY: usize = 64;
 
-pub(super) struct ClipboardManagerState<Notification> {
+pub(super) struct ClipboardManagerState {
     backend: Arc<dyn ClipboardBackend>,
 
     primary_threshold: time::Duration,
@@ -26,20 +26,17 @@ pub(super) struct ClipboardManagerState<Notification> {
 
     snippet_ids: HashSet<u64>,
 
-    notification: Notification,
+    notification: notification::NotificationHandle,
 
     clip_sender: broadcast::Sender<ClipEntry>,
 }
 
-impl<Notification> ClipboardManagerState<Notification>
-where
-    Notification: notification::Notification,
-{
+impl ClipboardManagerState {
     pub(super) fn new(
         backend: Arc<dyn ClipboardBackend>,
         capacity: usize,
         primary_threshold: time::Duration,
-        notification: Notification,
+        notification: notification::NotificationHandle,
     ) -> Self {
         let (clip_sender, _) = broadcast::channel(CLIP_EVENT_CHANNEL_CAPACITY);
         Self {

@@ -3,19 +3,16 @@ use tonic::{Response, Status};
 
 use crate::coordinator::Coordinator;
 
-pub struct HistoryService<Notification> {
-    service: Coordinator<Notification>,
+pub struct HistoryService {
+    service: Coordinator,
 }
 
-impl<Notification> HistoryService<Notification> {
-    pub const fn new(service: Coordinator<Notification>) -> Self { Self { service } }
+impl HistoryService {
+    pub const fn new(service: Coordinator) -> Self { Self { service } }
 }
 
 #[tonic::async_trait]
-impl<Notification> proto::History for HistoryService<Notification>
-where
-    Notification: crate::notification::Notification + 'static,
-{
+impl proto::History for HistoryService {
     async fn clear(&self, _request: tonic::Request<()>) -> Result<Response<()>, Status> {
         self.service.clear().await.map_err(|err| {
             let message = format!("Failed to clear history: {err}");

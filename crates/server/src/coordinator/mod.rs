@@ -11,16 +11,16 @@ use crate::{
     error::Error,
     history::HistoryManager,
     manager::{ClipboardManager, Error as ManagerError},
-    notification,
     snippets::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
-    watcher::ClipboardWatcher,
+    watcher::{ClipboardWatcher, ClipboardWatcherToggle},
 };
 
 #[derive(Clone)]
-pub struct Coordinator<Notification> {
-    manager: ClipboardManager<Notification>,
+pub struct Coordinator {
+    manager: ClipboardManager,
     history: HistoryManager,
     dirty: Arc<AtomicBool>,
+    watcher: ClipboardWatcher,
 }
 
 enum Event {
@@ -30,13 +30,16 @@ enum Event {
     Shutdown,
 }
 
-impl<Notification> Coordinator<Notification>
-where
-    Notification: notification::Notification,
-{
-    pub fn new(manager: ClipboardManager<Notification>, history: HistoryManager) -> Self {
-        Self { manager, history, dirty: Arc::new(AtomicBool::new(false)) }
+impl Coordinator {
+    pub fn new(
+        manager: ClipboardManager,
+        history: HistoryManager,
+        watcher: ClipboardWatcher,
+    ) -> Self {
+        Self { manager, history, dirty: Arc::new(AtomicBool::new(false)), watcher }
     }
+
+    pub fn watcher_toggle(&self) -> ClipboardWatcherToggle { self.watcher.get_toggle() }
 
     pub async fn subscribe(&self) -> broadcast::Receiver<ClipEntry> {
         self.manager.subscribe().await
@@ -138,15 +141,9 @@ where
     }
 
     pub async fn history_path(&self) -> std::path::PathBuf { self.history.path().await }
-}
 
-impl<Notification> Coordinator<Notification>
-where
-    Notification: notification::Notification + Clone + 'static,
-{
     pub async fn run(
         &self,
-        clipboard_watcher: ClipboardWatcher<Notification>,
         synchronize_selection_with_clipboard: bool,
         mut snippet_event_receiver: SnippetWatcherEventReceiver,
         handle: Handle<Error>,
@@ -167,8 +164,9 @@ where
         });
         let clip_receiver_handle = tokio::spawn({
             let send = send.clone();
+            let watcher = self.watcher.clone();
             async move {
-                let mut clip_recv = clipboard_watcher.subscribe();
+                let mut clip_recv = watcher.subscribe();
                 loop {
                     match clip_recv.recv().await {
                         Ok(clip) => drop(send.send(Event::NewClip(clip))),

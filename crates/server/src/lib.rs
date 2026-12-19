@@ -24,7 +24,6 @@ use std::{future::Future, net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc};
 
 use clipcat_proto::{HistoryServer, ManagerServer, SystemServer, WatcherServer};
 use futures::FutureExt;
-use notification::Notification;
 use sigfinn::{ExitStatus, Handle, LifecycleManager, Shutdown};
 use snafu::ResultExt;
 use tokio::net::UnixListener;
@@ -40,6 +39,7 @@ use self::{
     history::HistoryManager,
     manager::ClipboardManager,
     metrics::Metrics,
+    notification::Notification,
     watcher::{ClipboardWatcher, ClipboardWatcherToggle, ClipboardWatcherWorker},
 };
 use crate::snippets::SnippetWatcherEventReceiver;
@@ -78,15 +78,16 @@ pub async fn serve_with_shutdown(
             desktop_notification_config.timeout,
             desktop_notification_config.long_plaintext_length,
         );
+    let notification: notification::NotificationHandle = Arc::new(desktop_notification);
 
     let clipboard_backend = backend::new_shared(
         watcher_opts.clipboard_kinds(),
         &clip_filter,
-        &[Arc::new(desktop_notification.clone())],
+        &[Arc::new(notification::EventObserverHandle(notification.clone()))],
     )
     .context(error::CreateClipboardBackendSnafu)?;
 
-    let (clipboard_coordinator, snippets_watcher, snippet_event_receiver) = {
+    let (clipboard_coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker) = {
         let ((snippets_watcher, snippet_event_receiver), snippets) =
             snippets::load_and_create_watcher(&snippets).await?;
         tracing::info!("History file path: `{path}`", path = history_file_path.display());
@@ -135,9 +136,16 @@ pub async fn serve_with_shutdown(
             clipboard_backend.clone(),
             max_history,
             primary_threshold,
-            desktop_notification.clone(),
+            notification.clone(),
         );
-        let clipboard_coordinator = Coordinator::new(clipboard_manager, history_manager);
+        let (clipboard_watcher, clipboard_watcher_worker) = ClipboardWatcher::new(
+            clipboard_backend,
+            watcher_opts.clone(),
+            clip_filter,
+            notification.clone(),
+        );
+        let clipboard_coordinator =
+            Coordinator::new(clipboard_manager, history_manager, clipboard_watcher);
 
         tracing::info!("Import {clip_count} clip(s) into ClipboardManager");
         clipboard_coordinator.import(&history_clips).await;
@@ -145,15 +153,8 @@ pub async fn serve_with_shutdown(
         tracing::info!("Import {snippet_count} snippet(s) into ClipboardManager");
         clipboard_coordinator.insert_snippets(&snippets).await;
 
-        (clipboard_coordinator, snippets_watcher, snippet_event_receiver)
+        (clipboard_coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker)
     };
-
-    let (clipboard_watcher, clipboard_watcher_worker) = ClipboardWatcher::new(
-        clipboard_backend,
-        watcher_opts.clone(),
-        clip_filter,
-        desktop_notification.clone(),
-    );
 
     let lifecycle_manager = LifecycleManager::<Error>::new();
 
@@ -177,7 +178,7 @@ pub async fn serve_with_shutdown(
         let _handle = lifecycle_manager.spawn(
             "D-Bus",
             create_dbus_service_future(
-                clipboard_watcher.get_toggle(),
+                clipboard_coordinator.watcher_toggle(),
                 clipboard_coordinator.clone(),
                 dbus.identifier,
             ),
@@ -193,7 +194,7 @@ pub async fn serve_with_shutdown(
             create_grpc_http_server_future(
                 grpc_listen_address,
                 grpc_access_token.clone(),
-                clipboard_watcher.get_toggle(),
+                clipboard_coordinator.watcher_toggle(),
                 clipboard_coordinator.clone(),
             ),
         );
@@ -205,7 +206,7 @@ pub async fn serve_with_shutdown(
             create_grpc_local_socket_server_future(
                 grpc_local_socket,
                 grpc_access_token,
-                clipboard_watcher.get_toggle(),
+                clipboard_coordinator.watcher_toggle(),
                 clipboard_coordinator.clone(),
             ),
         );
@@ -228,7 +229,6 @@ pub async fn serve_with_shutdown(
     let _handle = lifecycle_manager.spawn(
         "Clipboard worker",
         create_clipboard_worker_future(
-            clipboard_watcher,
             clipboard_coordinator,
             synchronize_selection_with_clipboard,
             snippet_event_receiver,
@@ -236,7 +236,7 @@ pub async fn serve_with_shutdown(
         ),
     );
 
-    desktop_notification.on_started();
+    notification.on_started();
 
     if let Ok(Err(err)) = lifecycle_manager.serve().await {
         tracing::error!("{err}");
@@ -250,8 +250,8 @@ pub async fn serve_with_shutdown(
 fn create_grpc_local_socket_server_future(
     local_socket: PathBuf,
     grpc_access_token: Option<String>,
-    clipboard_watcher_toggle: ClipboardWatcherToggle<notification::DesktopNotification>,
-    coordinator: Coordinator<notification::DesktopNotification>,
+    clipboard_watcher_toggle: ClipboardWatcherToggle,
+    coordinator: Coordinator,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
         async move {
@@ -320,8 +320,8 @@ fn create_grpc_local_socket_server_future(
     ))
 ))]
 fn create_dbus_service_future(
-    clipboard_watcher_toggle: ClipboardWatcherToggle<notification::DesktopNotification>,
-    coordinator: Coordinator<notification::DesktopNotification>,
+    clipboard_watcher_toggle: ClipboardWatcherToggle,
+    coordinator: Coordinator,
     identifier: Option<String>,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
@@ -375,8 +375,8 @@ fn create_clipboard_watcher_worker_future(
 fn create_grpc_http_server_future(
     listen_address: SocketAddr,
     grpc_access_token: Option<String>,
-    clipboard_watcher_toggle: ClipboardWatcherToggle<notification::DesktopNotification>,
-    coordinator: Coordinator<notification::DesktopNotification>,
+    clipboard_watcher_toggle: ClipboardWatcherToggle,
+    coordinator: Coordinator,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
         async move {
@@ -413,8 +413,7 @@ fn create_grpc_http_server_future(
 }
 
 fn create_clipboard_worker_future(
-    clipboard_watcher: ClipboardWatcher<notification::DesktopNotification>,
-    coordinator: Coordinator<notification::DesktopNotification>,
+    coordinator: Coordinator,
     synchronize_selection_with_clipboard: bool,
     snippet_event_receiver: SnippetWatcherEventReceiver,
     handle: Handle<Error>,
@@ -422,7 +421,6 @@ fn create_clipboard_worker_future(
     move |shutdown_signal| {
         async move {
             match serve_worker(
-                clipboard_watcher,
                 coordinator,
                 synchronize_selection_with_clipboard,
                 snippet_event_receiver,
@@ -467,21 +465,14 @@ where
 }
 
 async fn serve_worker(
-    clipboard_watcher: ClipboardWatcher<notification::DesktopNotification>,
-    clipboard_coordinator: Coordinator<notification::DesktopNotification>,
+    coordinator: Coordinator,
     synchronize_selection_with_clipboard: bool,
     snippet_event_receiver: SnippetWatcherEventReceiver,
     handle: Handle<Error>,
     shutdown_signal: Shutdown,
 ) -> Result<()> {
-    clipboard_coordinator
-        .run(
-            clipboard_watcher,
-            synchronize_selection_with_clipboard,
-            snippet_event_receiver,
-            handle,
-            shutdown_signal,
-        )
+    coordinator
+        .run(synchronize_selection_with_clipboard, snippet_event_receiver, handle, shutdown_signal)
         .await
 }
 
@@ -495,8 +486,8 @@ async fn serve_worker(
     ))
 ))]
 async fn serve_dbus(
-    clipboard_watcher_toggle: ClipboardWatcherToggle<notification::DesktopNotification>,
-    coordinator: Coordinator<notification::DesktopNotification>,
+    clipboard_watcher_toggle: ClipboardWatcherToggle,
+    coordinator: Coordinator,
     identifier: Option<String>,
     signal: Shutdown,
 ) -> Result<()> {

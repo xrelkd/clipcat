@@ -11,23 +11,17 @@ pub use self::error::Error;
 use self::state::ClipboardManagerState;
 use crate::{backend::ClipboardBackend, notification};
 
-pub struct ClipboardManager<Notification> {
-    state: Arc<Mutex<ClipboardManagerState<Notification>>>,
+#[derive(Clone)]
+pub struct ClipboardManager {
+    state: Arc<Mutex<ClipboardManagerState>>,
 }
 
-impl<Notification> Clone for ClipboardManager<Notification> {
-    fn clone(&self) -> Self { Self { state: self.state.clone() } }
-}
-
-impl<Notification> ClipboardManager<Notification>
-where
-    Notification: notification::Notification,
-{
+impl ClipboardManager {
     pub fn with_capacity(
         backend: Arc<dyn ClipboardBackend>,
         capacity: usize,
         primary_threshold: time::Duration,
-        notification: Notification,
+        notification: notification::NotificationHandle,
     ) -> Self {
         Self {
             state: Arc::new(Mutex::new(ClipboardManagerState::new(
@@ -44,7 +38,10 @@ where
     }
 
     #[cfg(test)]
-    pub fn new(backend: Arc<dyn ClipboardBackend>, notification: Notification) -> Self {
+    pub fn new(
+        backend: Arc<dyn ClipboardBackend>,
+        notification: notification::NotificationHandle,
+    ) -> Self {
         Self::with_capacity(
             backend,
             state::DEFAULT_CAPACITY,
@@ -123,7 +120,9 @@ mod tests {
     use tokio::sync::broadcast::error::TryRecvError;
 
     use crate::{
-        backend::LocalClipboardBackend, manager::ClipboardManager, notification::DummyNotification,
+        backend::LocalClipboardBackend,
+        manager::ClipboardManager,
+        notification::{DummyNotification, NotificationHandle},
     };
 
     fn create_clips(n: usize) -> Vec<ClipEntry> {
@@ -137,9 +136,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_construction() {
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let backend = Arc::new(LocalClipboardBackend::new());
-        let mgr = ClipboardManager::new(backend, notification);
+        let mgr = ClipboardManager::new(backend, notification.clone());
         assert!(mgr.is_empty().await);
         assert_eq!(mgr.len().await, 0);
         assert_eq!(mgr.capacity().await, super::state::DEFAULT_CAPACITY);
@@ -164,7 +163,7 @@ mod tests {
     #[tokio::test]
     async fn test_capacity() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let cap = 10;
         let mgr = ClipboardManager::with_capacity(
             backend,
@@ -204,7 +203,7 @@ mod tests {
         let n = 20;
         let clips = create_clips(n);
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let mgr = ClipboardManager::new(backend, notification);
         for clip in &clips {
             let _ = mgr.insert(clip.clone()).await;
@@ -225,7 +224,7 @@ mod tests {
         let n = 10;
         let mut clips = create_clips(n);
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let mgr = ClipboardManager::with_capacity(
             backend,
             20,
@@ -255,7 +254,7 @@ mod tests {
         let data2 = "АБВГД";
         let clip = ClipEntry::new(data1.as_bytes(), &MIME, ClipboardKind::Clipboard, None).unwrap();
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let mgr = ClipboardManager::new(backend, notification);
         let old_id = mgr.insert(clip).await;
         assert_eq!(mgr.len().await, 1);
@@ -273,7 +272,7 @@ mod tests {
     #[tokio::test]
     async fn test_remove() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let mgr = ClipboardManager::new(backend, notification);
         assert_eq!(mgr.len().await, 0);
         assert!(!mgr.remove(43).await);
@@ -297,7 +296,7 @@ mod tests {
     #[tokio::test]
     async fn test_clear() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let n = 20;
         let clips = create_clips(n);
         let mgr = ClipboardManager::new(backend, notification);
@@ -314,7 +313,7 @@ mod tests {
     #[tokio::test]
     async fn test_capacity_zero_disables_history() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let cap = 0;
         let mgr = ClipboardManager::with_capacity(
             backend,
@@ -336,7 +335,7 @@ mod tests {
     #[tokio::test]
     async fn test_subscribe_receives_inserted_clips() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let mgr = ClipboardManager::new(backend, notification);
         let mut rx = mgr.subscribe().await;
 
@@ -356,7 +355,7 @@ mod tests {
     #[tokio::test]
     async fn test_subscribe_no_subscriber_does_not_panic() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let mgr = ClipboardManager::new(backend, notification);
 
         for clip in create_clips(5) {
@@ -370,7 +369,7 @@ mod tests {
         const MIME: mime::Mime = mime::TEXT_PLAIN_UTF_8;
 
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let mgr = ClipboardManager::new(backend, notification);
         let old_id = mgr
             .insert(ClipEntry::new(b"original", &MIME, ClipboardKind::Clipboard, None).unwrap())
@@ -389,7 +388,7 @@ mod tests {
     #[tokio::test]
     async fn test_subscribe_lagged_when_overrun() {
         let backend = Arc::new(LocalClipboardBackend::new());
-        let notification = DummyNotification::default();
+        let notification: NotificationHandle = Arc::new(DummyNotification::default());
         let mgr = ClipboardManager::with_capacity(
             backend,
             super::state::channel_capacity() * 2,

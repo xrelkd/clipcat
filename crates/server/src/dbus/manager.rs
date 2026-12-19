@@ -6,21 +6,18 @@ use zbus::{
     interface,
 };
 
-use crate::{coordinator::Coordinator, metrics, notification};
+use crate::{coordinator::Coordinator, metrics};
 
-pub struct ManagerService<Notification> {
-    service: Coordinator<Notification>,
+pub struct ManagerService {
+    service: Coordinator,
 }
 
-impl<Notification> ManagerService<Notification> {
-    pub const fn new(service: Coordinator<Notification>) -> Self { Self { service } }
+impl ManagerService {
+    pub const fn new(service: Coordinator) -> Self { Self { service } }
 }
 
 #[interface(name = "org.clipcat.clipcat.Manager")]
-impl<Notification> ManagerService<Notification>
-where
-    Notification: notification::Notification + 'static,
-{
+impl ManagerService {
     async fn insert(
         &self,
         kind: dbus_variant::ClipboardKind,

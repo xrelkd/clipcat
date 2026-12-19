@@ -7,16 +7,17 @@ use clipcat_base::ClipboardWatcherState;
 
 use crate::notification;
 
-pub struct Toggle<Notification> {
+#[derive(Clone)]
+pub struct Toggle {
     is_watching: Arc<AtomicBool>,
-    notification: Notification,
+    notification: notification::NotificationHandle,
 }
 
-impl<Notification> Toggle<Notification>
-where
-    Notification: notification::Notification,
-{
-    pub const fn new(is_watching: Arc<AtomicBool>, notification: Notification) -> Self {
+impl Toggle {
+    pub fn new(
+        is_watching: Arc<AtomicBool>,
+        notification: notification::NotificationHandle,
+    ) -> Self {
         Self { is_watching, notification }
     }
 

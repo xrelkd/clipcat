@@ -1,24 +1,19 @@
 use clipcat_proto as proto;
 use tonic::{Request, Response, Status};
 
-use crate::{ClipboardWatcherToggle, notification};
+use crate::watcher::ClipboardWatcherToggle;
 
-pub struct WatcherService<Notification> {
-    watcher_toggle: ClipboardWatcherToggle<Notification>,
+pub struct WatcherService {
+    watcher_toggle: ClipboardWatcherToggle,
 }
 
-impl<Notification> WatcherService<Notification> {
+impl WatcherService {
     #[inline]
-    pub const fn new(watcher_toggle: ClipboardWatcherToggle<Notification>) -> Self {
-        Self { watcher_toggle }
-    }
+    pub const fn new(watcher_toggle: ClipboardWatcherToggle) -> Self { Self { watcher_toggle } }
 }
 
 #[tonic::async_trait]
-impl<Notification> proto::Watcher for WatcherService<Notification>
-where
-    Notification: notification::Notification + 'static,
-{
+impl proto::Watcher for WatcherService {
     async fn enable_watcher(
         &self,
         _request: Request<()>,

@@ -23,21 +23,19 @@ use crate::{
     notification,
 };
 
-pub struct ClipboardWatcher<Notification> {
+#[derive(Clone)]
+pub struct ClipboardWatcher {
     is_watching: Arc<AtomicBool>,
     clip_sender: broadcast::Sender<ClipEntry>,
-    notification: Notification,
+    notification: notification::NotificationHandle,
 }
 
-impl<Notification> ClipboardWatcher<Notification>
-where
-    Notification: notification::Notification + Clone,
-{
+impl ClipboardWatcher {
     pub fn new(
         backend: Arc<dyn ClipboardBackend>,
         opts: ClipboardWatcherOptions,
         clip_filter: Arc<ClipFilter>,
-        notification: Notification,
+        notification: notification::NotificationHandle,
     ) -> (Self, ClipboardWatcherWorker) {
         let (clip_sender, _event_receiver) = broadcast::channel(16);
         let is_watching = Arc::new(AtomicBool::new(true));
@@ -55,7 +53,7 @@ where
     pub fn subscribe(&self) -> broadcast::Receiver<ClipEntry> { self.clip_sender.subscribe() }
 
     #[inline]
-    pub fn get_toggle(&self) -> ClipboardWatcherToggle<Notification> {
+    pub fn get_toggle(&self) -> ClipboardWatcherToggle {
         ClipboardWatcherToggle::new(self.is_watching.clone(), self.notification.clone())
     }
 }
