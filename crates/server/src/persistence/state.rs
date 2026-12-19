@@ -1,20 +1,13 @@
-use std::path::PathBuf;
-
 use clipcat_base::ClipEntry;
 
 use crate::persistence::{Error, driver};
 
-pub(super) struct PersistenceState {
-    file_path: PathBuf,
+pub(super) struct State {
     driver: Box<dyn driver::Driver>,
 }
 
-impl PersistenceState {
-    pub(super) fn new(file_path: PathBuf, driver: Box<dyn driver::Driver>) -> Self {
-        Self { file_path, driver }
-    }
-
-    pub(super) fn path(&self) -> PathBuf { self.file_path.clone() }
+impl State {
+    pub(super) fn new(driver: Box<dyn driver::Driver>) -> Self { Self { driver } }
 
     pub(super) async fn put(&mut self, data: &ClipEntry) -> Result<(), Error> {
         self.driver.put(data).await

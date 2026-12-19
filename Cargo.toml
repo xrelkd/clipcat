@@ -37,7 +37,9 @@ tracing-journald   = "0.3"
 tracing-subscriber = "0.3"
 
 bincode    = "1"
+crc32fast  = "1"
 http-serde = "2"
+postcard   = { version = "1", features = ["use-std"] }
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_with = "3"

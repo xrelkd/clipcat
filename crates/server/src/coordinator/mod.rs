@@ -1,4 +1,5 @@
 use std::{
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -203,7 +204,7 @@ impl Coordinator {
     }
 
     #[inline]
-    pub async fn history_path(&self) -> std::path::PathBuf { self.history.path().await }
+    pub fn history_path(&self) -> &Path { self.history.path() }
 
     fn notify_inserted(&self, entry: &ClipEntry) {
         match entry.as_ref() {
@@ -322,7 +323,7 @@ impl Coordinator {
         if let Err(err) = self.shutdown_flush().await {
             tracing::warn!("Failed to save history, error: {err}");
         }
-        tracing::info!("Clips are stored in `{path}`", path = self.history_path().await.display());
+        tracing::info!("Clips are stored in `{path}`", path = self.history_path().display());
 
         snippets_event_handle.abort();
         clip_receiver_handle.abort();
