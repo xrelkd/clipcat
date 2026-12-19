@@ -1,6 +1,3 @@
-use std::sync::Arc;
-
-use tokio::sync::Mutex;
 use zbus::{
     fdo::{Error, Result},
     interface,
@@ -9,11 +6,11 @@ use zbus::{
 use crate::{history::HistoryManager, metrics};
 
 pub struct HistoryService {
-    history: Arc<Mutex<HistoryManager>>,
+    history: HistoryManager,
 }
 
 impl HistoryService {
-    pub const fn new(history: Arc<Mutex<HistoryManager>>) -> Self { Self { history } }
+    pub const fn new(history: HistoryManager) -> Self { Self { history } }
 }
 
 #[interface(name = "org.clipcat.clipcat.History")]
@@ -22,8 +19,7 @@ impl HistoryService {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        let mut history = self.history.lock().await;
-        history
+        self.history
             .clear()
             .await
             .map_err(|err| Error::Failed(format!("Failed to clear history: {err}")))

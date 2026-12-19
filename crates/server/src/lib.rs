@@ -28,10 +28,7 @@ use notification::Notification;
 use sigfinn::{ExitStatus, Handle, LifecycleManager, Shutdown};
 use snafu::ResultExt;
 use snippets::SnippetWatcherEvent;
-use tokio::{
-    net::UnixListener,
-    sync::{Mutex, broadcast::error::RecvError},
-};
+use tokio::{net::UnixListener, sync::broadcast::error::RecvError};
 use tokio_stream::wrappers::UnixListenerStream;
 
 pub use self::{
@@ -93,18 +90,24 @@ pub async fn serve_with_shutdown(
         let ((snippets_watcher, snippet_event_receiver), snippets) =
             snippets::load_and_create_watcher(&snippets).await?;
         tracing::info!("History file path: `{path}`", path = history_file_path.display());
-        let mut history_manager = HistoryManager::new(&history_file_path)
+        let history_manager = HistoryManager::new(&history_file_path)
             .await
             .context(error::CreateHistoryManagerSnafu)?;
 
         let history_clips = if clear_history_on_start {
-            tracing::info!("Clearing history at `{path}`", path = history_manager.path().display());
+            tracing::info!(
+                "Clearing history at `{path}`",
+                path = history_manager.path().await.display()
+            );
             if let Err(err) = history_manager.clear().await {
                 tracing::error!("Failed to clear clipboard history, error: {err}");
             }
             Vec::new()
         } else {
-            tracing::info!("Load history from `{path}`", path = history_manager.path().display());
+            tracing::info!(
+                "Load history from `{path}`",
+                path = history_manager.path().await.display()
+            );
             history_manager
                 .load()
                 .await
@@ -112,7 +115,7 @@ pub async fn serve_with_shutdown(
                     tracing::error!(
                         "Could not load history, data might be corrupted, please remove `{path}`, \
                          error: {err}",
-                        path = history_manager.path().display()
+                        path = history_file_path.display()
                     );
                 })
                 .unwrap_or_default()
@@ -128,7 +131,7 @@ pub async fn serve_with_shutdown(
         }
 
         tracing::info!("Initialize ClipboardManager with capacity {max_history}");
-        let mut clipboard_manager = ClipboardManager::with_capacity(
+        let clipboard_manager = ClipboardManager::with_capacity(
             clipboard_backend.clone(),
             max_history,
             primary_threshold,
@@ -136,17 +139,12 @@ pub async fn serve_with_shutdown(
         );
 
         tracing::info!("Import {clip_count} clip(s) into ClipboardManager");
-        clipboard_manager.import(&history_clips);
+        clipboard_manager.import(&history_clips).await;
 
         tracing::info!("Import {snippet_count} snippet(s) into ClipboardManager");
-        clipboard_manager.insert_snippets(&snippets);
+        clipboard_manager.insert_snippets(&snippets).await;
 
-        (
-            Arc::new(Mutex::new(clipboard_manager)),
-            Arc::new(Mutex::new(history_manager)),
-            snippets_watcher,
-            snippet_event_receiver,
-        )
+        (clipboard_manager, history_manager, snippets_watcher, snippet_event_receiver)
     };
 
     let (clipboard_watcher, clipboard_watcher_worker) = ClipboardWatcher::new(
@@ -255,8 +253,8 @@ fn create_grpc_local_socket_server_future(
     local_socket: PathBuf,
     grpc_access_token: Option<String>,
     clipboard_watcher_toggle: ClipboardWatcherToggle<notification::DesktopNotification>,
-    clipboard_manager: Arc<Mutex<ClipboardManager<notification::DesktopNotification>>>,
-    history_manager: Arc<Mutex<HistoryManager>>,
+    clipboard_manager: ClipboardManager<notification::DesktopNotification>,
+    history_manager: HistoryManager,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
         async move {
@@ -326,8 +324,8 @@ fn create_grpc_local_socket_server_future(
 ))]
 fn create_dbus_service_future(
     clipboard_watcher_toggle: ClipboardWatcherToggle<notification::DesktopNotification>,
-    clipboard_manager: Arc<Mutex<ClipboardManager<notification::DesktopNotification>>>,
-    clipboard_history: Arc<Mutex<HistoryManager>>,
+    clipboard_manager: ClipboardManager<notification::DesktopNotification>,
+    clipboard_history: HistoryManager,
     identifier: Option<String>,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
@@ -390,7 +388,7 @@ fn create_grpc_http_server_future(
     listen_address: SocketAddr,
     grpc_access_token: Option<String>,
     clipboard_watcher_toggle: ClipboardWatcherToggle<notification::DesktopNotification>,
-    clipboard_manager: Arc<Mutex<ClipboardManager<notification::DesktopNotification>>>,
+    clipboard_manager: ClipboardManager<notification::DesktopNotification>,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
         async move {
@@ -428,8 +426,8 @@ fn create_grpc_http_server_future(
 
 fn create_clipboard_worker_future(
     clipboard_watcher: ClipboardWatcher<notification::DesktopNotification>,
-    clipboard_manager: Arc<Mutex<ClipboardManager<notification::DesktopNotification>>>,
-    history_manager: Arc<Mutex<HistoryManager>>,
+    clipboard_manager: ClipboardManager<notification::DesktopNotification>,
+    history_manager: HistoryManager,
     synchronize_selection_with_clipboard: bool,
     snippet_event_receiver: SnippetWatcherEventReceiver,
     handle: Handle<Error>,
@@ -488,8 +486,8 @@ where
 )]
 async fn serve_worker(
     clipboard_watcher: ClipboardWatcher<notification::DesktopNotification>,
-    clipboard_manager: Arc<Mutex<ClipboardManager<notification::DesktopNotification>>>,
-    history_manager: Arc<Mutex<HistoryManager>>,
+    clipboard_manager: ClipboardManager<notification::DesktopNotification>,
+    history_manager: HistoryManager,
     synchronize_selection_with_clipboard: bool,
     mut snippet_event_receiver: SnippetWatcherEventReceiver,
     handle: Handle<Error>,
@@ -547,12 +545,10 @@ async fn serve_worker(
         match event {
             Event::Shutdown => break,
             Event::RemoveSnippet(clip_id) => {
-                let mut clipboard_manager = clipboard_manager.lock().await;
-                let _ = clipboard_manager.remove_snippet(clip_id);
+                let _ = clipboard_manager.remove_snippet(clip_id).await;
             }
             Event::NewSnippet(snippet) => {
-                let mut clipboard_manager = clipboard_manager.lock().await;
-                clipboard_manager.insert_snippets(&[snippet]);
+                clipboard_manager.insert_snippets(&[snippet]).await;
             }
             Event::NewClip(clip) => {
                 tracing::debug!(
@@ -561,18 +557,14 @@ async fn serve_worker(
                     basic_info = clip.basic_information()
                 );
 
+                let id = clipboard_manager.insert(clip.clone()).await;
+                if synchronize_selection_with_clipboard
+                    && clip.kind() == ClipboardKind::Clipboard
+                    && let Err(err) = clipboard_manager.mark(id, ClipboardKind::Primary).await
                 {
-                    let mut clipboard_manager = clipboard_manager.lock().await;
-                    let id = clipboard_manager.insert(clip.clone());
-                    if synchronize_selection_with_clipboard
-                        && clip.kind() == ClipboardKind::Clipboard
-                        && let Err(err) = clipboard_manager.mark(id, ClipboardKind::Primary).await
-                    {
-                        tracing::warn!("{err}");
-                    }
+                    tracing::warn!("{err}");
                 }
 
-                let mut history_manager = history_manager.lock().await;
                 if let Err(err) = history_manager.put(&clip).await {
                     tracing::error!("{err}");
                 }
@@ -580,20 +572,14 @@ async fn serve_worker(
         }
     }
 
-    let (clips, history_capacity) = {
-        let manager = clipboard_manager.lock().await;
-        (manager.export(false), manager.capacity())
-    };
+    let clips = clipboard_manager.export(false).await;
+    let history_capacity = clipboard_manager.capacity().await;
 
-    {
-        tracing::info!("Save history and shrink to capacity {history_capacity}");
-        let mut history_manager = history_manager.lock().await;
-        if let Err(err) = history_manager.save_and_shrink_to(&clips, history_capacity).await {
-            tracing::warn!("Failed to save history, error: {err}");
-        }
-        tracing::info!("Clips are stored in `{path}`", path = history_manager.path().display());
-        drop(history_manager);
+    tracing::info!("Save history and shrink to capacity {history_capacity}");
+    if let Err(err) = history_manager.save_and_shrink_to(&clips, history_capacity).await {
+        tracing::warn!("Failed to save history, error: {err}");
     }
+    tracing::info!("Clips are stored in `{path}`", path = history_manager.path().await.display());
 
     snippets_event_handle.abort();
     clip_receiver_handle.abort();
@@ -613,8 +599,8 @@ async fn serve_worker(
 ))]
 async fn serve_dbus(
     clipboard_watcher_toggle: ClipboardWatcherToggle<notification::DesktopNotification>,
-    clipboard_manager: Arc<Mutex<ClipboardManager<notification::DesktopNotification>>>,
-    clipboard_history: Arc<Mutex<HistoryManager>>,
+    clipboard_manager: ClipboardManager<notification::DesktopNotification>,
+    clipboard_history: HistoryManager,
     identifier: Option<String>,
     signal: Shutdown,
 ) -> Result<()> {
