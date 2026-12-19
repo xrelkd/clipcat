@@ -27,7 +27,7 @@ use crate::{
 pub struct ClipboardWatcher {
     is_watching: Arc<AtomicBool>,
     clip_sender: broadcast::Sender<ClipEntry>,
-    notification: notification::NotificationHandle,
+    notification: notification::Notification,
 }
 
 impl ClipboardWatcher {
@@ -35,7 +35,7 @@ impl ClipboardWatcher {
         backend: Arc<dyn ClipboardBackend>,
         opts: ClipboardWatcherOptions,
         clip_filter: Arc<ClipFilter>,
-        notification: notification::NotificationHandle,
+        notification: notification::Notification,
     ) -> (Self, ClipboardWatcherWorker) {
         let (clip_sender, _event_receiver) = broadcast::channel(16);
         let is_watching = Arc::new(AtomicBool::new(true));

@@ -26,7 +26,7 @@ pub(super) struct ClipboardManagerState {
 
     snippet_ids: HashSet<u64>,
 
-    notification: notification::NotificationHandle,
+    notification: notification::Notification,
 
     clip_sender: broadcast::Sender<ClipEntry>,
 }
@@ -36,7 +36,7 @@ impl ClipboardManagerState {
         backend: Arc<dyn ClipboardBackend>,
         capacity: usize,
         primary_threshold: time::Duration,
-        notification: notification::NotificationHandle,
+        notification: notification::Notification,
     ) -> Self {
         let (clip_sender, _) = broadcast::channel(CLIP_EVENT_CHANNEL_CAPACITY);
         Self {

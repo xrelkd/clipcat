@@ -49,7 +49,7 @@ impl Notification {
     }
 }
 
-impl traits::Notification for Notification {
+impl traits::NotificationBackend for Notification {
     fn on_started(&self) { drop(self.event_sender.send(Event::DaemonStarted)); }
 
     fn on_image_fetched(&self, size: usize, width: usize, height: usize) {
@@ -188,10 +188,18 @@ impl clipcat_clipboard::EventObserver for Notification {
     ) {
         match backend_kind {
             clipcat_clipboard::ListenerKind::X11 => {
-                traits::Notification::on_x11_connected(self, clipboard_kind, connection_info);
+                traits::NotificationBackend::on_x11_connected(
+                    self,
+                    clipboard_kind,
+                    connection_info,
+                );
             }
             clipcat_clipboard::ListenerKind::Wayland => {
-                traits::Notification::on_wayland_connected(self, clipboard_kind, connection_info);
+                traits::NotificationBackend::on_wayland_connected(
+                    self,
+                    clipboard_kind,
+                    connection_info,
+                );
             }
         }
     }

@@ -1,6 +1,6 @@
 use clipcat_base::ClipboardKind;
 
-pub trait Notification: Send + Sync {
+pub trait NotificationBackend: Send + Sync {
     fn on_started(&self) {}
 
     fn on_image_fetched(&self, _size: usize, _width: usize, _height: usize) {}

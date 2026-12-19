@@ -39,7 +39,6 @@ use self::{
     history::HistoryManager,
     manager::ClipboardManager,
     metrics::Metrics,
-    notification::Notification,
     watcher::{ClipboardWatcher, ClipboardWatcherToggle, ClipboardWatcherWorker},
 };
 use crate::snippets::SnippetWatcherEventReceiver;
@@ -72,18 +71,16 @@ pub async fn serve_with_shutdown(
     let clip_filter =
         Arc::new(watcher_opts.generate_clip_filter().context(error::GenerateClipFilterSnafu)?);
 
-    let (desktop_notification, desktop_notification_worker) =
-        notification::DesktopNotification::new(
-            desktop_notification_config.icon,
-            desktop_notification_config.timeout,
-            desktop_notification_config.long_plaintext_length,
-        );
-    let notification: notification::NotificationHandle = Arc::new(desktop_notification);
+    let (notification, notification_worker) = notification::Notification::new_desktop(
+        desktop_notification_config.icon,
+        desktop_notification_config.timeout,
+        desktop_notification_config.long_plaintext_length,
+    );
 
     let clipboard_backend = backend::new_shared(
         watcher_opts.clipboard_kinds(),
         &clip_filter,
-        &[Arc::new(notification::EventObserverHandle(notification.clone()))],
+        &[Arc::new(notification.clone())],
     )
     .context(error::CreateClipboardBackendSnafu)?;
 
@@ -161,7 +158,7 @@ pub async fn serve_with_shutdown(
     if desktop_notification_config.enable {
         let _handle = lifecycle_manager.spawn(
             "Desktop notification worker",
-            create_desktop_notification_worker_future(desktop_notification_worker),
+            create_desktop_notification_worker_future(notification_worker),
         );
     }
 
@@ -339,7 +336,7 @@ fn create_dbus_service_future(
 }
 
 fn create_desktop_notification_worker_future(
-    worker: notification::DesktopNotificationWorker,
+    worker: notification::NotificationWorker,
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |signal| {
         async move {
