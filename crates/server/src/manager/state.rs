@@ -223,7 +223,7 @@ where
         Some(clip.clone())
     }
 
-    fn is_snippet(&self, id: u64) -> bool { self.snippet_ids.contains(&id) }
+    pub(super) fn is_snippet(&self, id: u64) -> bool { self.snippet_ids.contains(&id) }
 }
 
 #[cfg(test)]

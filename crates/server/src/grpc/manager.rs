@@ -8,14 +8,14 @@ use tokio_stream::{
 };
 use tonic::{Request, Response, Status};
 
-use crate::{ClipboardManager, notification};
+use crate::{coordinator::Coordinator, notification};
 
 pub struct ManagerService<Notification> {
-    manager: ClipboardManager<Notification>,
+    service: Coordinator<Notification>,
 }
 
 impl<Notification> ManagerService<Notification> {
-    pub const fn new(manager: ClipboardManager<Notification>) -> Self { Self { manager } }
+    pub const fn new(service: Coordinator<Notification>) -> Self { Self { service } }
 }
 
 #[tonic::async_trait]
@@ -33,12 +33,15 @@ where
         let proto::InsertRequest { data, mime, kind } = request.into_inner();
         let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
         let id = self
-            .manager
+            .service
             .insert(
                 clipcat_base::ClipEntry::new(&data, &mime, kind.into(), None).unwrap_or_default(),
             )
-            .await;
-        let _unused = self.manager.mark(id, kind.into()).await;
+            .await
+            .map_err(|err| Status::internal(format!("Failed to insert clip: {err}")))?;
+        if let Err(err) = self.service.mark(id, kind.into()).await {
+            tracing::warn!("Failed to mark inserted clip {id}: {err}");
+        }
         Ok(Response::new(proto::InsertResponse { id }))
     }
 
@@ -47,7 +50,11 @@ where
         request: Request<proto::RemoveRequest>,
     ) -> Result<Response<proto::RemoveResponse>, Status> {
         let id = request.into_inner().id;
-        let ok = self.manager.remove(id).await;
+        let ok = self.service.remove(id).await;
+        self.service
+            .flush_if_dirty()
+            .await
+            .map_err(|err| Status::internal(format!("Failed to persist history: {err}")))?;
         Ok(Response::new(proto::RemoveResponse { ok }))
     }
 
@@ -55,17 +62,19 @@ where
         &self,
         request: Request<proto::BatchRemoveRequest>,
     ) -> Result<Response<proto::BatchRemoveResponse>, Status> {
-        let mut ids = Vec::new();
-        for id in request.into_inner().ids {
-            if self.manager.remove(id).await {
-                ids.push(id);
-            }
-        }
+        let ids = self.service.batch_remove(&request.into_inner().ids).await;
+        self.service
+            .flush_if_dirty()
+            .await
+            .map_err(|err| Status::internal(format!("Failed to persist history: {err}")))?;
         Ok(Response::new(proto::BatchRemoveResponse { ids }))
     }
 
     async fn clear(&self, _request: Request<()>) -> Result<Response<()>, Status> {
-        self.manager.clear().await;
+        self.service
+            .clear()
+            .await
+            .map_err(|err| Status::internal(format!("Failed to clear history: {err}")))?;
         Ok(Response::new(()))
     }
 
@@ -74,7 +83,7 @@ where
         request: Request<proto::GetRequest>,
     ) -> Result<Response<proto::GetResponse>, Status> {
         let proto::GetRequest { id } = request.into_inner();
-        let data = self.manager.get(id).await.map(Into::into);
+        let data = self.service.get(id).await.map(Into::into);
         Ok(Response::new(proto::GetResponse { data }))
     }
 
@@ -83,7 +92,7 @@ where
         request: Request<proto::GetCurrentClipRequest>,
     ) -> Result<Response<proto::GetCurrentClipResponse>, Status> {
         let kind = request.into_inner().kind.into();
-        let data = self.manager.get_current_clip(kind).await.map(Into::into);
+        let data = self.service.get_current_clip(kind).await.map(Into::into);
         Ok(Response::new(proto::GetCurrentClipResponse { data }))
     }
 
@@ -93,7 +102,7 @@ where
     ) -> Result<Response<proto::ListResponse>, Status> {
         let proto::ListRequest { preview_length } = request.into_inner();
         let metadata = self
-            .manager
+            .service
             .list(usize::try_from(preview_length).unwrap_or(30))
             .await
             .into_iter()
@@ -108,7 +117,13 @@ where
     ) -> Result<Response<proto::UpdateResponse>, Status> {
         let proto::UpdateRequest { id, data, mime } = request.into_inner();
         let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        let (ok, new_id) = self.manager.replace(id, &data, &mime).await;
+        let (ok, new_id) = self.service.replace(id, &data, &mime).await;
+        if ok {
+            self.service
+                .flush_if_dirty()
+                .await
+                .map_err(|err| Status::internal(format!("Failed to persist history: {err}")))?;
+        }
         Ok(Response::new(proto::UpdateResponse { ok, new_id }))
     }
 
@@ -117,7 +132,17 @@ where
         request: Request<proto::MarkRequest>,
     ) -> Result<Response<proto::MarkResponse>, Status> {
         let proto::MarkRequest { id, kind } = request.into_inner();
-        let ok = self.manager.mark(id, kind.into()).await.is_ok();
+        let ok = self
+            .service
+            .mark(id, kind.into())
+            .await
+            .map_err(|err| Status::internal(format!("Failed to mark clip: {err}")))?;
+        if ok {
+            self.service
+                .flush_if_dirty()
+                .await
+                .map_err(|err| Status::internal(format!("Failed to persist history: {err}")))?;
+        }
         Ok(Response::new(proto::MarkResponse { ok }))
     }
 
@@ -125,7 +150,7 @@ where
         &self,
         _request: Request<()>,
     ) -> Result<Response<proto::LengthResponse>, Status> {
-        let length = self.manager.len().await as u64;
+        let length = self.service.len().await as u64;
         Ok(Response::new(proto::LengthResponse { length }))
     }
 
@@ -135,7 +160,7 @@ where
     ) -> Result<Response<Self::SubscribeStream>, Status> {
         let proto::SubscribeRequest { preview_length } = request.into_inner();
         let preview_length = usize::try_from(preview_length).unwrap_or(30);
-        let receiver = self.manager.subscribe().await;
+        let receiver = self.service.subscribe().await;
         let stream = BroadcastStream::new(receiver).filter_map(move |result| match result {
             Ok(entry) => {
                 let metadata = proto::ClipEntryMetadata::from(entry.metadata(Some(preview_length)));

@@ -94,22 +94,25 @@ where
         self.state.lock().await.replace(old_id, data, mime)
     }
 
-    pub async fn mark(&self, id: u64, clipboard_kind: ClipboardKind) -> Result<(), Error> {
+    pub async fn mark(&self, id: u64, clipboard_kind: ClipboardKind) -> Result<bool, Error> {
         let (backend, clip) = {
             let mut state = self.state.lock().await;
             let clip = state.prepare_mark(id, clipboard_kind);
             (state.backend(), clip)
         };
 
-        if let Some(clip) = clip {
-            backend
-                .store(clipboard_kind, clip.as_ref().clone())
-                .await
-                .context(error::StoreClipboardContentSnafu)?;
-        }
+        let Some(clip) = clip else {
+            return Ok(false);
+        };
 
-        Ok(())
+        backend
+            .store(clipboard_kind, clip.as_ref().clone())
+            .await
+            .context(error::StoreClipboardContentSnafu)?;
+        Ok(true)
     }
+
+    pub async fn is_snippet(&self, id: u64) -> bool { self.state.lock().await.is_snippet(id) }
 }
 
 #[cfg(test)]

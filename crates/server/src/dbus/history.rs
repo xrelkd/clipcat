@@ -3,23 +3,26 @@ use zbus::{
     interface,
 };
 
-use crate::{history::HistoryManager, metrics};
+use crate::{coordinator::Coordinator, metrics, notification};
 
-pub struct HistoryService {
-    history: HistoryManager,
+pub struct HistoryService<Notification> {
+    service: Coordinator<Notification>,
 }
 
-impl HistoryService {
-    pub const fn new(history: HistoryManager) -> Self { Self { history } }
+impl<Notification> HistoryService<Notification> {
+    pub const fn new(service: Coordinator<Notification>) -> Self { Self { service } }
 }
 
 #[interface(name = "org.clipcat.clipcat.History")]
-impl HistoryService {
+impl<Notification> HistoryService<Notification>
+where
+    Notification: notification::Notification + 'static,
+{
     async fn clear(&self) -> Result<()> {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        self.history
+        self.service
             .clear()
             .await
             .map_err(|err| Error::Failed(format!("Failed to clear history: {err}")))

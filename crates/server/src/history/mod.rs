@@ -47,7 +47,6 @@ impl HistoryManager {
         self.state.lock().await.save(data).await
     }
 
-    #[expect(dead_code, reason = "Kept for future shrink functionality")]
     pub async fn shrink_to(&self, min_capacity: usize) -> Result<(), Error> {
         self.state.lock().await.shrink_to(min_capacity).await
     }
