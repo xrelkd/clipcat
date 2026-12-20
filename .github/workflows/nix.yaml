@@ -49,4 +49,4 @@ jobs:
           ./result/bin/clipcatctl version --client
           ./result/bin/clipcat-menu version --client
           ./result/bin/clipcat-notify version
-          ./result/bin/clipcat-tray version
+          ./result/bin/clipcat-gui version
