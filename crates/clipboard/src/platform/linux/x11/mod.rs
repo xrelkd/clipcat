@@ -221,10 +221,17 @@ pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error
 pub fn clear(kind: ClipboardKind) -> Result<(), Error> {
     let (conn, _screen, window, atoms) = open(None)?;
     let selection = atoms.selection(kind);
-    let set_cookie = conn
-        .set_selection_owner(Atom::from(AtomEnum::NONE), selection, CURRENT_TIME)
-        .context(error::ConnectionSnafu)?;
-    drop(set_cookie);
+    conn.set_selection_owner(x11rb::NONE, selection, CURRENT_TIME)
+        .context(error::ConnectionSnafu)
+        .map(|_| ())?;
+    conn.flush().context(error::ConnectionSnafu)?;
+    // Round-trip to ensure the server has applied the owner change before
+    // returning.
+    let _reply = conn
+        .get_selection_owner(selection)
+        .context(error::ConnectionSnafu)?
+        .reply()
+        .context(error::ReplySnafu)?;
     drop(conn.destroy_window(window));
     conn.flush().context(error::ConnectionSnafu)?;
     Ok(())
