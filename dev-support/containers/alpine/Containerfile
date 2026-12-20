@@ -20,7 +20,7 @@ WORKDIR /build
 COPY . /build
 
 # Build only the binaries shipped in this image.
-# `clipcat-tray` is intentionally excluded because it pulls in D-Bus dependencies
+# `clipcat-gui` is intentionally excluded because it pulls in D-Bus dependencies
 # that are not needed in this container and would require extra system packages.
 RUN cargo build --locked --release \
     --package clipcatd \
