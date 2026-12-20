@@ -1,4 +1,4 @@
-use clipcat_base::{ClipEntryMetadata, ClipboardKind};
+use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use clipcat_client::{Client, Clips};
 use snafu::ResultExt;
 use tokio::runtime::Runtime;
@@ -43,6 +43,32 @@ impl ClipboardBackend {
         client.mark(id, ClipboardKind::Clipboard).await.map(|_ok| ()).map_err(|err| {
             self.client = None;
             Error::PromoteClip { error: err.to_string() }
+        })
+    }
+
+    /// Gets a full clip entry by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the request fails.
+    pub async fn get_clip(&mut self, id: u64) -> Result<ClipEntry, Error> {
+        let client = self.ensure_client().await?;
+        client.get(id).await.map_err(|err| {
+            self.client = None;
+            Error::GetClip { error: err.to_string() }
+        })
+    }
+
+    /// Removes a clip by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the request fails.
+    pub async fn remove_clip(&mut self, id: u64) -> Result<(), Error> {
+        let client = self.ensure_client().await?;
+        client.remove(id).await.map(|_ok| ()).map_err(|err| {
+            self.client = None;
+            Error::RemoveClip { error: err.to_string() }
         })
     }
 
@@ -91,5 +117,23 @@ impl PickerBackend {
     /// Returns an error string if the request fails.
     pub fn promote_clip(&mut self, id: u64) -> Result<(), String> {
         self.runtime.block_on(self.backend.promote_clip(id)).map_err(|err| err.to_string())
+    }
+
+    /// Gets a full clip entry by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error string if the request fails.
+    pub fn get_clip(&mut self, id: u64) -> Result<ClipEntry, String> {
+        self.runtime.block_on(self.backend.get_clip(id)).map_err(|err| err.to_string())
+    }
+
+    /// Removes a clip by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error string if the request fails.
+    pub fn remove_clip(&mut self, id: u64) -> Result<(), String> {
+        self.runtime.block_on(self.backend.remove_clip(id)).map_err(|err| err.to_string())
     }
 }

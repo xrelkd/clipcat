@@ -48,6 +48,20 @@ pub enum Error {
         error: String,
     },
 
+    /// Clip retrieval failed.
+    #[snafu(display("Could not get clip, error: {error}"))]
+    GetClip {
+        /// Human-readable error message.
+        error: String,
+    },
+
+    /// Clip removal failed.
+    #[snafu(display("Could not remove clip, error: {error}"))]
+    RemoveClip {
+        /// Human-readable error message.
+        error: String,
+    },
+
     /// Connecting to `clipcatd` failed.
     #[snafu(display("Could not connect to clipcatd, error: {source}"))]
     ConnectDaemon {

@@ -1,13 +1,27 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use clipcat_base::ClipEntryMetadata;
+use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use eframe::egui;
+use egui::TextureHandle;
 
 use crate::{backend::PickerBackend, config::Config, error::Error};
+
+#[derive(Clone)]
+struct PreviewImage {
+    texture: TextureHandle,
+    size: [usize; 2],
+}
+
+#[derive(Clone)]
+enum Preview {
+    Text(String),
+    Image(PreviewImage),
+    Unavailable(String),
+}
 
 /// Runs the native picker window.
 ///
@@ -22,14 +36,14 @@ pub fn run(config: Config) -> Result<(), Error> {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("clipcat-tray-picker")
             .with_title("Clipcat Picker")
-            .with_inner_size([560.0, 420.0])
-            .with_min_inner_size([360.0, 240.0])
+            .with_inner_size([760.0, 460.0])
+            .with_min_inner_size([520.0, 320.0])
             .with_visible(true),
         ..eframe::NativeOptions::default()
     };
 
     eframe::run_native(
-        "Clipcat",
+        "clipcat-tray-picker",
         native_options,
         Box::new(move |cc| Ok(Box::new(PickerApp::new(cc, backend, clips)))),
     )
@@ -42,6 +56,8 @@ pub struct PickerApp {
     clips: Vec<ClipEntryMetadata>,
     filter: String,
     status: String,
+    selected: Option<u64>,
+    previews: HashMap<u64, Preview>,
 }
 
 impl PickerApp {
@@ -52,15 +68,35 @@ impl PickerApp {
         clips: Vec<ClipEntryMetadata>,
     ) -> Self {
         configure_fonts(&cc.egui_ctx);
-        Self { backend, clips, filter: String::new(), status: String::new() }
+        configure_style(&cc.egui_ctx);
+        let selected = clips.first().map(|clip| clip.id);
+        Self {
+            backend,
+            clips,
+            filter: String::new(),
+            status: String::new(),
+            selected,
+            previews: HashMap::new(),
+        }
     }
 
     fn refresh(&mut self) {
         self.clips = self.backend.list_clips();
+        if let Some(selected) = self.selected {
+            if !self.clips.iter().any(|clip| clip.id == selected) {
+                self.selected = self.clips.first().map(|clip| clip.id);
+            }
+        } else {
+            self.selected = self.clips.first().map(|clip| clip.id);
+        }
         self.status.clear();
     }
 
-    fn promote(&mut self, id: u64) -> bool {
+    fn promote_selected(&mut self) -> bool {
+        let Some(id) = self.selected else {
+            self.status = String::from("No clip selected");
+            return false;
+        };
         match self.backend.promote_clip(id) {
             Ok(()) => true,
             Err(err) => {
@@ -69,58 +105,358 @@ impl PickerApp {
             }
         }
     }
+
+    fn delete_selected(&mut self) {
+        let Some(id) = self.selected else {
+            self.status = String::from("No clip selected");
+            return;
+        };
+        match self.backend.remove_clip(id) {
+            Ok(()) => {
+                let index = self.clips.iter().position(|clip| clip.id == id);
+                self.clips.retain(|clip| clip.id != id);
+                drop(self.previews.remove(&id));
+                self.selected = index.and_then(|i| {
+                    self.clips
+                        .get(i)
+                        .or_else(|| self.clips.get(i.saturating_sub(1)))
+                        .map(|clip| clip.id)
+                });
+                self.status.clear();
+            }
+            Err(err) => {
+                self.status = format!("Failed to remove clip: {err}");
+            }
+        }
+    }
+
+    fn ensure_preview(&mut self, ctx: &egui::Context, id: u64) {
+        if self.previews.contains_key(&id) {
+            return;
+        }
+
+        let preview = match self.backend.get_clip(id) {
+            Ok(entry) => match entry.content() {
+                ClipboardContent::Plaintext(text) => Preview::Text(text.clone()),
+                ClipboardContent::Image { width, height, bytes } => {
+                    let color =
+                        egui::ColorImage::from_rgba_unmultiplied([*width, *height], bytes.as_ref());
+                    let texture =
+                        ctx.load_texture(format!("clip-{id}"), color, egui::TextureOptions::LINEAR);
+                    Preview::Image(PreviewImage { texture, size: [*width, *height] })
+                }
+            },
+            Err(err) => Preview::Unavailable(err),
+        };
+
+        drop(self.previews.insert(id, preview));
+    }
+
+    fn filtered_clips(&self) -> Vec<ClipEntryMetadata> {
+        let filter = self.filter.to_lowercase();
+        self.clips
+            .iter()
+            .filter(|clip| {
+                if filter.is_empty() {
+                    return true;
+                }
+                let preview = clip.preview.trim().replace('\n', " ");
+                preview.to_lowercase().contains(&filter)
+                    || clip.mime.to_string().to_lowercase().contains(&filter)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn move_selection(&mut self, clips: &[ClipEntryMetadata], delta: isize) {
+        if clips.is_empty() {
+            self.selected = None;
+            return;
+        }
+        let current =
+            self.selected.and_then(|id| clips.iter().position(|clip| clip.id == id)).unwrap_or(0);
+        let next = if delta.is_negative() {
+            current.saturating_sub(delta.unsigned_abs())
+        } else {
+            (current + delta.unsigned_abs()).min(clips.len().saturating_sub(1))
+        };
+        self.selected = clips.get(next).map(|clip| clip.id);
+    }
+
+    fn sync_selection(&mut self, filtered: &[ClipEntryMetadata]) {
+        if let Some(selected) = self.selected {
+            if !filtered.iter().any(|clip| clip.id == selected) {
+                self.selected = filtered.first().map(|clip| clip.id);
+            }
+        } else {
+            self.selected = filtered.first().map(|clip| clip.id);
+        }
+    }
+
+    fn handle_input(&mut self, ctx: &egui::Context, filtered: &[ClipEntryMetadata]) -> bool {
+        let wants_keyboard = ctx.wants_keyboard_input();
+        let (escape, enter, down, up, delete) = ctx.input(|i| {
+            let mut escape = false;
+            let mut enter = false;
+            let mut down = false;
+            let mut up = false;
+            let mut delete = false;
+            for event in &i.events {
+                if let egui::Event::Key { key, pressed: true, modifiers, .. } = event {
+                    match key {
+                        egui::Key::Escape => escape = true,
+                        egui::Key::Enter if !modifiers.command && !modifiers.ctrl => enter = true,
+                        egui::Key::ArrowDown => down = true,
+                        egui::Key::ArrowUp => up = true,
+                        egui::Key::Delete if !modifiers.command && !modifiers.ctrl => delete = true,
+                        _ => {}
+                    }
+                }
+            }
+            (escape, enter, down, up, delete)
+        });
+
+        // Keep Esc/Enter global; avoid hijacking text editing keys.
+        let delete = delete && !wants_keyboard;
+        let down = down && !wants_keyboard;
+        let up = up && !wants_keyboard;
+
+        if down {
+            self.move_selection(filtered, 1);
+        }
+        if up {
+            self.move_selection(filtered, -1);
+        }
+        if delete {
+            self.delete_selected();
+        }
+        if escape {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return true;
+        }
+        if enter && self.promote_selected() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return true;
+        }
+        false
+    }
+
+    fn render_top_bar(&mut self, ui: &mut egui::Ui) {
+        drop(ui.heading("Clipcat"));
+        let _search = ui.horizontal(|ui| {
+            drop(ui.label("Search:"));
+            let _response = ui.text_edit_singleline(&mut self.filter);
+            if ui.button("Refresh").clicked() {
+                self.refresh();
+            }
+        });
+        if !self.status.is_empty() {
+            drop(ui.label(&self.status));
+        }
+        drop(ui.separator());
+    }
+
+    fn render_list(&mut self, ui: &mut egui::Ui, filtered: &[ClipEntryMetadata]) {
+        drop(ui.heading("Clips"));
+        let _list = egui::ScrollArea::vertical()
+            .id_salt("clips-list")
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                for clip in filtered {
+                    let preview = clip.preview.trim().replace('\n', " ");
+                    let label_text =
+                        if preview.is_empty() { format!("[{}]", clip.mime) } else { preview };
+                    let selected = self.selected == Some(clip.id);
+                    let mut clicked = false;
+                    let row = ui.horizontal(|ui| {
+                        ui.set_width(ui.available_width());
+                        if clip.mime.type_() == mime::IMAGE {
+                            self.render_list_thumbnail(ui, clip.id);
+                        }
+                        let width = ui.available_width().max(40.0);
+                        let text = egui::RichText::new(label_text).color(ui.visuals().text_color());
+                        clicked = ui
+                            .add_sized([width, 34.0], egui::SelectableLabel::new(selected, text))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked();
+                    });
+                    drop(row);
+                    if clicked {
+                        self.selected = Some(clip.id);
+                    }
+                }
+            });
+    }
+
+    fn render_list_thumbnail(&self, ui: &mut egui::Ui, id: u64) {
+        if let Some(Preview::Image(image)) = self.previews.get(&id) {
+            let thumb = egui::Image::new(&image.texture)
+                .fit_to_exact_size(egui::vec2(32.0, 32.0))
+                .corner_radius(4.0);
+            drop(ui.add_sized([36.0, 32.0], thumb));
+        } else {
+            drop(ui.add_sized([36.0, 24.0], egui::Label::new("[img]")));
+        }
+    }
+
+    fn render_preview(&self, ui: &mut egui::Ui) {
+        drop(ui.heading("Preview"));
+        let _preview = egui::ScrollArea::vertical()
+            .id_salt("clip-preview")
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                let frame = egui::Frame::NONE.inner_margin(egui::Margin {
+                    left: 8,
+                    right: 16,
+                    top: 4,
+                    bottom: 8,
+                });
+                let _content = frame.show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    let Some(selected) = self.selected else {
+                        drop(ui.label("No clip selected"));
+                        return;
+                    };
+
+                    match self.previews.get(&selected).cloned() {
+                        Some(Preview::Text(text)) => self.render_text_preview(ui, selected, &text),
+                        Some(Preview::Image(image)) => Self::render_image_preview(ui, &image),
+                        Some(Preview::Unavailable(err)) => {
+                            drop(ui.colored_label(
+                                egui::Color32::RED,
+                                format!("Preview unavailable: {err}"),
+                            ));
+                        }
+                        None => {
+                            drop(ui.label("Loading preview..."));
+                        }
+                    }
+                });
+            });
+    }
+
+    fn render_text_preview(&self, ui: &mut egui::Ui, selected: u64, text: &str) {
+        let is_image_mime = self
+            .clips
+            .iter()
+            .find(|clip| clip.id == selected)
+            .is_some_and(|clip| clip.mime.type_() == mime::IMAGE);
+        if text.is_empty() {
+            if is_image_mime {
+                drop(ui.label(
+                    "(image content is empty/unavailable as text; preview decode failed or \
+                     content missing)",
+                ));
+            } else {
+                drop(ui.label("(empty)"));
+            }
+            return;
+        }
+
+        drop(ui.add(egui::Label::new(egui::RichText::new(text)).wrap().selectable(true)));
+    }
+
+    fn render_image_preview(ui: &mut egui::Ui, image: &PreviewImage) {
+        drop(ui.label(format!("Image {} x {}", image.size[0], image.size[1])));
+        let max_width = ui.available_width().max(100.0);
+        let image_widget = egui::Image::new(&image.texture)
+            .max_size(egui::vec2(max_width, 320.0))
+            .shrink_to_fit()
+            .corner_radius(4.0);
+        drop(ui.add(image_widget));
+    }
+
+    fn render_actions(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        drop(ui.separator());
+        let _actions = ui.horizontal(|ui| {
+            if ui.button("Promote (Enter)").clicked() && self.promote_selected() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            if ui.button("Delete (Del)").clicked() {
+                self.delete_selected();
+            }
+            if ui.button("Close (Esc)").clicked() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        });
+    }
+
+    fn ensure_selected_preview(&mut self, ctx: &egui::Context) {
+        if let Some(selected) = self.selected {
+            let missing = !self.previews.contains_key(&selected);
+            if missing {
+                self.ensure_preview(ctx, selected);
+                ctx.request_repaint();
+            }
+        }
+    }
 }
 
 impl eframe::App for PickerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let mut filtered = self.filtered_clips();
+        self.sync_selection(&filtered);
+        if self.handle_input(ctx, &filtered) {
+            return;
+        }
+        if let Some(selected) = self.selected {
+            self.ensure_preview(ctx, selected);
+        }
+
         let panel = egui::CentralPanel::default().show(ctx, |ui| {
-            drop(ui.heading("Clipcat"));
-            let _search = ui.horizontal(|ui| {
-                drop(ui.label("Search:"));
-                let _response = ui.text_edit_singleline(&mut self.filter);
-                if ui.button("Refresh").clicked() {
-                    self.refresh();
-                }
+            self.render_top_bar(ui);
+            let total_width = ui.available_width().max(1.0);
+            let gap = 12.0;
+            let left_width =
+                ((total_width - gap) * 0.45).clamp(160.0, (total_width - gap - 160.0).max(160.0));
+            let right_width = (total_width - left_width - gap).max(120.0);
+            let footer_height = 52.0;
+            let body_height = (ui.available_height() - footer_height).max(120.0);
+
+            let _body = ui.horizontal(|ui| {
+                let _left = ui.allocate_ui_with_layout(
+                    egui::vec2(left_width, body_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_min_width(left_width);
+                        ui.spacing_mut().scroll.bar_outer_margin = 4.0;
+                        self.render_list(ui, &filtered);
+                    },
+                );
+                ui.add_space(gap);
+                let _right = ui.allocate_ui_with_layout(
+                    egui::vec2(right_width, body_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_min_width(right_width);
+                        ui.spacing_mut().scroll.bar_outer_margin = 4.0;
+                        self.render_preview(ui);
+                    },
+                );
             });
-
-            if !self.status.is_empty() {
-                drop(ui.label(&self.status));
-            }
-            drop(ui.separator());
-
-            let filter = self.filter.to_lowercase();
-            let mut selected_id: Option<u64> = None;
-
-            let _scroll = egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                for clip in &self.clips {
-                    let preview = clip.preview.trim().replace('\n', " ");
-                    if !filter.is_empty() && !preview.to_lowercase().contains(&filter) {
-                        continue;
-                    }
-
-                    let label =
-                        if preview.is_empty() { format!("[{}]", clip.mime) } else { preview };
-                    if ui.selectable_label(false, label).clicked() {
-                        selected_id = Some(clip.id);
-                    }
-                }
-            });
-
-            if let Some(id) = selected_id
-                && self.promote(id)
-            {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-
-            drop(ui.separator());
-            let _buttons = ui.horizontal(|ui| {
-                if ui.button("Close").clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
+            self.render_actions(ctx, ui);
         });
         drop(panel);
+
+        // Selection may have changed during rendering (mouse click).
+        filtered = self.filtered_clips();
+        self.sync_selection(&filtered);
+        self.ensure_selected_preview(ctx);
     }
+}
+
+fn configure_style(ctx: &egui::Context) {
+    let mut style = (*ctx.style()).clone();
+    for (text_style, font_id) in &mut style.text_styles {
+        let size = match text_style {
+            egui::TextStyle::Heading => 24.0,
+            egui::TextStyle::Body | egui::TextStyle::Button => 18.0,
+            egui::TextStyle::Monospace | egui::TextStyle::Small => 16.0,
+            egui::TextStyle::Name(_) => font_id.size + 2.0,
+        };
+        font_id.size = size;
+    }
+    ctx.set_style(style);
 }
 
 fn configure_fonts(ctx: &egui::Context) {
