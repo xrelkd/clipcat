@@ -2,6 +2,16 @@ mod default;
 mod error;
 mod listener;
 mod local;
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "emscripten"
+    ))
+))]
+mod platform;
 mod pubsub;
 mod traits;
 

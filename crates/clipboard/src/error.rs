@@ -3,6 +3,7 @@ use snafu::Snafu;
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub))]
 pub enum Error {
+    #[cfg(target_os = "macos")]
     #[snafu(display("{error}"))]
     Arboard { error: arboard::Error },
 
@@ -28,7 +29,31 @@ pub enum Error {
         ))
     ))]
     #[snafu(display("{error}"))]
+    X11Backend { error: crate::platform::linux::x11::Error },
+
+    #[cfg(all(
+        unix,
+        not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android",
+            target_os = "emscripten"
+        ))
+    ))]
+    #[snafu(display("{error}"))]
     WaylandListener { error: crate::listener::wayland::Error },
+
+    #[cfg(all(
+        unix,
+        not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android",
+            target_os = "emscripten"
+        ))
+    ))]
+    #[snafu(display("{error}"))]
+    WaylandBackend { error: crate::platform::linux::wayland::Error },
 
     #[cfg(target_os = "macos")]
     #[snafu(display("{error}"))]
@@ -44,6 +69,7 @@ pub enum Error {
     NotifierClosed,
 }
 
+#[cfg(target_os = "macos")]
 impl From<arboard::Error> for Error {
     fn from(error: arboard::Error) -> Self { Self::Arboard { error } }
 }

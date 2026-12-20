@@ -1,21 +1,9 @@
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "android",
-        target_os = "emscripten"
-    ))
-))]
-use arboard::{ClearExtLinux, GetExtLinux, SetExtLinux};
+#[cfg(target_os = "macos")]
 use bytes::Bytes;
 use clipcat_base::{ClipFilter, ClipboardContent};
 
@@ -31,6 +19,16 @@ use crate::listener::MacOsListener;
     ))
 ))]
 use crate::listener::{WaylandListener, X11Listener};
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "emscripten"
+    ))
+))]
+use crate::platform::linux;
 use crate::{
     ClipboardKind, ClipboardLoad, ClipboardStore, ClipboardSubscribe, Error, Subscriber,
     traits::EventObserver,
@@ -53,9 +51,9 @@ pub struct Clipboard {
     ))]
     #[expect(
         clippy::struct_field_names,
-        reason = "Field prefix `clipboard_` required for clarity"
+        reason = "field name matches domain term and keeps platform-specific constructor clear"
     )]
-    clipboard_kind: arboard::LinuxClipboardKind,
+    clipboard_kind: ClipboardKind,
 }
 
 impl Clipboard {
@@ -132,11 +130,6 @@ impl Clipboard {
 
         let clear_on_drop = Arc::new(AtomicBool::from(false));
 
-        let clipboard_kind = match clipboard_kind {
-            ClipboardKind::Clipboard => arboard::LinuxClipboardKind::Clipboard,
-            ClipboardKind::Primary => arboard::LinuxClipboardKind::Primary,
-            ClipboardKind::Secondary => arboard::LinuxClipboardKind::Secondary,
-        };
         Ok(Self { listener, clear_on_drop, clipboard_kind })
     }
 
@@ -160,77 +153,6 @@ impl ClipboardSubscribe for Clipboard {
 
 impl ClipboardLoad for Clipboard {
     fn load(&self, mime: Option<mime::Mime>) -> Result<ClipboardContent, Error> {
-        match mime {
-            None => self
-                .load(Some(mime::TEXT_PLAIN_UTF_8))
-                .map_or_else(|_| self.load(Some(mime::IMAGE_PNG)), Ok),
-            Some(mime) => {
-                let mut arboard = arboard::Clipboard::new()?;
-
-                if mime.type_() == mime::TEXT {
-                    #[cfg(all(
-                        unix,
-                        not(any(
-                            target_os = "macos",
-                            target_os = "ios",
-                            target_os = "android",
-                            target_os = "emscripten"
-                        ))
-                    ))]
-                    let maybe_text = arboard.get().clipboard(self.clipboard_kind).text();
-
-                    #[cfg(target_os = "macos")]
-                    let maybe_text = arboard.get().text();
-
-                    match maybe_text {
-                        Ok(text) => Ok(ClipboardContent::Plaintext(text)),
-                        Err(arboard::Error::ClipboardNotSupported) => unreachable!(),
-                        Err(err) => {
-                            tracing::warn!("{err}");
-                            Err(Error::Empty)
-                        }
-                    }
-                } else if mime.type_() == mime::IMAGE {
-                    #[cfg(all(
-                        unix,
-                        not(any(
-                            target_os = "macos",
-                            target_os = "ios",
-                            target_os = "android",
-                            target_os = "emscripten"
-                        ))
-                    ))]
-                    let maybe_image = arboard.get().clipboard(self.clipboard_kind).image();
-
-                    #[cfg(target_os = "macos")]
-                    let maybe_image = arboard.get().image();
-
-                    match maybe_image {
-                        Ok(arboard::ImageData { width, height, bytes }) => {
-                            Ok(ClipboardContent::Image {
-                                width,
-                                height,
-                                bytes: Bytes::from(bytes.into_owned()),
-                            })
-                        }
-                        Err(arboard::Error::ClipboardNotSupported) => unreachable!(),
-                        Err(err) => {
-                            tracing::warn!("{err}");
-                            Err(Error::Empty)
-                        }
-                    }
-                } else {
-                    Err(Error::Empty)
-                }
-            }
-        }
-    }
-}
-
-impl ClipboardStore for Clipboard {
-    #[inline]
-    fn store(&self, content: ClipboardContent) -> Result<(), Error> {
-        let mut arboard = arboard::Clipboard::new()?;
         #[cfg(all(
             unix,
             not(any(
@@ -240,48 +162,80 @@ impl ClipboardStore for Clipboard {
                 target_os = "emscripten"
             ))
         ))]
-        let clipboard_kind = self.clipboard_kind;
+        {
+            load_linux(self.clipboard_kind, mime)
+        }
 
         #[cfg(target_os = "macos")]
-        let clipboard_kind = ClipboardKind::Clipboard;
+        {
+            let mut arboard = arboard::Clipboard::new()?;
+            match mime {
+                None => self
+                    .load(Some(mime::TEXT_PLAIN_UTF_8))
+                    .map_or_else(|_| self.load(Some(mime::IMAGE_PNG)), Ok),
+                Some(mime) if mime.type_() == mime::TEXT => {
+                    let text = arboard.get().text().map_err(|err| {
+                        if matches!(err, arboard::Error::ContentNotAvailable) {
+                            Error::Empty
+                        } else {
+                            Error::from(err)
+                        }
+                    })?;
+                    Ok(ClipboardContent::Plaintext(text))
+                }
+                Some(mime) if mime.type_() == mime::IMAGE => {
+                    let image = arboard.get().image().map_err(|err| {
+                        if matches!(err, arboard::Error::ContentNotAvailable) {
+                            Error::Empty
+                        } else {
+                            Error::from(err)
+                        }
+                    })?;
+                    Ok(ClipboardContent::Image {
+                        width: image.width,
+                        height: image.height,
+                        bytes: Bytes::from(image.bytes.into_owned()),
+                    })
+                }
+                Some(_) => Err(Error::Empty),
+            }
+        }
+    }
+}
 
-        let clear_on_drop = self.clear_on_drop.clone();
+impl ClipboardStore for Clipboard {
+    #[inline]
+    fn store(&self, content: ClipboardContent) -> Result<(), Error> {
+        self.clear_on_drop.store(true, Ordering::Relaxed);
 
-        let _join_handle =
-            thread::Builder::new().name(format!("{clipboard_kind:?}-setter")).spawn(move || {
-                clear_on_drop.store(true, Ordering::Relaxed);
+        #[cfg(all(
+            unix,
+            not(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "android",
+                target_os = "emscripten"
+            ))
+        ))]
+        {
+            store_linux(self.clipboard_kind, content)
+        }
 
-                #[cfg(all(
-                    unix,
-                    not(any(
-                        target_os = "macos",
-                        target_os = "ios",
-                        target_os = "android",
-                        target_os = "emscripten"
-                    ))
-                ))]
-                let _result = match content {
-                    ClipboardContent::Plaintext(text) => {
-                        arboard.set().clipboard(clipboard_kind).wait().text(text)
-                    }
-                    ClipboardContent::Image { width, height, bytes } => arboard
-                        .set()
-                        .clipboard(clipboard_kind)
-                        .wait()
-                        .image(arboard::ImageData { width, height, bytes: bytes.to_vec().into() }),
-                };
-
-                #[cfg(target_os = "macos")]
-                let _result = match content {
-                    ClipboardContent::Plaintext(text) => arboard.set().text(text),
-                    ClipboardContent::Image { width, height, bytes } => arboard
-                        .set()
-                        .image(arboard::ImageData { width, height, bytes: bytes.to_vec().into() }),
-                };
-
-                clear_on_drop.store(false, Ordering::Relaxed);
-            });
-        Ok(())
+        #[cfg(target_os = "macos")]
+        {
+            let mut arboard = arboard::Clipboard::new()?;
+            match content {
+                ClipboardContent::Plaintext(text) => arboard.set_text(text)?,
+                ClipboardContent::Image { width, height, bytes } => {
+                    arboard.set_image(arboard::ImageData {
+                        width,
+                        height,
+                        bytes: std::borrow::Cow::Owned(bytes.to_vec()),
+                    })?;
+                }
+            }
+            Ok(())
+        }
     }
 
     #[inline]
@@ -295,13 +249,19 @@ impl ClipboardStore for Clipboard {
                 target_os = "emscripten"
             ))
         ))]
-        arboard::Clipboard::new()?.clear_with().clipboard(self.clipboard_kind)?;
+        {
+            let result = clear_linux(self.clipboard_kind);
+            self.clear_on_drop.store(false, Ordering::Relaxed);
+            result
+        }
 
         #[cfg(target_os = "macos")]
-        arboard::Clipboard::new()?.clear()?;
-
-        self.clear_on_drop.store(false, Ordering::Relaxed);
-        Ok(())
+        {
+            let mut arboard = arboard::Clipboard::new()?;
+            arboard.clear()?;
+            self.clear_on_drop.store(false, Ordering::Relaxed);
+            Ok(())
+        }
     }
 }
 
@@ -310,5 +270,70 @@ impl Drop for Clipboard {
         if self.clear_on_drop.load(Ordering::Relaxed) {
             drop(self.clear());
         }
+    }
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "emscripten"
+    ))
+))]
+fn load_linux(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardContent, Error> {
+    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if is_wayland {
+        linux::wayland::load(kind, mime).map_err(|err| match err {
+            linux::wayland::Error::Read {
+                source:
+                    wl_clipboard_rs::paste::Error::NoSeats
+                    | wl_clipboard_rs::paste::Error::ClipboardEmpty
+                    | wl_clipboard_rs::paste::Error::NoMimeType,
+            } => Error::Empty,
+            other => Error::WaylandBackend { error: other },
+        })
+    } else {
+        linux::x11::load(kind, mime).map_err(|err| match err {
+            linux::x11::Error::ContentNotAvailable => Error::Empty,
+            other => Error::X11Backend { error: other },
+        })
+    }
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "emscripten"
+    ))
+))]
+fn store_linux(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error> {
+    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if is_wayland {
+        linux::wayland::store(kind, content).map_err(|error| Error::WaylandBackend { error })
+    } else {
+        linux::x11::store(kind, content).map_err(|error| Error::X11Backend { error })
+    }
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "emscripten"
+    ))
+))]
+fn clear_linux(kind: ClipboardKind) -> Result<(), Error> {
+    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if is_wayland {
+        linux::wayland::clear(kind).map_err(|error| Error::WaylandBackend { error })
+    } else {
+        linux::x11::clear(kind).map_err(|error| Error::X11Backend { error })
     }
 }
