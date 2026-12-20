@@ -11,7 +11,7 @@ use crate::{
     tray::ClipcatTray,
 };
 
-pub fn run_tray(config: Config) -> Result<(), Error> {
+pub fn run(config: Config) -> Result<(), Error> {
     let runtime = Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
     runtime.block_on(async move {
         let lifecycle_manager = sigfinn::LifecycleManager::<Error>::new();

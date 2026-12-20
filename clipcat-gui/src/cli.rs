@@ -11,7 +11,7 @@ use crate::{
 
 #[derive(Parser)]
 #[command(
-    name = clipcat_base::TRAY_PROGRAM_NAME,
+    name = clipcat_base::GUI_PROGRAM_NAME,
     author,
     version,
     long_version = shadow::CLAP_LONG_VERSION,
@@ -25,12 +25,12 @@ pub struct Cli {
     #[arg(
         long = "config",
         short = 'c',
-        env = "CLIPCAT_TRAY_CONFIG_FILE_PATH",
+        env = "CLIPCAT_GUI_CONFIG_FILE_PATH",
         help = "Specify a configuration file"
     )]
     config_file: Option<PathBuf>,
 
-    #[arg(long = "log-level", env = "CLIPCAT_TRAY_LOG_LEVEL", help = "Specify a log level")]
+    #[arg(long = "log-level", env = "CLIPCAT_GUI_LOG_LEVEL", help = "Specify a log level")]
     log_level: Option<tracing::Level>,
 }
 
@@ -59,7 +59,7 @@ impl Default for Cli {
 }
 
 impl Cli {
-    /// Runs the tray application.
+    /// Runs the GUI application.
     ///
     /// # Errors
     ///
@@ -99,7 +99,7 @@ impl Cli {
 
         let config = load_config(config_file, log_level);
         config.log.registry();
-        crate::runtime::run_tray(config)
+        crate::runtime::run(config)
     }
 }
 

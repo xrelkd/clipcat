@@ -4,7 +4,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::event::Event;
 
-/// System tray state and menu rendering for `clipcat-tray`.
+/// System tray state and menu rendering for `clipcat-gui`.
 pub struct ClipcatTray {
     /// Cached clip metadata shown in the tray menu.
     pub clips: Vec<ClipEntryMetadata>,
@@ -19,7 +19,7 @@ pub struct ClipcatTray {
 }
 
 impl ksni::Tray for ClipcatTray {
-    fn id(&self) -> String { String::from(clipcat_base::TRAY_PROGRAM_NAME) }
+    fn id(&self) -> String { String::from(clipcat_base::GUI_PROGRAM_NAME) }
 
     fn title(&self) -> String { String::from(clipcat_base::PROJECT_NAME_WITH_INITIAL_CAPITAL) }
 

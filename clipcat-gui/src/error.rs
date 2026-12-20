@@ -2,7 +2,7 @@ use snafu::Snafu;
 
 use crate::config;
 
-/// Top-level application errors for `clipcat-tray`.
+/// Top-level application errors for `clipcat-gui`.
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub))]
 pub enum Error {

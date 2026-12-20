@@ -1,6 +1,6 @@
 [package]
-name                   = "clipcat-tray"
-description            = "Clipcat Tray"
+name                   = "clipcat-gui"
+description            = "Clipcat GUI"
 version.workspace      = true
 authors.workspace      = true
 readme.workspace       = true

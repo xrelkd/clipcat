@@ -25,7 +25,7 @@ pub fn run(config: Config) -> Result<(), Error> {
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_app_id("clipcat-tray-picker")
+            .with_app_id("clipcat-gui-picker")
             .with_title("Clipcat Picker")
             .with_inner_size([900.0, 560.0])
             .with_min_inner_size([680.0, 420.0])
@@ -34,7 +34,7 @@ pub fn run(config: Config) -> Result<(), Error> {
     };
 
     eframe::run_native(
-        "clipcat-tray-picker",
+        "clipcat-gui-picker",
         native_options,
         Box::new(move |cc| Ok(Box::new(PickerApp::new(cc, backend, clips)))),
     )

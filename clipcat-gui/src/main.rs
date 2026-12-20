@@ -28,8 +28,8 @@ fn main() {
     if let Err(err) = cli::Cli::default().run() {
         let error_msg = clipcat_cli::error_helpers::format_error_with_help(
             err,
-            "clipcat-tray",
-            "clipcat-tray.toml",
+            "clipcat-gui",
+            "clipcat-gui.toml",
         );
         eprintln!("Error: {error_msg}");
         std::process::exit(1);
@@ -38,5 +38,5 @@ fn main() {
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("clipcat-tray is only supported on Linux");
+    eprintln!("clipcat-gui is only supported on Linux");
 }

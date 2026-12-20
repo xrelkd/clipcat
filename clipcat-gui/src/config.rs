@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 use snafu::{ResultExt, Snafu};
 
-/// Runtime configuration for `clipcat-tray`.
+/// Runtime configuration for `clipcat-gui`.
 #[serde_as]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -36,13 +36,13 @@ pub struct Config {
 }
 
 impl Config {
-    /// Returns the first existing tray config path, falling back to the default
+    /// Returns the first existing GUI config path, falling back to the default
     /// path.
     #[must_use]
     pub fn search_config_file_path() -> PathBuf {
         for path in std::iter::once(Self::default_path()).chain(
             clipcat_base::fallback_project_config_directories().into_iter().map(|mut path| {
-                path.push(clipcat_base::TRAY_CONFIG_NAME);
+                path.push(clipcat_base::GUI_CONFIG_NAME);
                 path
             }),
         ) {
@@ -56,12 +56,12 @@ impl Config {
         Self::default_path()
     }
 
-    /// Returns the default tray config file path.
+    /// Returns the default GUI config file path.
     #[must_use]
     pub fn default_path() -> PathBuf {
         [
             clipcat_base::PROJECT_CONFIG_DIR.to_path_buf(),
-            PathBuf::from(clipcat_base::TRAY_CONFIG_NAME),
+            PathBuf::from(clipcat_base::GUI_CONFIG_NAME),
         ]
         .into_iter()
         .collect()
