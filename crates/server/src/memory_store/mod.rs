@@ -371,4 +371,183 @@ mod tests {
             other => panic!("expected Lagged error, got {other:?}"),
         }
     }
+
+    #[tokio::test]
+    async fn test_insert_dedup_primary_threshold_prefix() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+
+        let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let first_id = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string("hello wor", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let second_id = store.insert(second).await;
+
+        assert_ne!(first_id, second_id);
+        assert_eq!(store.len().await, 1);
+        let current = store.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
+        assert_eq!(current.as_utf8_string(), "hello wor");
+    }
+
+    #[tokio::test]
+    async fn test_insert_dedup_primary_threshold_suffix_shrink() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+
+        let first = ClipEntry::from_string(
+            "clipcat-notify : A tool for watching clipboard event",
+            ClipboardKind::Clipboard,
+        );
+        let t = first.timestamp();
+        let _first_id = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string(
+            "lipcat-notify : A tool for watching clipboard event",
+            ClipboardKind::Clipboard,
+        );
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _second_id = store.insert(second).await;
+
+        let mut third = ClipEntry::from_string(
+            "ipcat-notify : A tool for watching clipboard event",
+            ClipboardKind::Clipboard,
+        );
+        third.set_timestamp(t + time::Duration::milliseconds(20));
+        let _third_id = store.insert(third).await;
+
+        assert_eq!(store.len().await, 1);
+        let current = store.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
+        assert_eq!(current.as_utf8_string(), "ipcat-notify : A tool for watching clipboard event");
+    }
+
+    #[tokio::test]
+    async fn test_insert_dedup_primary_threshold_suffix_grow() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+
+        let first = ClipEntry::from_string("clipboard event", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        let mut second =
+            ClipEntry::from_string("watching clipboard event", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _ = store.insert(second).await;
+
+        assert_eq!(store.len().await, 1);
+        let current = store.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
+        assert_eq!(current.as_utf8_string(), "watching clipboard event");
+    }
+
+    #[tokio::test]
+    async fn test_insert_no_dedup_unrelated_within_threshold() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+
+        let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string("goodbye moon", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _ = store.insert(second).await;
+
+        assert_eq!(store.len().await, 2);
+    }
+
+    #[tokio::test]
+    async fn test_insert_no_dedup_over_threshold() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(1));
+
+        let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string("hello wor", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::seconds(2));
+        let _ = store.insert(second).await;
+
+        assert_eq!(store.len().await, 2);
+    }
+
+    #[tokio::test]
+    async fn test_insert_no_dedup_different_kind() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+
+        let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string("hello wor", ClipboardKind::Primary);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _ = store.insert(second).await;
+
+        assert_eq!(store.len().await, 2);
+    }
+
+    #[tokio::test]
+    async fn test_insert_dedup_primary_threshold_cjk_suffix_shrink() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+
+        let first = ClipEntry::from_string("你好世界，剪貼簿測試", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string("好世界，剪貼簿測試", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _ = store.insert(second).await;
+
+        let mut third = ClipEntry::from_string("世界，剪貼簿測試", ClipboardKind::Clipboard);
+        third.set_timestamp(t + time::Duration::milliseconds(20));
+        let _ = store.insert(third).await;
+
+        assert_eq!(store.len().await, 1);
+        let current = store.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
+        assert_eq!(current.as_utf8_string(), "世界，剪貼簿測試");
+    }
+
+    #[tokio::test]
+    async fn test_insert_dedup_primary_threshold_cjk_prefix_shrink() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+
+        let first = ClipEntry::from_string("你好世界，剪貼簿測試", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string("你好世界，剪貼簿", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _ = store.insert(second).await;
+
+        assert_eq!(store.len().await, 1);
+        let current = store.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
+        assert_eq!(current.as_utf8_string(), "你好世界，剪貼簿");
+    }
+
+    #[tokio::test]
+    async fn test_insert_dedup_primary_threshold_unicode_mixed() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+
+        let first = ClipEntry::from_string("Hello 🌏 世界 / Привет", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string("ello 🌏 世界 / Привет", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _ = store.insert(second).await;
+
+        let mut third = ClipEntry::from_string("ello 🌏 世界 / Приве", ClipboardKind::Clipboard);
+        third.set_timestamp(t + time::Duration::milliseconds(20));
+        let _ = store.insert(third).await;
+
+        assert_eq!(store.len().await, 1);
+        let current = store.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
+        assert_eq!(current.as_utf8_string(), "ello 🌏 世界 / Приве");
+    }
 }
