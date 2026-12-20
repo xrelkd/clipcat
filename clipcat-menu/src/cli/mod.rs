@@ -4,7 +4,7 @@ use std::{io::Write, path::PathBuf};
 
 use clap::{CommandFactory, Parser, Subcommand};
 use clipcat_base::{ClipEntryMetadata, ClipboardKind};
-use clipcat_client::{Client, Manager, System};
+use clipcat_client::{Client, Clips, System};
 use clipcat_external_editor::ExternalEditor;
 use snafu::ResultExt;
 use tokio::runtime::Runtime;

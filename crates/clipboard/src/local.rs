@@ -44,19 +44,14 @@ impl ClipboardSubscribe for Clipboard {
 
 impl ClipboardLoad for Clipboard {
     fn load(&self, mime: Option<mime::Mime>) -> Result<ClipboardContent, Error> {
-        let maybe_data = self.data.read().map_or_else(
-            |_| Err(Error::Empty),
-            |data| data.as_ref().map_or_else(|| Err(Error::Empty), |data| Ok(data.clone())),
-        );
-        match maybe_data {
-            Ok(content) => {
-                if let Some(mime) = mime {
-                    (content.mime() == mime).then_some(content).ok_or(Error::Empty)
-                } else {
-                    Ok(content)
-                }
-            }
-            Err(err) => Err(err),
+        let content = {
+            let data_guard = self.data.read().map_err(|_| Error::Empty)?;
+            data_guard.as_ref().ok_or(Error::Empty)?.clone()
+        };
+        match mime {
+            Some(expected) if content.mime() == expected => Ok(content),
+            Some(_) => Err(Error::Empty),
+            None => Ok(content),
         }
     }
 }
@@ -65,23 +60,17 @@ impl ClipboardStore for Clipboard {
     #[inline]
     fn store(&self, content: ClipboardContent) -> Result<(), Error> {
         let mime = content.mime();
-        match self.data.write() {
-            Ok(mut data) => {
-                *data = Some(content);
-                self.publisher.notify_all(mime);
-                Ok(())
-            }
-            Err(_err) => Err(Error::PrimitivePoisoned),
-        }
+        let mut data = self.data.write().map_err(|_| Error::PrimitivePoisoned)?;
+        *data = Some(content);
+        drop(data);
+        self.publisher.notify_all(mime);
+        Ok(())
     }
 
     fn clear(&self) -> Result<(), Error> {
-        match self.data.write() {
-            Ok(mut data) => {
-                *data = None;
-                Ok(())
-            }
-            Err(_err) => Err(Error::PrimitivePoisoned),
-        }
+        let mut data = self.data.write().map_err(|_| Error::PrimitivePoisoned)?;
+        *data = None;
+        drop(data);
+        Ok(())
     }
 }

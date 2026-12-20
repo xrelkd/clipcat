@@ -8,7 +8,7 @@ use tonic::Request;
 use crate::{
     Client,
     error::{
-        BatchRemoveClipError, ClearClipError, FlushHistoryError, GetClipError, GetCurrentClipError,
+        BatchRemoveClipError, ClearClipError, FlushClipError, GetClipError, GetCurrentClipError,
         GetLengthError, InsertClipError, ListClipError, MarkClipError, RemoveClipError,
         SubscribeClipError, UpdateClipError,
     },
@@ -17,7 +17,7 @@ use crate::{
 pub type SubscribeStream =
     Pin<Box<dyn Stream<Item = Result<ClipEntryMetadata, SubscribeClipError>> + Send>>;
 
-pub trait Manager {
+pub trait Clips {
     async fn get(&self, id: u64) -> Result<ClipEntry, GetClipError>;
 
     async fn get_current_clip(&self, kind: ClipboardKind)
@@ -64,12 +64,12 @@ pub trait Manager {
 
     async fn clear(&self) -> Result<(), ClearClipError>;
 
-    async fn flush(&self) -> Result<(), FlushHistoryError>;
+    async fn flush(&self) -> Result<(), FlushClipError>;
 }
 
-impl Manager for Client {
+impl Clips for Client {
     async fn get(&self, id: u64) -> Result<ClipEntry, GetClipError> {
-        proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+        proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
             .max_decoding_message_size(self.max_decoding_message_size)
             .get(Request::new(proto::GetRequest { id }))
             .await
@@ -83,7 +83,7 @@ impl Manager for Client {
         &self,
         kind: ClipboardKind,
     ) -> Result<ClipEntry, GetCurrentClipError> {
-        proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+        proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
             .max_decoding_message_size(self.max_decoding_message_size)
             .get_current_clip(Request::new(proto::GetCurrentClipRequest { kind: kind.into() }))
             .await
@@ -100,7 +100,7 @@ impl Manager for Client {
         mime: mime::Mime,
     ) -> Result<(bool, u64), UpdateClipError> {
         let proto::UpdateResponse { ok, new_id } =
-            proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+            proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .update(Request::new(proto::UpdateRequest {
                     id,
@@ -115,7 +115,7 @@ impl Manager for Client {
 
     async fn mark(&self, id: u64, kind: ClipboardKind) -> Result<bool, MarkClipError> {
         let proto::MarkResponse { ok } =
-            proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+            proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .mark(Request::new(proto::MarkRequest { id, kind: kind.into() }))
                 .await
@@ -131,7 +131,7 @@ impl Manager for Client {
         clipboard_kind: ClipboardKind,
     ) -> Result<u64, InsertClipError> {
         let proto::InsertResponse { id } =
-            proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+            proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .insert(Request::new(proto::InsertRequest {
                     kind: clipboard_kind.into(),
@@ -146,7 +146,7 @@ impl Manager for Client {
 
     async fn length(&self) -> Result<usize, GetLengthError> {
         let proto::LengthResponse { length } =
-            proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+            proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .length(Request::new(()))
                 .await
@@ -157,7 +157,7 @@ impl Manager for Client {
 
     async fn list(&self, preview_length: usize) -> Result<Vec<ClipEntryMetadata>, ListClipError> {
         let mut list: Vec<_> =
-            proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+            proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .list(Request::new(proto::ListRequest {
                     preview_length: u64::try_from(preview_length).unwrap_or(30),
@@ -178,7 +178,7 @@ impl Manager for Client {
         preview_length: usize,
     ) -> Result<SubscribeStream, SubscribeClipError> {
         let stream =
-            proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+            proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .subscribe(Request::new(proto::SubscribeRequest {
                     preview_length: u64::try_from(preview_length).unwrap_or(30),
@@ -198,7 +198,7 @@ impl Manager for Client {
 
     async fn remove(&self, id: u64) -> Result<bool, RemoveClipError> {
         let proto::RemoveResponse { ok } =
-            proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+            proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .remove(Request::new(proto::RemoveRequest { id }))
                 .await
@@ -209,7 +209,7 @@ impl Manager for Client {
 
     async fn batch_remove(&self, ids: &[u64]) -> Result<Vec<u64>, BatchRemoveClipError> {
         let proto::BatchRemoveResponse { ids } =
-            proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+            proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .batch_remove(Request::new(proto::BatchRemoveRequest { ids: Vec::from(ids) }))
                 .await
@@ -219,7 +219,7 @@ impl Manager for Client {
     }
 
     async fn clear(&self) -> Result<(), ClearClipError> {
-        proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+        proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
             .max_decoding_message_size(self.max_decoding_message_size)
             .clear(Request::new(()))
             .await
@@ -227,12 +227,12 @@ impl Manager for Client {
             .map_err(|source| ClearClipError::Status { source })
     }
 
-    async fn flush(&self) -> Result<(), FlushHistoryError> {
-        proto::ManagerClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+    async fn flush(&self) -> Result<(), FlushClipError> {
+        proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
             .max_decoding_message_size(self.max_decoding_message_size)
             .flush(Request::new(()))
             .await
             .map(|_| ())
-            .map_err(|source| FlushHistoryError::Status { source })
+            .map_err(|source| FlushClipError::Status { source })
     }
 }

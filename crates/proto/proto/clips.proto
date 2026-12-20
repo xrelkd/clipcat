@@ -5,7 +5,7 @@ package clipcat;
 import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
 
-service Manager {
+service Clips {
   rpc List(ListRequest) returns (ListResponse);
 
   rpc Get(GetRequest) returns (GetResponse);
