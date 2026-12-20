@@ -2,26 +2,51 @@ use snafu::Snafu;
 
 use crate::config;
 
+/// Top-level application errors for `clipcat-tray`.
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub))]
 pub enum Error {
+    /// The Tokio runtime could not be initialized.
     #[snafu(display("Could not initialize tokio runtime, error: {source}"))]
-    InitializeTokioRuntime { source: std::io::Error },
+    InitializeTokioRuntime {
+        /// Underlying I/O error.
+        source: std::io::Error,
+    },
 
+    /// Writing to standard output failed.
     #[snafu(display("Could not write to stdout, error: {source}"))]
-    WriteStdout { source: std::io::Error },
+    WriteStdout {
+        /// Underlying I/O error.
+        source: std::io::Error,
+    },
 
+    /// The default configuration could not be serialized.
     #[snafu(display("Could not serialize config, error: {source}"))]
-    SerializeConfig { source: toml::ser::Error },
+    SerializeConfig {
+        /// TOML serialization error.
+        source: toml::ser::Error,
+    },
 
-    #[snafu(display("Could not build UI, error: {source}"))]
-    BuildUi { source: eframe::Error },
+    /// The native picker UI could not be created.
+    #[snafu(display("Could not build UI, error: {error}"))]
+    BuildUi {
+        /// Human-readable error message.
+        error: String,
+    },
 
+    /// Clip listing failed.
     #[snafu(display("Could not list clips, error: {error}"))]
-    ListClips { error: String },
+    ListClips {
+        /// Human-readable error message.
+        error: String,
+    },
 
+    /// Configuration loading failed.
     #[snafu(display("{source}"))]
-    Config { source: config::Error },
+    Config {
+        /// Underlying configuration error.
+        source: config::Error,
+    },
 }
 
 impl From<config::Error> for Error {

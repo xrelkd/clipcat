@@ -1,10 +1,17 @@
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
 use clipcat_base::{ClipEntryMetadata, ClipboardKind};
-use clipcat_client::{Client, Clips};
+use clipcat_client::Clips;
 use eframe::egui;
 use tokio::runtime::Runtime;
 
 use crate::config::Config;
 
+/// Native picker window state.
 pub struct PickerApp {
     config: Config,
     clips: Vec<ClipEntryMetadata>,
@@ -13,6 +20,8 @@ pub struct PickerApp {
 }
 
 impl PickerApp {
+    /// Creates a new picker application.
+    #[must_use]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         config: Config,
@@ -26,7 +35,7 @@ impl PickerApp {
         match Runtime::new() {
             Ok(runtime) => {
                 self.clips = runtime.block_on(async {
-                    let Ok(client) = build_client(&self.config).await else {
+                    let Ok(client) = self.config.build_client().await else {
                         return Vec::new();
                     };
                     client.list(self.config.preview_length).await.unwrap_or_default()
@@ -43,11 +52,15 @@ impl PickerApp {
         match Runtime::new() {
             Ok(runtime) => {
                 let result = runtime.block_on(async {
-                    let client = build_client(&self.config).await.map_err(|err| err.to_string())?;
-                    client.mark(id, ClipboardKind::Clipboard).await.map_err(|err| err.to_string())
+                    let client = self.config.build_client().await.map_err(|err| err.to_string())?;
+                    client
+                        .mark(id, ClipboardKind::Clipboard)
+                        .await
+                        .map(|_ok| ())
+                        .map_err(|err| err.to_string())
                 });
                 match result {
-                    Ok(_) => true,
+                    Ok(()) => true,
                     Err(err) => {
                         self.status = format!("Failed to promote clip: {err}");
                         false
@@ -113,15 +126,6 @@ impl eframe::App for PickerApp {
     }
 }
 
-async fn build_client(config: &Config) -> Result<Client, clipcat_client::Error> {
-    Client::builder()
-        .grpc_endpoint(config.server_endpoint.clone())
-        .access_token(config.access_token())
-        .max_decoding_message_size(config.grpc_max_message_size)
-        .build()
-        .await
-}
-
 fn configure_fonts(ctx: &egui::Context) {
     let fonts_to_load = load_fallback_fonts();
     if fonts_to_load.is_empty() {
@@ -136,11 +140,7 @@ fn configure_fonts(ctx: &egui::Context) {
     for (idx, (path, data)) in fonts_to_load.into_iter().enumerate() {
         let name = format!("fallback-{idx}");
         tracing::info!("Loaded fallback font for clipcat-tray picker: {}", path.display());
-        drop(
-            fonts
-                .font_data
-                .insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(data))),
-        );
+        drop(fonts.font_data.insert(name.clone(), Arc::new(egui::FontData::from_owned(data))));
 
         if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
             family.push(name.clone());
@@ -153,9 +153,9 @@ fn configure_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-fn load_fallback_fonts() -> Vec<(std::path::PathBuf, Vec<u8>)> {
-    let mut loaded: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
-    let mut seen: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
+fn load_fallback_fonts() -> Vec<(PathBuf, Vec<u8>)> {
+    let mut loaded: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
 
     // Common scripts that may be missing from egui's default font.
     for lang in ["zh", "ja", "ko", "ru", "uk", "bg", "ar", "fa", "he", "hi", "th", "bn"] {
@@ -178,7 +178,7 @@ fn load_fallback_fonts() -> Vec<(std::path::PathBuf, Vec<u8>)> {
     loaded
 }
 
-fn load_font_from_fontconfig_lang(lang: &str) -> Option<(std::path::PathBuf, Vec<u8>)> {
+fn load_font_from_fontconfig_lang(lang: &str) -> Option<(PathBuf, Vec<u8>)> {
     let pattern = format!(":lang={lang}");
     let output = std::process::Command::new("fc-list")
         .args([pattern.as_str(), "file", "style"])
@@ -189,12 +189,12 @@ fn load_font_from_fontconfig_lang(lang: &str) -> Option<(std::path::PathBuf, Vec
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut candidates: Vec<(u8, std::path::PathBuf)> = Vec::new();
+    let mut candidates: Vec<(u8, PathBuf)> = Vec::new();
     for line in stdout.lines() {
         let Some((path_part, style_part)) = line.split_once(':') else {
             continue;
         };
-        let path = std::path::PathBuf::from(path_part.trim());
+        let path = PathBuf::from(path_part.trim());
         if !is_supported_font_file(&path) {
             continue;
         }
@@ -219,7 +219,7 @@ fn load_font_from_fontconfig_lang(lang: &str) -> Option<(std::path::PathBuf, Vec
     None
 }
 
-fn load_fallback_font_from_font_dirs() -> Option<(std::path::PathBuf, Vec<u8>)> {
+fn load_fallback_font_from_font_dirs() -> Option<(PathBuf, Vec<u8>)> {
     for dir in font_search_dirs() {
         if let Some(found) = find_font_in_dir(&dir) {
             return Some(found);
@@ -228,14 +228,14 @@ fn load_fallback_font_from_font_dirs() -> Option<(std::path::PathBuf, Vec<u8>)> 
     None
 }
 
-fn font_search_dirs() -> Vec<std::path::PathBuf> {
+fn font_search_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
 
     if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
-        dirs.push(std::path::PathBuf::from(data_home).join("fonts"));
+        dirs.push(PathBuf::from(data_home).join("fonts"));
     }
     if let Some(home) = std::env::var_os("HOME") {
-        let home = std::path::PathBuf::from(home);
+        let home = PathBuf::from(home);
         dirs.push(home.join(".local/share/fonts"));
         dirs.push(home.join(".fonts"));
     }
@@ -245,16 +245,16 @@ fn font_search_dirs() -> Vec<std::path::PathBuf> {
         }
     }
 
-    dirs.push(std::path::PathBuf::from("/usr/local/share/fonts"));
-    dirs.push(std::path::PathBuf::from("/usr/share/fonts"));
+    dirs.push(PathBuf::from("/usr/local/share/fonts"));
+    dirs.push(PathBuf::from("/usr/share/fonts"));
 
     dirs
 }
 
-fn find_font_in_dir(dir: &std::path::Path) -> Option<(std::path::PathBuf, Vec<u8>)> {
+fn find_font_in_dir(dir: &Path) -> Option<(PathBuf, Vec<u8>)> {
     let entries = std::fs::read_dir(dir).ok()?;
-    let mut stack: Vec<std::path::PathBuf> =
-        entries.filter_map(Result::ok).map(|e| e.path()).collect();
+    let mut stack: Vec<PathBuf> =
+        entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
     while let Some(path) = stack.pop() {
         if path.is_dir() {
             if let Ok(entries) = std::fs::read_dir(&path) {
@@ -297,7 +297,7 @@ fn find_font_in_dir(dir: &std::path::Path) -> Option<(std::path::PathBuf, Vec<u8
     None
 }
 
-fn is_supported_font_file(path: &std::path::Path) -> bool {
+fn is_supported_font_file(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf"))
 }

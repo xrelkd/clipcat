@@ -3,6 +3,8 @@ mod app;
 #[cfg(target_os = "linux")]
 mod cli;
 #[cfg(target_os = "linux")]
+mod command;
+#[cfg(target_os = "linux")]
 mod config;
 #[cfg(target_os = "linux")]
 mod error;
@@ -15,15 +17,6 @@ mod shadow {
     shadow!(build);
 
     pub use self::build::*;
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Clone, Debug)]
-pub enum Command {
-    Promote(u64),
-    Refresh,
-    OpenPicker,
-    Quit,
 }
 
 #[cfg(target_os = "linux")]

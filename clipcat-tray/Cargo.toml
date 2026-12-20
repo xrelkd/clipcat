@@ -20,7 +20,8 @@ serde      = { workspace = true }
 serde_with = { workspace = true }
 toml       = { workspace = true }
 
-tokio = { workspace = true }
+sigfinn = { workspace = true }
+tokio   = { workspace = true }
 
 clap          = { workspace = true }
 clap_complete = { workspace = true }

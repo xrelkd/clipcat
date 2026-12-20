@@ -2,13 +2,19 @@ use clipcat_base::ClipEntryMetadata;
 use ksni::menu::{MenuItem, StandardItem};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::Command;
+use crate::command::Command;
 
+/// System tray state and menu rendering for `clipcat-tray`.
 pub struct ClipcatTray {
+    /// Cached clip metadata shown in the tray menu.
     pub clips: Vec<ClipEntryMetadata>,
+    /// Maximum number of characters shown per clip preview.
     pub preview_length: usize,
+    /// Maximum number of clips displayed in the menu.
     pub menu_length: usize,
+    /// `StatusNotifier` icon name.
     pub icon_name: String,
+    /// Channel used to send commands to the backend task.
     pub command_tx: UnboundedSender<Command>,
 }
 
