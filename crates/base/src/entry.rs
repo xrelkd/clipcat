@@ -118,6 +118,9 @@ impl Entry {
     }
 
     #[must_use]
+    pub const fn content(&self) -> &ClipboardContent { &self.content }
+
+    #[must_use]
     pub fn basic_information(&self) -> String {
         let timestamp = self
             .timestamp
@@ -195,7 +198,7 @@ impl Entry {
         match &self.content {
             ClipboardContent::Plaintext(text) => Ok(text.as_bytes().to_vec()),
             ClipboardContent::Image { width, height, bytes } => {
-                encode_as_png(*width, *height, bytes)
+                encode_as_png(*width, *height, bytes).or_else(|_| Ok(bytes.to_vec()))
             }
         }
     }
