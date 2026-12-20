@@ -111,20 +111,6 @@ impl Config {
     /// Returns the configured access token, if any.
     #[must_use]
     pub fn access_token(&self) -> Option<String> { self.access_token.clone() }
-
-    /// Builds a `clipcat` gRPC client using this configuration.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the gRPC client cannot be constructed.
-    pub async fn build_client(&self) -> Result<clipcat_client::Client, clipcat_client::Error> {
-        clipcat_client::Client::builder()
-            .grpc_endpoint(self.server_endpoint.clone())
-            .access_token(self.access_token())
-            .max_decoding_message_size(self.grpc_max_message_size)
-            .build()
-            .await
-    }
 }
 
 impl Default for Config {

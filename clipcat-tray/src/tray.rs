@@ -2,7 +2,7 @@ use clipcat_base::ClipEntryMetadata;
 use ksni::menu::{MenuItem, StandardItem};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::command::Command;
+use crate::event::Event;
 
 /// System tray state and menu rendering for `clipcat-tray`.
 pub struct ClipcatTray {
@@ -14,8 +14,8 @@ pub struct ClipcatTray {
     pub menu_length: usize,
     /// `StatusNotifier` icon name.
     pub icon_name: String,
-    /// Channel used to send commands to the backend task.
-    pub command_tx: UnboundedSender<Command>,
+    /// Channel used to send events to the backend task.
+    pub event_tx: UnboundedSender<Event>,
 }
 
 impl ksni::Tray for ClipcatTray {
@@ -33,7 +33,7 @@ impl ksni::Tray for ClipcatTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) { drop(self.command_tx.send(Command::OpenPicker)); }
+    fn activate(&mut self, _x: i32, _y: i32) { drop(self.event_tx.send(Event::OpenPicker)); }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut items: Vec<MenuItem<Self>> = Vec::new();
@@ -52,7 +52,7 @@ impl ksni::Tray for ClipcatTray {
                 items.push(MenuItem::Standard(StandardItem {
                     label,
                     activate: Box::new(move |tray: &mut Self| {
-                        drop(tray.command_tx.send(Command::Promote(id)));
+                        drop(tray.event_tx.send(Event::PromoteClip { id }));
                     }),
                     ..StandardItem::default()
                 }));
@@ -63,7 +63,7 @@ impl ksni::Tray for ClipcatTray {
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("Exit"),
             activate: Box::new(|tray: &mut Self| {
-                drop(tray.command_tx.send(Command::Quit));
+                drop(tray.event_tx.send(Event::Quit));
             }),
             ..StandardItem::default()
         }));

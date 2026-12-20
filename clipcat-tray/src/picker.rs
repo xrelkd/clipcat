@@ -4,16 +4,41 @@ use std::{
     sync::Arc,
 };
 
-use clipcat_base::{ClipEntryMetadata, ClipboardKind};
-use clipcat_client::Clips;
+use clipcat_base::ClipEntryMetadata;
 use eframe::egui;
-use tokio::runtime::Runtime;
 
-use crate::config::Config;
+use crate::{backend::PickerBackend, config::Config, error::Error};
+
+/// Runs the native picker window.
+///
+/// # Errors
+///
+/// Returns an error if the picker backend or native UI cannot be created.
+pub fn run(config: Config) -> Result<(), Error> {
+    let mut backend = PickerBackend::new(config)?;
+    let clips = backend.list_clips();
+
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_app_id("clipcat-tray-picker")
+            .with_title("Clipcat Picker")
+            .with_inner_size([560.0, 420.0])
+            .with_min_inner_size([360.0, 240.0])
+            .with_visible(true),
+        ..eframe::NativeOptions::default()
+    };
+
+    eframe::run_native(
+        "Clipcat",
+        native_options,
+        Box::new(move |cc| Ok(Box::new(PickerApp::new(cc, backend, clips)))),
+    )
+    .map_err(|err| Error::BuildUi { error: err.to_string() })
+}
 
 /// Native picker window state.
 pub struct PickerApp {
-    config: Config,
+    backend: PickerBackend,
     clips: Vec<ClipEntryMetadata>,
     filter: String,
     status: String,
@@ -21,54 +46,25 @@ pub struct PickerApp {
 
 impl PickerApp {
     /// Creates a new picker application.
-    #[must_use]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        config: Config,
+        backend: PickerBackend,
         clips: Vec<ClipEntryMetadata>,
     ) -> Self {
         configure_fonts(&cc.egui_ctx);
-        Self { config, clips, filter: String::new(), status: String::new() }
+        Self { backend, clips, filter: String::new(), status: String::new() }
     }
 
     fn refresh(&mut self) {
-        match Runtime::new() {
-            Ok(runtime) => {
-                self.clips = runtime.block_on(async {
-                    let Ok(client) = self.config.build_client().await else {
-                        return Vec::new();
-                    };
-                    client.list(self.config.preview_length).await.unwrap_or_default()
-                });
-                self.status.clear();
-            }
-            Err(err) => {
-                self.status = format!("Failed to create runtime: {err}");
-            }
-        }
+        self.clips = self.backend.list_clips();
+        self.status.clear();
     }
 
     fn promote(&mut self, id: u64) -> bool {
-        match Runtime::new() {
-            Ok(runtime) => {
-                let result = runtime.block_on(async {
-                    let client = self.config.build_client().await.map_err(|err| err.to_string())?;
-                    client
-                        .mark(id, ClipboardKind::Clipboard)
-                        .await
-                        .map(|_ok| ())
-                        .map_err(|err| err.to_string())
-                });
-                match result {
-                    Ok(()) => true,
-                    Err(err) => {
-                        self.status = format!("Failed to promote clip: {err}");
-                        false
-                    }
-                }
-            }
+        match self.backend.promote_clip(id) {
+            Ok(()) => true,
             Err(err) => {
-                self.status = format!("Failed to create runtime: {err}");
+                self.status = format!("Failed to promote clip: {err}");
                 false
             }
         }
@@ -102,7 +98,8 @@ impl eframe::App for PickerApp {
                         continue;
                     }
 
-                    let label = format!("[{}] {}", clip.id, preview);
+                    let label =
+                        if preview.is_empty() { format!("[{}]", clip.mime) } else { preview };
                     if ui.selectable_label(false, label).clicked() {
                         selected_id = Some(clip.id);
                     }

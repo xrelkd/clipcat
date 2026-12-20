@@ -41,6 +41,20 @@ pub enum Error {
         error: String,
     },
 
+    /// Clip promotion failed.
+    #[snafu(display("Could not promote clip, error: {error}"))]
+    PromoteClip {
+        /// Human-readable error message.
+        error: String,
+    },
+
+    /// Connecting to `clipcatd` failed.
+    #[snafu(display("Could not connect to clipcatd, error: {source}"))]
+    ConnectDaemon {
+        /// Underlying client error.
+        source: clipcat_client::Error,
+    },
+
     /// Configuration loading failed.
     #[snafu(display("{source}"))]
     Config {
