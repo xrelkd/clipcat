@@ -69,6 +69,13 @@ pub enum Error {
         error: String,
     },
 
+    /// Clipboard client service failed.
+    #[snafu(display("Clipboard service error: {error}"))]
+    ClipboardService {
+        /// Human-readable error message.
+        error: String,
+    },
+
     /// Connecting to `clipcatd` failed.
     #[snafu(display("Could not connect to clipcatd, error: {source}"))]
     ConnectDaemon {

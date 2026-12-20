@@ -1,6 +1,6 @@
 use crate::config;
 
-/// gRPC backend configuration required by clipboard operations.
+/// gRPC daemon configuration required by clipboard operations.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// gRPC endpoint of the `clipcatd` daemon.

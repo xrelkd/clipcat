@@ -4,8 +4,8 @@ use clap::{CommandFactory, Parser, Subcommand};
 use snafu::ResultExt;
 
 use crate::{
-    backend,
     config::Config,
+    daemon,
     error::{self, Error},
     picker, shadow, tray,
 };
@@ -97,14 +97,17 @@ impl Cli {
             Some(Commands::Picker) => {
                 let config = load_config(config_file, log_level);
                 config.log.registry();
-                return picker::run(backend::Config::from(&config));
+                let runtime =
+                    tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
+                return picker::run(runtime.handle(), daemon::Config::from(&config));
             }
             Some(Commands::Tray) | None => {}
         }
 
         let config = load_config(config_file, log_level);
         config.log.registry();
-        tray::run(tray::Config::from(&config))
+        let runtime = tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
+        runtime.block_on(tray::run(tray::Config::from(&config)))
     }
 }
 

@@ -1,4 +1,4 @@
-/// Events handled by the tray backend loop.
+/// Events handled by the tray event loop.
 #[derive(Clone, Debug)]
 pub enum Event {
     /// Promote a clip to the active clipboard.

@@ -1,22 +1,22 @@
 mod app;
-mod backend;
 mod fonts;
 mod preview;
 mod save_dialog;
 
 use eframe::egui;
+use tokio::runtime::Handle;
 
-use self::{app::PickerApp, backend::PickerBackend};
-use crate::error::Error;
+use self::app::PickerApp;
+use crate::{daemon, error::Error};
 
 /// Runs the native picker window.
 ///
 /// # Errors
 ///
-/// Returns an error if the picker backend or native UI cannot be created.
-pub fn run(config: crate::backend::Config) -> Result<(), Error> {
-    let mut backend = PickerBackend::new(config)?;
-    let clips = backend.list_clips();
+/// Returns an error if the picker window cannot be created.
+pub fn run(handle: &Handle, config: daemon::Config) -> Result<(), Error> {
+    let client = daemon::Client::new(handle, config);
+    let clips = client.list_blocking().unwrap_or_default();
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -31,7 +31,7 @@ pub fn run(config: crate::backend::Config) -> Result<(), Error> {
     eframe::run_native(
         "clipcat-gui-picker",
         native_options,
-        Box::new(move |cc| Ok(Box::new(PickerApp::new(cc, backend, clips)))),
+        Box::new(move |cc| Ok(Box::new(PickerApp::new(cc, client, clips)))),
     )
     .map_err(|err| Error::BuildUi { error: err.to_string() })
 }

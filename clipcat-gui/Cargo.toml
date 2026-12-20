@@ -21,8 +21,7 @@ serde_with = { workspace = true }
 toml       = { workspace = true }
 
 futures = { workspace = true }
-sigfinn = { workspace = true }
-tokio   = { workspace = true }
+tokio   = { workspace = true, features = ["signal"] }
 
 clap          = { workspace = true }
 clap_complete = { workspace = true }

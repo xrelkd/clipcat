@@ -1,9 +1,9 @@
 #[cfg(target_os = "linux")]
-mod backend;
-#[cfg(target_os = "linux")]
 mod cli;
 #[cfg(target_os = "linux")]
 mod config;
+#[cfg(target_os = "linux")]
+mod daemon;
 #[cfg(target_os = "linux")]
 mod error;
 #[cfg(target_os = "linux")]

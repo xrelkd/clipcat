@@ -1,10 +1,10 @@
-use crate::{backend, config};
+use crate::{config, daemon};
 
 /// Tray-mode configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Backend/client settings used for list/promote/remove and subscription.
-    pub backend: backend::Config,
+    /// Daemon client settings used for list/promote/remove and subscription.
+    pub daemon: daemon::Config,
     /// Maximum number of clips displayed in the tray menu.
     pub menu_length: usize,
     /// `StatusNotifier` icon name.
@@ -14,7 +14,7 @@ pub struct Config {
 impl From<&config::Config> for Config {
     fn from(config: &config::Config) -> Self {
         Self {
-            backend: backend::Config::from(config),
+            daemon: daemon::Config::from(config),
             menu_length: config.menu_length,
             icon_name: config.icon_name.clone(),
         }

@@ -1,0 +1,200 @@
+mod config;
+
+use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
+use clipcat_client::{Client as GrpcClient, Clips};
+use snafu::ResultExt;
+use tokio::{
+    runtime::Handle,
+    sync::{mpsc, oneshot},
+};
+
+pub use self::config::Config;
+use crate::error::{self, Error};
+
+enum Command {
+    List { reply: oneshot::Sender<Result<Vec<ClipEntryMetadata>, Error>> },
+    Get { id: u64, reply: oneshot::Sender<Result<ClipEntry, Error>> },
+    Promote { id: u64, reply: oneshot::Sender<Result<(), Error>> },
+    Remove { id: u64, reply: oneshot::Sender<Result<(), Error>> },
+}
+
+/// Channel-based clipboard client proxy.
+///
+/// The actual gRPC work runs on a Tokio runtime worker task.
+#[derive(Clone, Debug)]
+pub struct Client {
+    tx: mpsc::UnboundedSender<Command>,
+}
+
+impl Client {
+    /// Spawns a client worker on the given Tokio runtime handle.
+    #[must_use]
+    pub fn new(handle: &Handle, config: Config) -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        drop(handle.spawn(run_worker(config, rx)));
+        Self { tx }
+    }
+
+    /// Lists clips.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker is unavailable or the request fails.
+    pub async fn list(&self) -> Result<Vec<ClipEntryMetadata>, Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::List { reply })?;
+        rx.await.unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
+    /// Lists clips, blocking the current thread until the worker replies.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker is unavailable or the request fails.
+    pub fn list_blocking(&self) -> Result<Vec<ClipEntryMetadata>, Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::List { reply })?;
+        rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
+    /// Gets a clip by ID, blocking the current thread until the worker replies.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker is unavailable or the request fails.
+    pub fn get_blocking(&self, id: u64) -> Result<ClipEntry, Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::Get { id, reply })?;
+        rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
+    /// Marks a clip as clipboard content.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker is unavailable or the request fails.
+    pub async fn promote(&self, id: u64) -> Result<(), Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::Promote { id, reply })?;
+        rx.await.unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
+    /// Marks a clip as clipboard content, blocking the current thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker is unavailable or the request fails.
+    pub fn promote_blocking(&self, id: u64) -> Result<(), Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::Promote { id, reply })?;
+        rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
+    /// Removes a clip, blocking the current thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker is unavailable or the request fails.
+    pub fn remove_blocking(&self, id: u64) -> Result<(), Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::Remove { id, reply })?;
+        rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
+    fn send(&self, command: Command) -> Result<(), Error> {
+        self.tx.send(command).map_err(|_| worker_lost_error())
+    }
+}
+
+fn worker_lost_error() -> Error {
+    Error::ClipboardService { error: String::from("clipboard client worker is not available") }
+}
+
+async fn run_worker(config: Config, mut rx: mpsc::UnboundedReceiver<Command>) {
+    let mut client: Option<GrpcClient> = None;
+    while let Some(command) = rx.recv().await {
+        match command {
+            Command::List { reply } => {
+                let result = handle_list(&config, &mut client).await;
+                drop(reply.send(result));
+            }
+            Command::Get { id, reply } => {
+                let result = handle_get(&config, &mut client, id).await;
+                drop(reply.send(result));
+            }
+            Command::Promote { id, reply } => {
+                let result = handle_promote(&config, &mut client, id).await;
+                drop(reply.send(result));
+            }
+            Command::Remove { id, reply } => {
+                let result = handle_remove(&config, &mut client, id).await;
+                drop(reply.send(result));
+            }
+        }
+    }
+}
+
+async fn ensure_client<'a>(
+    config: &Config,
+    client: &'a mut Option<GrpcClient>,
+) -> Result<&'a GrpcClient, Error> {
+    if client.is_none() {
+        let grpc = GrpcClient::builder()
+            .grpc_endpoint(config.server_endpoint.clone())
+            .access_token(config.access_token())
+            .max_decoding_message_size(config.grpc_max_message_size)
+            .build()
+            .await
+            .context(error::ConnectDaemonSnafu)?;
+        *client = Some(grpc);
+    }
+    Ok(client.as_ref().expect("client was just initialized"))
+}
+
+async fn handle_list(
+    config: &Config,
+    client: &mut Option<GrpcClient>,
+) -> Result<Vec<ClipEntryMetadata>, Error> {
+    let preview_length = config.preview_length;
+    let grpc = ensure_client(config, client).await?;
+    grpc.list(preview_length).await.map_err(|err| {
+        *client = None;
+        Error::ListClips { error: err.to_string() }
+    })
+}
+
+async fn handle_get(
+    config: &Config,
+    client: &mut Option<GrpcClient>,
+    id: u64,
+) -> Result<ClipEntry, Error> {
+    let grpc = ensure_client(config, client).await?;
+    grpc.get(id).await.map_err(|err| {
+        *client = None;
+        Error::GetClip { error: err.to_string() }
+    })
+}
+
+async fn handle_promote(
+    config: &Config,
+    client: &mut Option<GrpcClient>,
+    id: u64,
+) -> Result<(), Error> {
+    let grpc = ensure_client(config, client).await?;
+    grpc.mark(id, ClipboardKind::Clipboard).await.map(|_ok| ()).map_err(|err| {
+        *client = None;
+        Error::PromoteClip { error: err.to_string() }
+    })
+}
+
+async fn handle_remove(
+    config: &Config,
+    client: &mut Option<GrpcClient>,
+    id: u64,
+) -> Result<(), Error> {
+    let grpc = ensure_client(config, client).await?;
+    grpc.remove(id).await.map(|_ok| ()).map_err(|err| {
+        *client = None;
+        Error::RemoveClip { error: err.to_string() }
+    })
+}

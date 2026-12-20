@@ -5,39 +5,31 @@ mod menu;
 use std::time::Duration;
 
 use snafu::ResultExt;
-use tokio::{runtime::Runtime, sync::mpsc as tokio_mpsc};
+use tokio::sync::mpsc as tokio_mpsc;
 
 pub use self::config::Config;
 use self::{event::Event, menu::ClipcatTray};
 use crate::{
-    backend::{self, ClipboardBackend},
+    daemon::{self, Client},
     error::{self, Error},
 };
 
-pub fn run(config: Config) -> Result<(), Error> {
-    let runtime = Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
-    runtime.block_on(async move {
-        let lifecycle_manager = sigfinn::LifecycleManager::<Error>::new();
-        let _handle = lifecycle_manager
-            .spawn("Tray", move |shutdown_signal| run_backend(config, shutdown_signal));
-
-        if let Err(err) = lifecycle_manager.serve().await {
-            tracing::error!("Tray service exited with error: {err}");
-        }
-
-        Ok(())
-    })
+/// Runs the tray mode event loop.
+///
+/// # Errors
+///
+/// Returns an error if the tray cannot be initialized.
+pub async fn run(config: Config) -> Result<(), Error> {
+    run_backend(config).await;
+    Ok(())
 }
 
-async fn run_backend(
-    config: Config,
-    shutdown_signal: sigfinn::Shutdown,
-) -> sigfinn::ExitStatus<Error> {
+async fn run_backend(config: Config) {
     let (event_tx, mut event_rx) = tokio_mpsc::unbounded_channel::<Event>();
 
     let tray = ClipcatTray {
         clips: Vec::new(),
-        preview_length: config.backend.preview_length,
+        preview_length: config.daemon.preview_length,
         menu_length: config.menu_length,
         icon_name: config.icon_name.clone(),
         event_tx: event_tx.clone(),
@@ -47,15 +39,15 @@ async fn run_backend(
     let handle = service.handle();
     service.spawn();
 
-    spawn_shutdown_producer(shutdown_signal, event_tx.clone());
-    spawn_subscription_producer(config.backend.clone(), event_tx.clone());
+    spawn_shutdown_producer(event_tx.clone());
+    spawn_subscription_producer(config.daemon.clone(), event_tx.clone());
     drop(event_tx.send(Event::Refresh));
 
-    let mut backend = ClipboardBackend::new(config.backend);
+    let client = Client::new(&tokio::runtime::Handle::current(), config.daemon.clone());
 
     while let Some(event) = event_rx.recv().await {
         match event {
-            Event::Refresh | Event::SubscriptionDisconnected => match backend.list_clips().await {
+            Event::Refresh | Event::SubscriptionDisconnected => match client.list().await {
                 Ok(clips) => update_state(&handle, clips),
                 Err(err) => {
                     tracing::warn!("Failed to fetch clips: {err}");
@@ -64,7 +56,7 @@ async fn run_backend(
             Event::ClipSubscription(clip_event) => {
                 apply_clip_event(&handle, clip_event);
             }
-            Event::PromoteClip { id } => match backend.promote_clip(id).await {
+            Event::PromoteClip { id } => match client.promote(id).await {
                 Ok(()) => {
                     // State will be updated by subscription Marked event /
                     // resync if needed.
@@ -88,22 +80,46 @@ async fn run_backend(
             }
         }
     }
-
-    sigfinn::ExitStatus::Success
 }
 
-fn spawn_shutdown_producer(
-    shutdown_signal: sigfinn::Shutdown,
-    event_tx: tokio_mpsc::UnboundedSender<Event>,
-) {
+fn spawn_shutdown_producer(event_tx: tokio_mpsc::UnboundedSender<Event>) {
     drop(tokio::spawn(async move {
-        shutdown_signal.await;
+        wait_for_shutdown_signal().await;
         drop(event_tx.send(Event::Shutdown));
     }));
 }
 
+async fn wait_for_shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            tracing::warn!("Failed to listen for Ctrl+C: {err}");
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                let _ = signal.recv().await;
+            }
+            Err(err) => {
+                tracing::warn!("Failed to install SIGTERM handler: {err}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
+}
+
 fn spawn_subscription_producer(
-    config: backend::Config,
+    config: daemon::Config,
     event_tx: tokio_mpsc::UnboundedSender<Event>,
 ) {
     drop(tokio::spawn(async move {
@@ -128,7 +144,7 @@ fn spawn_subscription_producer(
 }
 
 async fn subscribe_once(
-    config: &backend::Config,
+    config: &daemon::Config,
     event_tx: &tokio_mpsc::UnboundedSender<Event>,
 ) -> Result<(), Error> {
     use clipcat_client::{Client, Clips};

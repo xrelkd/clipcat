@@ -14,7 +14,7 @@ pub struct ClipcatTray {
     pub menu_length: usize,
     /// `StatusNotifier` icon name.
     pub icon_name: String,
-    /// Channel used to send events to the backend task.
+    /// Channel used to send events to the tray event loop task.
     pub event_tx: UnboundedSender<Event>,
 }
 
