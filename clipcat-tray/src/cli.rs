@@ -1,4 +1,4 @@
-use std::{io::Write, path::PathBuf, sync::mpsc, thread, time::Duration};
+use std::{io::Write, path::PathBuf, process, thread, time::Duration};
 
 use clap::{CommandFactory, Parser, Subcommand};
 use clipcat_base::ClipboardKind;
@@ -7,7 +7,7 @@ use snafu::ResultExt;
 use tokio::{runtime::Runtime, sync::mpsc as tokio_mpsc};
 
 use crate::{
-    Command, UiEvent,
+    Command,
     app::PickerApp,
     config::Config,
     error::{self, Error},
@@ -53,6 +53,9 @@ enum Commands {
 
     #[clap(about = "Output default configuration")]
     DefaultConfig,
+
+    #[clap(about = "Open clipboard picker window")]
+    Picker,
 }
 
 impl Default for Cli {
@@ -84,50 +87,75 @@ impl Cli {
                     .map_err(|source| Error::WriteStdout { source })?;
                 return Ok(());
             }
+            Some(Commands::Picker) => {
+                let config = load_config(config_file, log_level);
+                config.log.registry();
+                return run_picker(config);
+            }
             None => {}
         }
 
-        let mut config =
-            Config::load_or_default(config_file.unwrap_or_else(Config::search_config_file_path));
-        if let Some(log_level) = log_level {
-            config.log.level = log_level;
-        }
+        let config = load_config(config_file, log_level);
         config.log.registry();
-
-        run_app(config)
+        run_tray(config)
     }
 }
 
-fn run_app(config: Config) -> Result<(), Error> {
-    let (ui_tx, ui_rx) = mpsc::channel::<UiEvent>();
-    let (command_tx, command_rx) = tokio_mpsc::unbounded_channel::<Command>();
+fn load_config(config_file: Option<PathBuf>, log_level: Option<tracing::Level>) -> Config {
+    let mut config =
+        Config::load_or_default(config_file.unwrap_or_else(Config::search_config_file_path));
+    if let Some(log_level) = log_level {
+        config.log.level = log_level;
+    }
+    config
+}
 
-    let backend_command_tx = command_tx.clone();
-    drop(thread::spawn(move || {
-        if let Err(err) = run_backend(config, ui_tx, backend_command_tx, command_rx) {
-            tracing::error!("Backend exited with error: {err}");
-        }
-    }));
+fn run_picker(config: Config) -> Result<(), Error> {
+    let clips = Runtime::new()
+        .context(error::InitializeTokioRuntimeSnafu)?
+        .block_on(async { fetch_clips_for_picker(&config).await });
 
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Clipcat")
-            .with_inner_size([520.0, 420.0])
-            .with_visible(false),
+            .with_inner_size([560.0, 420.0])
+            .with_visible(true),
         ..eframe::NativeOptions::default()
     };
 
     eframe::run_native(
         "Clipcat",
         native_options,
-        Box::new(move |cc| Ok(Box::new(PickerApp::new(cc, ui_rx, command_tx)))),
+        Box::new(move |cc| Ok(Box::new(PickerApp::new(cc, config, clips)))),
     )
     .map_err(|source| Error::BuildUi { source })
 }
 
+async fn fetch_clips_for_picker(config: &Config) -> Vec<clipcat_base::ClipEntryMetadata> {
+    let Ok(client) = build_client(config).await else {
+        return Vec::new();
+    };
+    client.list(config.preview_length).await.unwrap_or_default()
+}
+
+fn run_tray(config: Config) -> Result<(), Error> {
+    let (command_tx, command_rx) = tokio_mpsc::unbounded_channel::<Command>();
+
+    drop(thread::spawn(move || {
+        if let Err(err) = run_backend(config, command_tx, command_rx) {
+            tracing::error!("Backend exited with error: {err}");
+        }
+    }));
+
+    // Keep the main thread alive. The ksni tray service runs on the tokio
+    // runtime thread.
+    loop {
+        thread::sleep(Duration::from_secs(3600));
+    }
+}
+
 fn run_backend(
     config: Config,
-    ui_tx: mpsc::Sender<UiEvent>,
     command_tx: tokio_mpsc::UnboundedSender<Command>,
     mut command_rx: tokio_mpsc::UnboundedReceiver<Command>,
 ) -> Result<(), Error> {
@@ -139,7 +167,6 @@ fn run_backend(
             menu_length: config.menu_length,
             icon_name: config.icon_name.clone(),
             command_tx: command_tx.clone(),
-            ui_tx: ui_tx.clone(),
         };
 
         let service = ksni::TrayService::new(tray);
@@ -158,7 +185,7 @@ fn run_backend(
                     if let Some(c) = c
                         && let Ok(clips) = fetch_clips(c, config.preview_length).await
                     {
-                        update_state(&handle, &ui_tx, clips);
+                        update_state(&handle, clips);
                     }
                 }
                 Some(cmd) = command_rx.recv() => {
@@ -167,7 +194,7 @@ fn run_backend(
                             let c = ensure_client(&config, &mut client).await;
                             if let Some(c) = c {
                                 match fetch_clips(c, config.preview_length).await {
-                                    Ok(clips) => update_state(&handle, &ui_tx, clips),
+                                    Ok(clips) => update_state(&handle, clips),
                                     Err(err) => {
                                         tracing::warn!("Failed to fetch clips: {err}");
                                         client = None;
@@ -189,9 +216,12 @@ fn run_backend(
                                 }
                             }
                         }
+                        Command::OpenPicker => {
+                            spawn_picker_process();
+                        }
                         Command::Quit => {
                             handle.shutdown();
-                            std::process::exit(0);
+                            process::exit(0);
                         }
                     }
                 }
@@ -200,15 +230,18 @@ fn run_backend(
     })
 }
 
+async fn build_client(config: &Config) -> Result<Client, clipcat_client::Error> {
+    Client::builder()
+        .grpc_endpoint(config.server_endpoint.clone())
+        .access_token(config.access_token())
+        .max_decoding_message_size(config.grpc_max_message_size)
+        .build()
+        .await
+}
+
 async fn ensure_client<'a>(config: &Config, client: &'a mut Option<Client>) -> Option<&'a Client> {
     if client.is_none() {
-        match Client::builder()
-            .grpc_endpoint(config.server_endpoint.clone())
-            .access_token(config.access_token())
-            .max_decoding_message_size(config.grpc_max_message_size)
-            .build()
-            .await
-        {
+        match build_client(config).await {
             Ok(c) => {
                 *client = Some(c);
             }
@@ -228,13 +261,22 @@ async fn fetch_clips(
     client.list(preview_length).await.map_err(|err| Error::ListClips { error: err.to_string() })
 }
 
-fn update_state(
-    handle: &ksni::Handle<ClipcatTray>,
-    ui_tx: &mpsc::Sender<UiEvent>,
-    clips: Vec<clipcat_base::ClipEntryMetadata>,
-) {
-    drop(ui_tx.send(UiEvent::SetClips(clips.clone())));
+fn update_state(handle: &ksni::Handle<ClipcatTray>, clips: Vec<clipcat_base::ClipEntryMetadata>) {
     handle.update(|tray: &mut ClipcatTray| {
         tray.clips = clips;
     });
+}
+
+fn spawn_picker_process() {
+    let Ok(exe) = std::env::current_exe() else {
+        tracing::warn!("Failed to resolve current executable for picker");
+        return;
+    };
+
+    match process::Command::new(exe).arg("picker").spawn() {
+        Ok(_child) => {}
+        Err(err) => {
+            tracing::warn!("Failed to spawn picker window: {err}");
+        }
+    }
 }

@@ -1,10 +1,8 @@
-use std::sync::mpsc::Sender;
-
 use clipcat_base::ClipEntryMetadata;
 use ksni::menu::{MenuItem, StandardItem};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::{Command, UiEvent};
+use crate::Command;
 
 pub struct ClipcatTray {
     pub clips: Vec<ClipEntryMetadata>,
@@ -12,7 +10,6 @@ pub struct ClipcatTray {
     pub menu_length: usize,
     pub icon_name: String,
     pub command_tx: UnboundedSender<Command>,
-    pub ui_tx: Sender<UiEvent>,
 }
 
 impl ksni::Tray for ClipcatTray {
@@ -30,10 +27,7 @@ impl ksni::Tray for ClipcatTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
-        drop(self.ui_tx.send(UiEvent::ShowWindow));
-        drop(self.command_tx.send(Command::Refresh));
-    }
+    fn activate(&mut self, _x: i32, _y: i32) { drop(self.command_tx.send(Command::OpenPicker)); }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut items: Vec<MenuItem<Self>> = Vec::new();

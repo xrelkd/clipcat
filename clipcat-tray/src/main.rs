@@ -19,16 +19,10 @@ mod shadow {
 
 #[cfg(target_os = "linux")]
 #[derive(Clone, Debug)]
-pub enum UiEvent {
-    ShowWindow,
-    SetClips(Vec<clipcat_base::ClipEntryMetadata>),
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Clone, Debug)]
 pub enum Command {
     Promote(u64),
     Refresh,
+    OpenPicker,
     Quit,
 }
 
