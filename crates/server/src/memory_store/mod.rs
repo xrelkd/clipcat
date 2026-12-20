@@ -11,6 +11,16 @@ pub use self::error::Error;
 use self::state::ClipStoreState;
 use crate::platform_clipboard::PlatformClipboard;
 
+#[derive(Clone, Debug)]
+pub enum ClipStoreEvent {
+    Inserted { entry: ClipEntry },
+    Removed { id: u64 },
+    BatchRemoved { ids: Vec<u64> },
+    Cleared,
+    Marked { id: u64, kind: ClipboardKind },
+    Replaced { old_id: u64, new_entry: ClipEntry },
+}
+
 #[derive(Clone)]
 pub struct MemoryStore {
     state: Arc<Mutex<ClipStoreState>>,
@@ -31,7 +41,7 @@ impl MemoryStore {
         }
     }
 
-    pub async fn subscribe(&self) -> broadcast::Receiver<ClipEntry> {
+    pub async fn subscribe(&self) -> broadcast::Receiver<ClipStoreEvent> {
         self.state.lock().await.subscribe()
     }
 
@@ -79,6 +89,10 @@ impl MemoryStore {
 
     pub async fn remove(&self, id: u64) -> bool { self.state.lock().await.remove(id) }
 
+    pub async fn remove_batch(&self, ids: &[u64]) -> Vec<u64> {
+        self.state.lock().await.remove_batch(ids)
+    }
+
     pub async fn clear(&self) { self.state.lock().await.clear(); }
 
     pub async fn replace(&self, old_id: u64, data: &[u8], mime: &mime::Mime) -> (bool, u64) {
@@ -104,6 +118,7 @@ impl MemoryStore {
             .store(clipboard_kind, clip.as_ref().clone())
             .await
             .context(error::StoreClipboardContentSnafu)?;
+        self.state.lock().await.emit_marked(id, clipboard_kind);
         Ok(Some(clip))
     }
 
@@ -117,7 +132,10 @@ mod tests {
     use clipcat_base::{ClipEntry, ClipboardKind};
     use tokio::sync::broadcast::error::TryRecvError;
 
-    use crate::{memory_store::MemoryStore, platform_clipboard::LocalPlatformClipboard};
+    use crate::{
+        memory_store::{ClipStoreEvent, MemoryStore},
+        platform_clipboard::LocalPlatformClipboard,
+    };
 
     fn create_clips(n: usize) -> Vec<ClipEntry> {
         (0..n)
@@ -316,7 +334,10 @@ mod tests {
 
         for expected_id in ids {
             let received = rx.try_recv().expect("subscriber should receive event");
-            assert_eq!(received.id(), expected_id);
+            match received {
+                ClipStoreEvent::Inserted { entry } => assert_eq!(entry.id(), expected_id),
+                other => panic!("expected Inserted event, got {other:?}"),
+            }
         }
         assert_eq!(rx.try_recv().unwrap_err(), TryRecvError::Empty);
     }
@@ -347,8 +368,14 @@ mod tests {
         assert!(ok);
 
         let received = rx.try_recv().expect("subscriber should receive replace event");
-        assert_eq!(received.id(), new_id);
-        assert_eq!(received.as_bytes(), b"transformed");
+        match received {
+            ClipStoreEvent::Replaced { old_id: got_old_id, new_entry } => {
+                assert_eq!(got_old_id, old_id);
+                assert_eq!(new_entry.id(), new_id);
+                assert_eq!(new_entry.as_bytes(), b"transformed");
+            }
+            other => panic!("expected Replaced event, got {other:?}"),
+        }
         assert_eq!(rx.try_recv().unwrap_err(), TryRecvError::Empty);
     }
 
