@@ -4,6 +4,7 @@ use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use eframe::egui;
 
 use crate::{
+    config::SaveDialogBackend,
     daemon,
     picker::{
         fonts,
@@ -22,6 +23,7 @@ pub(super) struct PickerApp {
     previews: HashMap<u64, Preview>,
     pending_activate: bool,
     scroll_to_selected: bool,
+    save_dialog_backends: Vec<SaveDialogBackend>,
 }
 
 #[expect(
@@ -47,6 +49,7 @@ impl PickerApp {
         cc: &eframe::CreationContext<'_>,
         client: daemon::Client,
         clips: Vec<ClipEntryMetadata>,
+        save_dialog_backends: Vec<SaveDialogBackend>,
     ) -> Self {
         fonts::configure_fonts(&cc.egui_ctx);
         fonts::configure_style(&cc.egui_ctx);
@@ -60,6 +63,7 @@ impl PickerApp {
             previews: HashMap::new(),
             pending_activate: false,
             scroll_to_selected: false,
+            save_dialog_backends,
         }
     }
 
@@ -140,18 +144,25 @@ impl PickerApp {
             },
         };
 
-        let Some(path) = save_dialog::pick_save_path(&default_name) else {
-            self.status =
-                String::from("Save cancelled or no file dialog tool found (zenity/kdialog)");
-            return;
-        };
-
-        match std::fs::write(&path, bytes) {
-            Ok(()) => {
-                self.status = format!("Saved to {}", path.display());
+        match save_dialog::pick_save_path(&default_name, &self.save_dialog_backends) {
+            save_dialog::SavePathSelection::Selected(path) => match std::fs::write(&path, bytes) {
+                Ok(()) => {
+                    self.status = format!("Saved to {}", path.display());
+                }
+                Err(err) => {
+                    self.status = format!("Failed to save file: {err}");
+                }
+            },
+            save_dialog::SavePathSelection::Cancelled => {
+                self.status = String::from("Save cancelled");
             }
-            Err(err) => {
-                self.status = format!("Failed to save file: {err}");
+            save_dialog::SavePathSelection::Unavailable { tried } => {
+                if tried.is_empty() {
+                    self.status = String::from("No save dialog backend configured");
+                } else {
+                    self.status =
+                        format!("No save dialog backend available (tried: {})", tried.join(", "));
+                }
             }
         }
     }

@@ -4,6 +4,32 @@ use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 use snafu::{ResultExt, Snafu};
 
+/// Save-file dialog backend used by the picker "Save As" action.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SaveDialogBackend {
+    /// Use `rfd` (XDG desktop portal / native system dialog when available).
+    Rfd,
+    /// Use `zenity --file-selection --save`.
+    Zenity,
+    /// Use `kdialog --getsavefilename`.
+    Kdialog,
+    /// Use `yad --file-selection --save`.
+    Yad,
+}
+
+impl SaveDialogBackend {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rfd => "rfd",
+            Self::Zenity => "zenity",
+            Self::Kdialog => "kdialog",
+            Self::Yad => "yad",
+        }
+    }
+}
+
 /// Runtime configuration for `clipcat-gui`.
 #[serde_as]
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -30,6 +56,9 @@ pub struct Config {
 
     /// `StatusNotifier` icon name used by the tray item.
     pub icon_name: String,
+
+    /// Ordered save-file dialog backends to try for "Save As".
+    pub save_dialog_backends: Vec<SaveDialogBackend>,
 
     /// Logging configuration.
     pub log: clipcat_cli::config::LogConfig,
@@ -123,6 +152,12 @@ impl Default for Config {
             menu_length: 20,
             grpc_max_message_size: 16 * 1024 * 1024,
             icon_name: String::from("edit-paste"),
+            save_dialog_backends: vec![
+                SaveDialogBackend::Rfd,
+                SaveDialogBackend::Zenity,
+                SaveDialogBackend::Kdialog,
+                SaveDialogBackend::Yad,
+            ],
             log: clipcat_cli::config::LogConfig::default(),
         }
     }
@@ -161,4 +196,37 @@ fn expand_path<P: AsRef<Path>>(path: P) -> Result<PathBuf, Error> {
     shellexpand::full(&path.as_ref().display().to_string())
         .map(|expanded| PathBuf::from(expanded.into_owned()))
         .context(ExpandPathSnafu)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, SaveDialogBackend};
+
+    #[test]
+    fn default_save_dialog_backends_prefer_rfd() {
+        let config = Config::default();
+        assert_eq!(
+            config.save_dialog_backends,
+            vec![
+                SaveDialogBackend::Rfd,
+                SaveDialogBackend::Zenity,
+                SaveDialogBackend::Kdialog,
+                SaveDialogBackend::Yad,
+            ]
+        );
+    }
+
+    #[test]
+    fn deserialize_save_dialog_backends_from_config() {
+        let config: Config = toml::from_str(
+            r#"
+            save_dialog_backends = ["kdialog", "rfd", "zenity"]
+            "#,
+        )
+        .unwrap_or_else(|err| panic!("config should parse: {err}"));
+        assert_eq!(
+            config.save_dialog_backends,
+            vec![SaveDialogBackend::Kdialog, SaveDialogBackend::Rfd, SaveDialogBackend::Zenity]
+        );
+    }
 }

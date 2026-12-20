@@ -99,7 +99,13 @@ impl Cli {
                 config.log.registry();
                 let runtime =
                     tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
-                return picker::run(runtime.handle(), daemon::Config::from(&config));
+                let _runtime_guard = runtime.enter();
+                let save_dialog_backends = config.save_dialog_backends.clone();
+                return picker::run(
+                    runtime.handle(),
+                    daemon::Config::from(&config),
+                    save_dialog_backends,
+                );
             }
             Some(Commands::Tray) | None => {}
         }

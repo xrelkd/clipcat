@@ -38,6 +38,7 @@ clipcat-client = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { workspace = true }
 ksni   = { workspace = true }
+rfd    = { workspace = true }
 
 [build-dependencies]
 shadow-rs = { workspace = true }
