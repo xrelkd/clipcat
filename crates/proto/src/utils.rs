@@ -15,10 +15,10 @@ pub fn timestamp_to_datetime(timestamp: &Timestamp) -> Result<OffsetDateTime, Ti
 
 #[inline]
 #[must_use]
-pub fn datetime_to_timestamp(dt: &OffsetDateTime) -> Timestamp {
+pub const fn datetime_to_timestamp(dt: &OffsetDateTime) -> Timestamp {
     let seconds = dt.unix_timestamp();
-    let nanos = i32::try_from(dt.nanosecond())
-        .expect("nanos may not exceed 999_999_999 which is less than i32::MAX");
+    #[expect(clippy::cast_possible_wrap, reason = "nanosecond is always within 0..=999_999_999")]
+    let nanos = dt.nanosecond() as i32;
 
     Timestamp { seconds, nanos }
 }
