@@ -8,16 +8,16 @@ use zbus::{
 
 use crate::{coordinator::Coordinator, metrics};
 
-pub struct ManagerService {
+pub struct ClipsService {
     service: Coordinator,
 }
 
-impl ManagerService {
+impl ClipsService {
     pub const fn new(service: Coordinator) -> Self { Self { service } }
 }
 
-#[interface(name = "org.clipcat.clipcat.Manager")]
-impl ManagerService {
+#[interface(name = "org.clipcat.clipcat.Clips")]
+impl ClipsService {
     async fn insert(
         &self,
         kind: dbus_variant::ClipboardKind,
@@ -94,7 +94,7 @@ impl ManagerService {
         self.service
             .clear()
             .await
-            .map_err(|err| Error::Failed(format!("Failed to clear history: {err}")))
+            .map_err(|err| Error::Failed(format!("Failed to clear clips: {err}")))
     }
 
     async fn get(&self, id: u64) -> zbus::Optional<dbus_variant::ClipEntry> {
@@ -159,6 +159,6 @@ impl ManagerService {
         self.service
             .flush()
             .await
-            .map_err(|err| Error::Failed(format!("Failed to flush history: {err}")))
+            .map_err(|err| Error::Failed(format!("Failed to flush clips: {err}")))
     }
 }

@@ -23,7 +23,7 @@ mod dbus;
 
 use std::{future::Future, net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc};
 
-use clipcat_proto::{HistoryServer, ManagerServer, SystemServer, WatcherServer};
+use clipcat_proto::{ClipsServer, SystemServer, WatcherServer};
 use futures::FutureExt;
 use sigfinn::{ExitStatus, Handle, LifecycleManager, Shutdown};
 use snafu::ResultExt;
@@ -283,12 +283,8 @@ fn create_grpc_local_socket_server_future(
                     grpc::WatcherService::new(clipboard_watcher),
                     interceptor.clone(),
                 ))
-                .add_service(ManagerServer::with_interceptor(
-                    grpc::ManagerService::new(coordinator.clone()),
-                    interceptor.clone(),
-                ))
-                .add_service(HistoryServer::with_interceptor(
-                    grpc::HistoryService::new(coordinator),
+                .add_service(ClipsServer::with_interceptor(
+                    grpc::ClipsService::new(coordinator),
                     interceptor,
                 ))
                 .serve_with_incoming_shutdown(uds_stream, signal)
@@ -394,8 +390,8 @@ fn create_grpc_http_server_future(
                     grpc::WatcherService::new(clipboard_watcher),
                     interceptor.clone(),
                 ))
-                .add_service(ManagerServer::with_interceptor(
-                    grpc::ManagerService::new(coordinator),
+                .add_service(ClipsServer::with_interceptor(
+                    grpc::ClipsService::new(coordinator),
                     interceptor,
                 ))
                 .serve_with_shutdown(listen_address, signal)
@@ -502,14 +498,12 @@ async fn serve_dbus(
 
     let system = dbus::SystemService::new();
     let watcher = dbus::WatcherService::new(clipboard_watcher);
-    let manager = dbus::ManagerService::new(coordinator.clone());
-    let history = dbus::HistoryService::new(coordinator);
+    let clips = dbus::ClipsService::new(coordinator);
     let _conn = zbus::connection::Builder::session()
         .name(dbus_service_name)
         .serve_at(clipcat_base::DBUS_SYSTEM_OBJECT_PATH, system)
         .serve_at(clipcat_base::DBUS_WATCHER_OBJECT_PATH, watcher)
-        .serve_at(clipcat_base::DBUS_MANAGER_OBJECT_PATH, manager)
-        .serve_at(clipcat_base::DBUS_HISTORY_OBJECT_PATH, history)
+        .serve_at(clipcat_base::DBUS_CLIPS_OBJECT_PATH, clips)
         .build()
         .await?;
 

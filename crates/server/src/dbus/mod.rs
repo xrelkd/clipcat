@@ -1,9 +1,5 @@
-mod history;
-mod manager;
+mod clips;
 mod system;
 mod watcher;
 
-pub use self::{
-    history::HistoryService, manager::ManagerService, system::SystemService,
-    watcher::WatcherService,
-};
+pub use self::{clips::ClipsService, system::SystemService, watcher::WatcherService};

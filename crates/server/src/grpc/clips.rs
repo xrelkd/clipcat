@@ -10,16 +10,16 @@ use tonic::{Request, Response, Status};
 
 use crate::coordinator::Coordinator;
 
-pub struct ManagerService {
+pub struct ClipsService {
     service: Coordinator,
 }
 
-impl ManagerService {
+impl ClipsService {
     pub const fn new(service: Coordinator) -> Self { Self { service } }
 }
 
 #[tonic::async_trait]
-impl proto::Manager for ManagerService {
+impl proto::Clips for ClipsService {
     type SubscribeStream =
         Pin<Box<dyn Stream<Item = Result<proto::SubscribeEvent, Status>> + Send + 'static>>;
 
@@ -63,7 +63,7 @@ impl proto::Manager for ManagerService {
         self.service
             .clear()
             .await
-            .map_err(|err| Status::internal(format!("Failed to clear history: {err}")))?;
+            .map_err(|err| Status::internal(format!("Failed to clear clips: {err}")))?;
         Ok(Response::new(()))
     }
 
@@ -135,7 +135,7 @@ impl proto::Manager for ManagerService {
         self.service
             .flush()
             .await
-            .map_err(|err| Status::internal(format!("Failed to flush history: {err}")))?;
+            .map_err(|err| Status::internal(format!("Failed to flush clips: {err}")))?;
         Ok(Response::new(()))
     }
 
