@@ -2,10 +2,20 @@
   name,
   version,
   lib,
+  stdenv,
   rustPlatform,
   installShellFiles,
   pkg-config,
   protobuf,
+  dbus,
+  libGL,
+  libxkbcommon,
+  wayland,
+  libx11,
+  libxcursor,
+  libxi,
+  libxrandr,
+  libxcb,
   completions ? null,
 }:
 
@@ -21,14 +31,23 @@ rustPlatform.buildRustPackage {
 
   cargoBuildFlags = [
     "--workspace"
-    "--exclude"
-    "clipcat-tray"
   ];
 
   nativeBuildInputs = [
     pkg-config
     installShellFiles
     protobuf
+  ];
+
+  buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
+    dbus
+    libxkbcommon
+    wayland
+    libx11
+    libxcursor
+    libxi
+    libxrandr
+    libxcb
   ];
 
   doCheck = false;
@@ -41,7 +60,7 @@ rustPlatform.buildRustPackage {
       ''
     else
       ''
-        for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify; do
+        for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-tray; do
           installShellCompletion --cmd $cmd \
             --bash <($out/bin/$cmd completions bash) \
             --fish <($out/bin/$cmd completions fish) \
