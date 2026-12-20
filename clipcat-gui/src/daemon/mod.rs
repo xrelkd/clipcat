@@ -1,7 +1,8 @@
 mod config;
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
-use clipcat_client::{Client as GrpcClient, Clips};
+use clipcat_client::{Client as GrpcClient, ClipEvent, Clips};
+use futures::StreamExt;
 use snafu::ResultExt;
 use tokio::{
     runtime::Handle,
@@ -141,6 +142,67 @@ impl Client {
 
 fn worker_lost_error() -> Error {
     Error::ClipboardService { error: String::from("clipboard client worker is not available") }
+}
+
+/// Spawns a background subscription task and returns a receiver for clipboard
+/// events.
+#[must_use]
+pub fn spawn_subscription(
+    handle: &Handle,
+    config: Config,
+    preview_length: usize,
+) -> mpsc::UnboundedReceiver<ClipEvent> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    drop(handle.spawn(run_subscription(config, preview_length, tx)));
+    rx
+}
+
+async fn run_subscription(
+    config: Config,
+    preview_length: usize,
+    tx: mpsc::UnboundedSender<ClipEvent>,
+) {
+    loop {
+        let client = match GrpcClient::builder()
+            .grpc_endpoint(config.server_endpoint.clone())
+            .access_token(config.access_token())
+            .max_decoding_message_size(config.grpc_max_message_size)
+            .build()
+            .await
+        {
+            Ok(client) => client,
+            Err(err) => {
+                tracing::warn!("Failed to connect clipboard subscription: {err}");
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                continue;
+            }
+        };
+
+        let mut stream = match client.subscribe(preview_length).await {
+            Ok(stream) => stream,
+            Err(err) => {
+                tracing::warn!("Failed to subscribe clipboard events: {err}");
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                continue;
+            }
+        };
+
+        while let Some(event) = stream.next().await {
+            match event {
+                Ok(event) => {
+                    if tx.send(event).is_err() {
+                        return;
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!("Clipboard subscription error: {err}");
+                    break;
+                }
+            }
+        }
+
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 }
 
 async fn run_worker(config: Config, mut rx: mpsc::UnboundedReceiver<Command>) {

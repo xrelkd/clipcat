@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
 use clipcat_base::{ClipEntryMetadata, ClipboardContent};
+use clipcat_client::ClipEvent;
 use eframe::egui;
 use time::{UtcOffset, format_description::well_known::Rfc3339};
+use tokio::sync::mpsc;
 
 use crate::{
     config::SaveDialogBackend,
@@ -26,6 +28,8 @@ pub(super) struct PickerApp {
     scroll_to_selected: bool,
     save_dialog_backends: Vec<SaveDialogBackend>,
     edit_state: Option<EditState>,
+    subscription: mpsc::UnboundedReceiver<ClipEvent>,
+    show_help: bool,
 }
 
 #[expect(
@@ -35,12 +39,14 @@ pub(super) struct PickerApp {
 #[derive(Default)]
 struct InputAction {
     close: bool,
+    force_close: bool,
     enter: bool,
     refresh: bool,
     focus_search: bool,
     delete: bool,
     save: bool,
     edit_toggle: bool,
+    toggle_help: bool,
     delta: isize,
     jump_first: bool,
     jump_last: bool,
@@ -60,6 +66,7 @@ impl PickerApp {
         client: daemon::Client,
         clips: Vec<ClipEntryMetadata>,
         save_dialog_backends: Vec<SaveDialogBackend>,
+        subscription: mpsc::UnboundedReceiver<ClipEvent>,
     ) -> Self {
         fonts::configure_fonts(&cc.egui_ctx);
         fonts::configure_style(&cc.egui_ctx);
@@ -75,6 +82,8 @@ impl PickerApp {
             scroll_to_selected: false,
             save_dialog_backends,
             edit_state: None,
+            subscription,
+            show_help: false,
         }
     }
 
@@ -369,6 +378,9 @@ impl PickerApp {
         let editing = self.is_editing();
         let action = Self::read_input_action(ctx, editing);
 
+        if action.toggle_help {
+            self.show_help = !self.show_help;
+        }
         if action.edit_toggle {
             self.toggle_edit(ctx);
             return false;
@@ -419,7 +431,15 @@ impl PickerApp {
         if action.save {
             self.save_selected();
         }
+        if action.force_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return true;
+        }
         if action.close {
+            if self.show_help {
+                self.show_help = false;
+                return false;
+            }
             if editing {
                 self.cancel_edit();
                 return false;
@@ -445,6 +465,7 @@ impl PickerApp {
                 let ctrl_or_cmd = modifiers.ctrl || modifiers.command;
                 match key {
                     egui::Key::Escape => action.close = true,
+                    egui::Key::W if ctrl_or_cmd => action.force_close = true,
                     egui::Key::Enter if !ctrl_or_cmd => action.enter = true,
                     egui::Key::ArrowDown | egui::Key::J if !ctrl_or_cmd => action.delta += 1,
                     egui::Key::ArrowUp | egui::Key::K if !ctrl_or_cmd => action.delta -= 1,
@@ -457,7 +478,9 @@ impl PickerApp {
                     egui::Key::S if ctrl_or_cmd => action.save = true,
                     egui::Key::E if ctrl_or_cmd => action.edit_toggle = true,
                     egui::Key::R if ctrl_or_cmd => action.refresh = true,
+                    egui::Key::F5 => action.refresh = true,
                     egui::Key::F if ctrl_or_cmd => action.focus_search = true,
+                    egui::Key::F1 => action.toggle_help = true,
                     _ => {}
                 }
             }
@@ -477,8 +500,6 @@ impl PickerApp {
             action.jump_last = false;
             action.enter = false;
             action.save = false;
-            action.refresh = false;
-            action.focus_search = false;
         }
 
         action
@@ -501,10 +522,14 @@ impl PickerApp {
 
     fn render_toolbar(&mut self, ui: &mut egui::Ui) {
         let mut refresh_clicked = false;
+        let mut toggle_help_clicked = false;
         drop(ui.horizontal(|ui| {
             drop(ui.label("Search"));
             drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                refresh_clicked = ui.button("Refresh (Ctrl+R)").clicked();
+                toggle_help_clicked =
+                    ui.small_button("?").on_hover_text("Keyboard shortcuts (F1)").clicked();
+                refresh_clicked =
+                    ui.button("↻ Refresh").on_hover_text("Refresh clips (Ctrl+R / F5)").clicked();
                 drop(
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
@@ -515,6 +540,9 @@ impl PickerApp {
                 );
             }));
         }));
+        if toggle_help_clicked {
+            self.show_help = !self.show_help;
+        }
         if refresh_clicked {
             if self.is_editing() {
                 self.cancel_edit();
@@ -798,30 +826,149 @@ impl PickerApp {
                 .selected_metadata()
                 .is_some_and(|metadata| metadata.mime.type_() == mime::TEXT);
 
-            if ui.button("Delete (Del)").clicked() {
+            if ui.button("✖ Delete").on_hover_text("Delete selected clip (Del / Ctrl+D)").clicked()
+            {
                 if editing {
                     self.cancel_edit();
                 }
                 self.delete_selected();
             }
-            if ui.button("Save As (Ctrl+S)").clicked() {
+            if ui.button("⤓ Save As").on_hover_text("Save selected clip to file (Ctrl+S)").clicked()
+            {
                 self.save_selected();
             }
-            let edit_label = if editing { "Done (Ctrl+E)" } else { "Edit (Ctrl+E)" };
-            if ui.add_enabled(can_edit || editing, egui::Button::new(edit_label)).clicked() {
+            let edit_label = if editing { "✓ Done" } else { "✎ Edit" };
+            let edit_hint = if editing {
+                "Save changes and exit edit mode (Ctrl+E)"
+            } else {
+                "Edit selected text clip (Ctrl+E)"
+            };
+            if ui
+                .add_enabled(can_edit || editing, egui::Button::new(edit_label))
+                .on_hover_text(edit_hint)
+                .clicked()
+            {
                 self.toggle_edit(ctx);
             }
 
             drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let promote = ui.add_enabled(
-                    !editing,
-                    egui::Button::new(egui::RichText::new("Promote (Enter)").strong()),
-                );
+                let promote = ui
+                    .add_enabled(
+                        !editing,
+                        egui::Button::new(egui::RichText::new("↵ Promote").strong()),
+                    )
+                    .on_hover_text("Promote selected clip to clipboard (Enter)");
                 if promote.clicked() && self.promote_selected() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }));
         }));
+    }
+
+    fn apply_subscription_events(&mut self, ctx: &egui::Context) {
+        let mut changed = false;
+        while let Ok(event) = self.subscription.try_recv() {
+            changed = true;
+            match event {
+                ClipEvent::Inserted { metadata } => {
+                    drop(self.previews.remove(&metadata.id));
+                    self.clips.retain(|clip| clip.id != metadata.id);
+                    self.clips.insert(0, metadata);
+                }
+                ClipEvent::Removed { id } => {
+                    self.clips.retain(|clip| clip.id != id);
+                    drop(self.previews.remove(&id));
+                    if self.edit_state.as_ref().is_some_and(|state| state.id == id) {
+                        self.edit_state = None;
+                        self.status = String::from("Edited clip was removed");
+                    }
+                }
+                ClipEvent::BatchRemoved { ids } => {
+                    for id in ids {
+                        self.clips.retain(|clip| clip.id != id);
+                        drop(self.previews.remove(&id));
+                        if self.edit_state.as_ref().is_some_and(|state| state.id == id) {
+                            self.edit_state = None;
+                            self.status = String::from("Edited clip was removed");
+                        }
+                    }
+                }
+                ClipEvent::Cleared => {
+                    self.clips.clear();
+                    self.previews.clear();
+                    if self.is_editing() {
+                        self.edit_state = None;
+                    }
+                }
+                ClipEvent::Marked { .. } => {}
+                ClipEvent::Replaced { old_id, new_metadata } => {
+                    let new_id = new_metadata.id;
+                    self.clips.retain(|clip| clip.id != old_id && clip.id != new_id);
+                    drop(self.previews.remove(&old_id));
+                    drop(self.previews.remove(&new_id));
+                    self.clips.insert(0, new_metadata);
+                    if self.selected == Some(old_id) {
+                        self.selected = Some(new_id);
+                    }
+                    if self.edit_state.as_ref().is_some_and(|state| state.id == old_id) {
+                        self.edit_state = None;
+                        self.status = String::from("Edited clip was replaced");
+                    }
+                }
+            }
+        }
+
+        if changed {
+            self.clips.sort_by_key(|clip| std::cmp::Reverse(clip.timestamp));
+            if let Some(selected) = self.selected {
+                if !self.clips.iter().any(|clip| clip.id == selected) {
+                    self.selected = self.clips.first().map(|clip| clip.id);
+                }
+            } else {
+                self.selected = self.clips.first().map(|clip| clip.id);
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    fn render_help(&mut self, ctx: &egui::Context) {
+        if !self.show_help {
+            return;
+        }
+        let mut open = self.show_help;
+        let _window = egui::Window::new("Keyboard Shortcuts")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                let _grid = egui::Grid::new("help-shortcuts")
+                    .num_columns(2)
+                    .spacing([20.0, 6.0])
+                    .show(ui, |ui| {
+                        for (key, action) in [
+                            ("Enter", "Promote selected clip"),
+                            ("Ctrl+E", "Edit text clip / save & exit edit"),
+                            ("Esc", "Cancel edit, or close picker"),
+                            ("Ctrl+W", "Close picker"),
+                            ("Ctrl+S", "Save selected clip as file"),
+                            ("Del / Ctrl+D", "Delete selected clip"),
+                            ("Ctrl+R / F5", "Refresh clips"),
+                            ("Ctrl+F", "Focus search"),
+                            ("Up / Down / J / K", "Move selection"),
+                            ("PageUp / PageDown", "Move selection by 10"),
+                            ("Home / End", "Jump to first / last"),
+                            ("F1", "Toggle this help"),
+                        ] {
+                            drop(ui.label(egui::RichText::new(key).strong()));
+                            drop(ui.label(action));
+                            ui.end_row();
+                        }
+                    });
+                ui.add_space(8.0);
+                drop(ui.small("Tip: hover buttons to see shortcuts."));
+            });
+        self.show_help = open;
     }
 
     fn ensure_selected_preview(&mut self, ctx: &egui::Context) {
@@ -837,6 +984,9 @@ impl PickerApp {
 
 impl eframe::App for PickerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.apply_subscription_events(ctx);
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+
         let mut filtered = self.filtered_clips();
         self.sync_selection(&filtered);
         if self.handle_input(ctx, &filtered) {
@@ -881,6 +1031,7 @@ impl eframe::App for PickerApp {
             });
         });
         drop(panel);
+        self.render_help(ctx);
 
         // Selection may have changed during rendering (mouse click / double
         // click).
