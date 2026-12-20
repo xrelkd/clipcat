@@ -195,12 +195,13 @@ impl PickerApp {
 
     fn handle_input(&mut self, ctx: &egui::Context, filtered: &[ClipEntryMetadata]) -> bool {
         let wants_keyboard = ctx.wants_keyboard_input();
-        let (escape, enter, down, up, delete) = ctx.input(|i| {
+        let (escape, enter, down, up, delete, save) = ctx.input(|i| {
             let mut escape = false;
             let mut enter = false;
             let mut down = false;
             let mut up = false;
             let mut delete = false;
+            let mut save = false;
             for event in &i.events {
                 if let egui::Event::Key { key, pressed: true, modifiers, .. } = event {
                     match key {
@@ -209,14 +210,15 @@ impl PickerApp {
                         egui::Key::ArrowDown => down = true,
                         egui::Key::ArrowUp => up = true,
                         egui::Key::Delete if !modifiers.command && !modifiers.ctrl => delete = true,
+                        egui::Key::S if modifiers.ctrl || modifiers.command => save = true,
                         _ => {}
                     }
                 }
             }
-            (escape, enter, down, up, delete)
+            (escape, enter, down, up, delete, save)
         });
 
-        // Keep Esc/Enter global; avoid hijacking text editing keys.
+        // Keep Esc/Enter/Ctrl+S global; avoid hijacking text editing keys.
         let delete = delete && !wants_keyboard;
         let down = down && !wants_keyboard;
         let up = up && !wants_keyboard;
@@ -229,6 +231,9 @@ impl PickerApp {
         }
         if delete {
             self.delete_selected();
+        }
+        if save {
+            self.save_selected();
         }
         if escape {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -372,6 +377,9 @@ impl PickerApp {
             if ui.button("Promote (Enter)").clicked() && self.promote_selected() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+            if ui.button("Save As (Ctrl+S)").clicked() {
+                self.save_selected();
+            }
             if ui.button("Delete (Del)").clicked() {
                 self.delete_selected();
             }
@@ -379,6 +387,47 @@ impl PickerApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
+    }
+
+    fn save_selected(&mut self) {
+        let Some(id) = self.selected else {
+            self.status = String::from("No clip selected");
+            return;
+        };
+
+        let entry = match self.backend.get_clip(id) {
+            Ok(entry) => entry,
+            Err(err) => {
+                self.status = format!("Failed to load clip for save: {err}");
+                return;
+            }
+        };
+
+        let (default_name, bytes): (String, Vec<u8>) = match entry.content() {
+            ClipboardContent::Plaintext(text) => {
+                (format!("clip-{id}.txt"), text.as_bytes().to_vec())
+            }
+            ClipboardContent::Image { .. } => match entry.encoded() {
+                Ok(data) => (format!("clip-{id}.png"), data),
+                Err(err) => {
+                    self.status = format!("Failed to encode image for save: {err}");
+                    return;
+                }
+            },
+        };
+
+        let Some(path) = pick_save_path(&default_name) else {
+            self.status =
+                String::from("Save cancelled or no file dialog tool found (zenity/kdialog)");
+            return;
+        };
+
+        if let Err(err) = std::fs::write(&path, bytes) {
+            self.status = format!("Failed to save file: {err}");
+            return;
+        }
+
+        self.status = format!("Saved to {}", path.display());
     }
 
     fn ensure_selected_preview(&mut self, ctx: &egui::Context) {
@@ -407,9 +456,8 @@ impl eframe::App for PickerApp {
             self.render_top_bar(ui);
             let total_width = ui.available_width().max(1.0);
             let gap = 12.0;
-            let left_width =
-                ((total_width - gap) * 0.45).clamp(160.0, (total_width - gap - 160.0).max(160.0));
-            let right_width = (total_width - left_width - gap).max(120.0);
+            let left_width = 360.0_f32.min((total_width - gap - 240.0).max(200.0));
+            let right_width = (total_width - left_width - gap).max(180.0);
             let footer_height = 52.0;
             let body_height = (ui.available_height() - footer_height).max(120.0);
 
@@ -443,6 +491,48 @@ impl eframe::App for PickerApp {
         self.sync_selection(&filtered);
         self.ensure_selected_preview(ctx);
     }
+}
+
+fn pick_save_path(default_name: &str) -> Option<PathBuf> {
+    if let Some(path) = pick_save_path_with_zenity(default_name) {
+        return Some(path);
+    }
+    if let Some(path) = pick_save_path_with_kdialog(default_name) {
+        return Some(path);
+    }
+
+    tracing::warn!("No save-file dialog tool found (tried zenity, kdialog)");
+    None
+}
+
+fn pick_save_path_with_zenity(default_name: &str) -> Option<PathBuf> {
+    let output = std::process::Command::new("zenity")
+        .args([
+            "--file-selection",
+            "--save",
+            "--confirm-overwrite",
+            &format!("--filename={default_name}"),
+            "--title=Save clip as",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if path.is_empty() { None } else { Some(PathBuf::from(path)) }
+}
+
+fn pick_save_path_with_kdialog(default_name: &str) -> Option<PathBuf> {
+    let output = std::process::Command::new("kdialog")
+        .args(["--getsavefilename", default_name, "*"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if path.is_empty() { None } else { Some(PathBuf::from(path)) }
 }
 
 fn configure_style(ctx: &egui::Context) {
