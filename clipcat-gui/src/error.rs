@@ -41,6 +41,13 @@ pub enum Error {
         error: String,
     },
 
+    /// Clipboard subscription failed.
+    #[snafu(display("Could not subscribe clipboard events, error: {error}"))]
+    SubscribeClips {
+        /// Human-readable error message.
+        error: String,
+    },
+
     /// Clip promotion failed.
     #[snafu(display("Could not promote clip, error: {error}"))]
     PromoteClip {

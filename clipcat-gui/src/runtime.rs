@@ -45,22 +45,26 @@ async fn run_backend(
     service.spawn();
 
     spawn_shutdown_producer(shutdown_signal, event_tx.clone());
-    spawn_tick_producer(event_tx.clone());
+    spawn_subscription_producer(config.clone(), event_tx.clone());
     drop(event_tx.send(Event::Refresh));
 
     let mut backend = ClipboardBackend::new(config);
 
     while let Some(event) = event_rx.recv().await {
         match event {
-            Event::Refresh | Event::Tick => match backend.list_clips().await {
+            Event::Refresh | Event::SubscriptionDisconnected => match backend.list_clips().await {
                 Ok(clips) => update_state(&handle, clips),
                 Err(err) => {
                     tracing::warn!("Failed to fetch clips: {err}");
                 }
             },
+            Event::ClipSubscription(clip_event) => {
+                apply_clip_event(&handle, clip_event);
+            }
             Event::PromoteClip { id } => match backend.promote_clip(id).await {
                 Ok(()) => {
-                    drop(event_tx.send(Event::Refresh));
+                    // State will be updated by subscription Marked event /
+                    // resync if needed.
                 }
                 Err(err) => {
                     tracing::warn!("Failed to promote clip {id}: {err}");
@@ -69,7 +73,7 @@ async fn run_backend(
             Event::OpenPicker => {
                 spawn_picker_process();
             }
-            Event::Quit => {
+            Event::QuitTray => {
                 tracing::info!("Quit requested from tray menu");
                 handle.shutdown();
                 break;
@@ -95,23 +99,88 @@ fn spawn_shutdown_producer(
     }));
 }
 
-fn spawn_tick_producer(event_tx: tokio_mpsc::UnboundedSender<Event>) {
+fn spawn_subscription_producer(config: Config, event_tx: tokio_mpsc::UnboundedSender<Event>) {
     drop(tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(5));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let _ = interval.tick().await;
+        let mut backoff = Duration::from_millis(200);
+        let max_backoff = Duration::from_secs(5);
         loop {
-            let _ = interval.tick().await;
-            if event_tx.send(Event::Tick).is_err() {
-                break;
+            match subscribe_once(&config, &event_tx).await {
+                Ok(()) => return,
+                Err(err) => {
+                    tracing::warn!("Clipboard subscription disconnected: {err}");
+                    if event_tx.send(Event::SubscriptionDisconnected).is_err() {
+                        return;
+                    }
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(max_backoff);
+                }
             }
         }
     }));
 }
 
+async fn subscribe_once(
+    config: &Config,
+    event_tx: &tokio_mpsc::UnboundedSender<Event>,
+) -> Result<(), Error> {
+    use clipcat_client::{Client, Clips};
+    use futures::StreamExt;
+
+    let client = Client::builder()
+        .grpc_endpoint(config.server_endpoint.clone())
+        .access_token(config.access_token())
+        .max_decoding_message_size(config.grpc_max_message_size)
+        .build()
+        .await
+        .context(error::ConnectDaemonSnafu)?;
+
+    let mut stream = client
+        .subscribe(config.preview_length)
+        .await
+        .map_err(|err| Error::SubscribeClips { error: err.to_string() })?;
+
+    // Resync after (re)connect to avoid missing events around subscription
+    // setup.
+    if event_tx.send(Event::Refresh).is_err() {
+        return Ok(());
+    }
+
+    while let Some(item) = stream.next().await {
+        let event = item.map_err(|err| Error::SubscribeClips { error: err.to_string() })?;
+        if event_tx.send(Event::ClipSubscription(event)).is_err() {
+            return Ok(());
+        }
+    }
+
+    Err(Error::SubscribeClips { error: String::from("subscription stream ended") })
+}
+
 fn update_state(handle: &ksni::Handle<ClipcatTray>, clips: Vec<clipcat_base::ClipEntryMetadata>) {
     handle.update(|tray: &mut ClipcatTray| {
         tray.clips = clips;
+    });
+}
+
+fn apply_clip_event(handle: &ksni::Handle<ClipcatTray>, event: clipcat_client::ClipEvent) {
+    handle.update(|tray: &mut ClipcatTray| match event {
+        clipcat_client::ClipEvent::Inserted { metadata } => {
+            tray.clips.retain(|clip| clip.id != metadata.id);
+            tray.clips.insert(0, metadata);
+        }
+        clipcat_client::ClipEvent::Removed { id } => {
+            tray.clips.retain(|clip| clip.id != id);
+        }
+        clipcat_client::ClipEvent::BatchRemoved { ids } => {
+            tray.clips.retain(|clip| !ids.contains(&clip.id));
+        }
+        clipcat_client::ClipEvent::Cleared => {
+            tray.clips.clear();
+        }
+        clipcat_client::ClipEvent::Marked { .. } => {}
+        clipcat_client::ClipEvent::Replaced { old_id, new_metadata } => {
+            tray.clips.retain(|clip| clip.id != old_id && clip.id != new_metadata.id);
+            tray.clips.insert(0, new_metadata);
+        }
     });
 }
 

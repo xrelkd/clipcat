@@ -948,6 +948,7 @@ dependencies = [
  "clipcat-cli",
  "clipcat-client",
  "eframe",
+ "futures",
  "http",
  "ksni",
  "mime",

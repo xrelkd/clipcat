@@ -63,7 +63,7 @@ impl ksni::Tray for ClipcatTray {
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("Exit"),
             activate: Box::new(|tray: &mut Self| {
-                drop(tray.event_tx.send(Event::Quit));
+                drop(tray.event_tx.send(Event::QuitTray));
             }),
             ..StandardItem::default()
         }));

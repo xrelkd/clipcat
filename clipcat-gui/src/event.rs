@@ -11,11 +11,14 @@ pub enum Event {
     OpenPicker,
 
     /// Exit requested by the tray menu.
-    Quit,
-
-    /// Periodic refresh tick.
-    Tick,
+    QuitTray,
 
     /// Shutdown signal received.
     Shutdown,
+
+    /// Clipboard change event received from gRPC subscription.
+    ClipSubscription(clipcat_client::ClipEvent),
+
+    /// Subscription stream ended or failed; a resync is needed.
+    SubscriptionDisconnected,
 }
