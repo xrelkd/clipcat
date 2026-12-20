@@ -6,6 +6,8 @@ use crate::{ClipboardKind, ClipboardWait, Error};
 
 type StateData = Mutex<(State, Option<mime::Mime>)>;
 
+/// Creates a paired publisher and subscriber for clipboard change
+/// notifications.
 pub fn new(kind: ClipboardKind) -> (Publisher, Subscriber) {
     let inner = Arc::new((Mutex::new((State::Running, None)), Condvar::new()));
     let publisher = Publisher(inner.clone());
@@ -19,10 +21,14 @@ enum State {
     Stopped,
 }
 
+/// Publishes clipboard change notifications to all active subscribers.
 #[derive(Debug)]
 pub struct Publisher(Arc<(StateData, Condvar)>);
 
 impl Publisher {
+    /// Notifies all waiting subscribers that clipboard content changed.
+    ///
+    /// The `mime` value describes the newly available clipboard content type.
     pub fn notify_all(&self, mime: mime::Mime) {
         let (lock, condvar) = &*self.0;
         *lock.lock() = (State::Running, Some(mime));
@@ -38,6 +44,7 @@ impl Drop for Publisher {
     }
 }
 
+/// Receives clipboard change notifications published by a publisher.
 #[derive(Clone, Debug)]
 pub struct Subscriber {
     inner: Arc<(StateData, Condvar)>,
@@ -59,6 +66,7 @@ impl ClipboardWait for Subscriber {
 }
 
 impl Subscriber {
+    /// Returns the clipboard kind observed by this subscriber.
     #[inline]
     #[must_use]
     pub const fn clipboard_kind(&self) -> ClipboardKind { self.kind }

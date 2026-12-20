@@ -27,6 +27,7 @@ use crate::{
 const CONTEXT_TOKEN: mio::Token = mio::Token(0);
 const MAX_RETRY_COUNT: usize = 10 * 24 * 60 * 60;
 
+/// A clipboard listener backed by X11/XFixes selection notifications.
 #[derive(Debug)]
 pub struct Listener {
     is_running: Arc<AtomicBool>,
@@ -35,6 +36,15 @@ pub struct Listener {
 }
 
 impl Listener {
+    /// Creates and starts an X11 clipboard listener.
+    ///
+    /// The listener spawns a background thread that watches X11 selection
+    /// changes and publishes notifications to subscribers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`crate::Error`] when the X11 connection or listener
+    /// initialization fails.
     pub fn new(
         display_name: Option<String>,
         clipboard_kind: ClipboardKind,

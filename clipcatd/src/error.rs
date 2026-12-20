@@ -8,6 +8,9 @@ pub enum Error {
     #[snafu(display("Could not initialize tokio runtime, error: {source}"))]
     InitializeTokioRuntime { source: tokio::io::Error },
 
+    #[snafu(display("Could not write to stdout, error: {source}"))]
+    WriteStdout { source: std::io::Error },
+
     #[snafu(display("{source}"))]
     Application { source: Box<clipcat_server::Error> },
 
@@ -52,6 +55,7 @@ impl CommandError for Error {
             Self::Application { .. } => exitcode::SOFTWARE,
             Self::Config { .. } => exitcode::CONFIG,
             Self::InitializeTokioRuntime { .. }
+            | Self::WriteStdout { .. }
             | Self::Daemonize { .. }
             | Self::SendSignalTermination { .. }
             | Self::PidFile { .. } => exitcode::IOERR,

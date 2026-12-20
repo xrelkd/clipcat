@@ -33,6 +33,12 @@ pub enum Error {
         source: tonic::transport::Error,
         backtrace: Backtrace,
     },
+
+    #[snafu(display("Invalid gRPC HTTP endpoint `{endpoint}`"))]
+    InvalidHttpEndpoint { endpoint: String, backtrace: Backtrace },
+
+    #[snafu(display("Invalid gRPC local socket endpoint `{endpoint}`"))]
+    InvalidLocalSocketEndpoint { endpoint: String, backtrace: Backtrace },
 }
 
 #[derive(Debug)]

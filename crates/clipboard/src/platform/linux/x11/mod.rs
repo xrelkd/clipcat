@@ -78,6 +78,12 @@ impl Atoms {
     }
 }
 
+/// Loads clipboard content from the X11 backend.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the X11 clipboard cannot be read or the requested
+/// content type is unavailable or unsupported.
 pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardContent, Error> {
     let (conn, _, window, atoms) = open(None)?;
     let requested = mime.unwrap_or(mime::TEXT_PLAIN_UTF_8);
@@ -111,6 +117,15 @@ pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardCo
     Err(Error::UnsupportedContent)
 }
 
+/// Stores clipboard content in the X11 backend.
+///
+/// This function claims selection ownership and serves the stored content to
+/// requestors from a background thread.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the X11 connection cannot be established or
+/// selection ownership cannot be claimed.
 pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error> {
     let (conn, _screen, window, atoms) = open(None)?;
     let selection = atoms.selection(kind);
@@ -218,6 +233,12 @@ pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error
     Ok(())
 }
 
+/// Clears the X11 clipboard selection.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the X11 connection or selection-clear request
+/// fails.
 pub fn clear(kind: ClipboardKind) -> Result<(), Error> {
     let (conn, _screen, window, atoms) = open(None)?;
     let selection = atoms.selection(kind);

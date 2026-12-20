@@ -82,9 +82,7 @@ impl FinderStream for Fuzzel {
         String::from_utf8_lossy(data)
             .split(INDEX_SEPARATOR)
             .next()
-            .expect("first part must exist")
-            .parse::<usize>()
-            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
             .into_iter()
             .collect()
     }

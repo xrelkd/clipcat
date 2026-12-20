@@ -72,8 +72,12 @@ impl ClientBuilder {
     ///
     /// This function will an error if the server is not connected.
     async fn connect_http(grpc_endpoint: http::Uri) -> Result<tonic::transport::Channel> {
-        let channel = tonic::transport::Endpoint::from_shared(grpc_endpoint.to_string())
-            .expect("`grpc_endpoint` is a valid URL; qed")
+        let endpoint = grpc_endpoint.to_string();
+        let channel = tonic::transport::Endpoint::from_shared(endpoint.clone())
+            .map_err(|_| Error::InvalidHttpEndpoint {
+                endpoint: endpoint.clone(),
+                backtrace: snafu::Backtrace::capture(),
+            })?
             .connect()
             .await
             .with_context(|_| error::ConnectToClipcatServerViaHttpSnafu {
@@ -87,10 +91,14 @@ impl ClientBuilder {
     /// This function will an error if the server is not connected.
     async fn connect_local_socket(uri: http::Uri) -> Result<tonic::transport::Channel> {
         let socket_path = uri.path();
+        let endpoint = format!("file://[::]/{socket_path}");
 
         // We will ignore this uri because uds do not use it.
-        let channel = tonic::transport::Endpoint::try_from(format!("file://[::]/{socket_path}"))
-            .expect("`uri` is a valid URL; qed")
+        let channel = tonic::transport::Endpoint::try_from(endpoint.clone())
+            .map_err(|_| Error::InvalidLocalSocketEndpoint {
+                endpoint,
+                backtrace: snafu::Backtrace::capture(),
+            })?
             .connect_with_connector(tower::service_fn(|uri: tonic::transport::Uri| async move {
                 // Connect to a Uds socket.
                 Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(
