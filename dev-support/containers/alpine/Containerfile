@@ -19,7 +19,14 @@ EOF
 WORKDIR /build
 COPY . /build
 
-RUN cargo build --locked --release
+# Build only the binaries shipped in this image.
+# `clipcat-tray` is intentionally excluded because it pulls in D-Bus dependencies
+# that are not needed in this container and would require extra system packages.
+RUN cargo build --locked --release \
+    --package clipcatd \
+    --package clipcatctl \
+    --package clipcat-menu \
+    --package clipcat-notify
 
 # This is the 2nd stage: a very small image where we copy the binaries."
 FROM alpine as clipcat
