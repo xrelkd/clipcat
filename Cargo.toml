@@ -97,7 +97,10 @@ http = "1"
 humansize = "2"
 image = "0.25"
 ksni = "0.2"
-rfd = { version = "0.15", default-features = false, features = ["tokio", "xdg-portal"] }
+rfd = { version = "0.15", default-features = false, features = [
+  "tokio",
+  "xdg-portal",
+] }
 libc = "0.2"
 linicon = "2"
 lru = "0.19"

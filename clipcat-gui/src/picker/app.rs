@@ -25,6 +25,7 @@ pub(super) struct PickerApp {
     pending_activate: bool,
     scroll_to_selected: bool,
     save_dialog_backends: Vec<SaveDialogBackend>,
+    edit_state: Option<EditState>,
 }
 
 #[expect(
@@ -39,9 +40,17 @@ struct InputAction {
     focus_search: bool,
     delete: bool,
     save: bool,
+    edit_toggle: bool,
     delta: isize,
     jump_first: bool,
     jump_last: bool,
+}
+
+#[derive(Clone)]
+struct EditState {
+    id: u64,
+    buffer: String,
+    focus_requested: bool,
 }
 
 impl PickerApp {
@@ -65,6 +74,7 @@ impl PickerApp {
             pending_activate: false,
             scroll_to_selected: false,
             save_dialog_backends,
+            edit_state: None,
         }
     }
 
@@ -168,6 +178,105 @@ impl PickerApp {
         }
     }
 
+    fn selected_metadata(&self) -> Option<&ClipEntryMetadata> {
+        let id = self.selected?;
+        self.clips.iter().find(|clip| clip.id == id)
+    }
+
+    const fn is_editing(&self) -> bool { self.edit_state.is_some() }
+
+    fn begin_edit(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.selected else {
+            self.status = String::from("No clip selected");
+            return;
+        };
+        let Some(metadata) = self.clips.iter().find(|clip| clip.id == id) else {
+            self.status = String::from("No clip selected");
+            return;
+        };
+        if metadata.mime.type_() != mime::TEXT {
+            self.status = String::from("Only text clips can be edited");
+            return;
+        }
+        if self.edit_state.as_ref().is_some_and(|state| state.id == id) {
+            return;
+        }
+
+        self.ensure_preview(ctx, id);
+        let text = match self.previews.get(&id) {
+            Some(PreviewData { content: PreviewContent::Text(text), .. }) => text.clone(),
+            Some(PreviewData { content: PreviewContent::Unavailable(err), .. }) => {
+                self.status = format!("Cannot edit clip: {err}");
+                return;
+            }
+            Some(PreviewData { content: PreviewContent::Image(_), .. }) => {
+                self.status = String::from("Only text clips can be edited");
+                return;
+            }
+            None => {
+                self.status = String::from("Clip preview is not loaded yet");
+                return;
+            }
+        };
+
+        self.edit_state = Some(EditState { id, buffer: text, focus_requested: true });
+        self.status = String::from("Editing clip (Ctrl+E to save, Esc to cancel)");
+    }
+
+    fn cancel_edit(&mut self) {
+        if self.edit_state.take().is_some() {
+            self.status = String::from("Edit cancelled");
+        }
+    }
+
+    fn save_edit(&mut self) {
+        let Some(state) = self.edit_state.clone() else {
+            return;
+        };
+        let Some(metadata) = self.clips.iter().find(|clip| clip.id == state.id).cloned() else {
+            self.status = String::from("Edited clip no longer exists");
+            self.edit_state = None;
+            return;
+        };
+
+        let original_text = match self.previews.get(&state.id) {
+            Some(PreviewData { content: PreviewContent::Text(text), .. }) => Some(text.as_str()),
+            _ => None,
+        };
+        if original_text.is_some_and(|text| text == state.buffer) {
+            self.edit_state = None;
+            self.status = String::from("No changes");
+            return;
+        }
+
+        match self.client.update_blocking(state.id, state.buffer.into_bytes(), metadata.mime) {
+            Ok((ok, new_id)) if ok => {
+                self.edit_state = None;
+                drop(self.previews.remove(&state.id));
+                drop(self.previews.remove(&new_id));
+                self.refresh();
+                if self.clips.iter().any(|clip| clip.id == new_id) {
+                    self.selected = Some(new_id);
+                }
+                self.status = String::from("Clip updated");
+            }
+            Ok((_ok, _new_id)) => {
+                self.status = String::from("Failed to update clip");
+            }
+            Err(err) => {
+                self.status = format!("Failed to update clip: {err}");
+            }
+        }
+    }
+
+    fn toggle_edit(&mut self, ctx: &egui::Context) {
+        if self.is_editing() {
+            self.save_edit();
+        } else {
+            self.begin_edit(ctx);
+        }
+    }
+
     fn ensure_preview(&mut self, ctx: &egui::Context, id: u64) {
         if self.previews.contains_key(&id) {
             return;
@@ -257,35 +366,64 @@ impl PickerApp {
     }
 
     fn handle_input(&mut self, ctx: &egui::Context, filtered: &[ClipEntryMetadata]) -> bool {
-        let action = Self::read_input_action(ctx);
+        let editing = self.is_editing();
+        let action = Self::read_input_action(ctx, editing);
+
+        if action.edit_toggle {
+            self.toggle_edit(ctx);
+            return false;
+        }
+
         if action.focus_search {
+            if editing {
+                self.cancel_edit();
+            }
             ctx.memory_mut(|m| m.request_focus(egui::Id::new("search_box")));
         }
         if action.refresh {
+            if editing {
+                self.cancel_edit();
+            }
             self.refresh();
             return false;
         }
 
         if action.delta != 0 {
+            if editing {
+                self.cancel_edit();
+            }
             self.move_selection(filtered, action.delta);
             self.scroll_to_selected = true;
         }
         if action.jump_first {
+            if editing {
+                self.cancel_edit();
+            }
             self.select_index(filtered, 0);
             self.scroll_to_selected = true;
         }
         if action.jump_last && !filtered.is_empty() {
+            if editing {
+                self.cancel_edit();
+            }
             self.select_index(filtered, filtered.len().saturating_sub(1));
             self.scroll_to_selected = true;
         }
 
         if action.delete {
+            if editing {
+                self.cancel_edit();
+            }
             self.delete_selected();
         }
         if action.save {
             self.save_selected();
         }
         if action.close {
+            if editing {
+                self.cancel_edit();
+                return false;
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return true;
         }
@@ -296,7 +434,7 @@ impl PickerApp {
         false
     }
 
-    fn read_input_action(ctx: &egui::Context) -> InputAction {
+    fn read_input_action(ctx: &egui::Context, editing: bool) -> InputAction {
         let wants_keyboard = ctx.wants_keyboard_input();
         let mut action = InputAction::default();
         ctx.input(|input| {
@@ -307,7 +445,7 @@ impl PickerApp {
                 let ctrl_or_cmd = modifiers.ctrl || modifiers.command;
                 match key {
                     egui::Key::Escape => action.close = true,
-                    egui::Key::Enter => action.enter = true,
+                    egui::Key::Enter if !ctrl_or_cmd => action.enter = true,
                     egui::Key::ArrowDown | egui::Key::J if !ctrl_or_cmd => action.delta += 1,
                     egui::Key::ArrowUp | egui::Key::K if !ctrl_or_cmd => action.delta -= 1,
                     egui::Key::PageDown => action.delta += 10,
@@ -317,6 +455,7 @@ impl PickerApp {
                     egui::Key::Delete if !ctrl_or_cmd => action.delete = true,
                     egui::Key::D if ctrl_or_cmd => action.delete = true,
                     egui::Key::S if ctrl_or_cmd => action.save = true,
+                    egui::Key::E if ctrl_or_cmd => action.edit_toggle = true,
                     egui::Key::R if ctrl_or_cmd => action.refresh = true,
                     egui::Key::F if ctrl_or_cmd => action.focus_search = true,
                     _ => {}
@@ -330,6 +469,18 @@ impl PickerApp {
             action.jump_first = false;
             action.jump_last = false;
         }
+
+        if editing {
+            action.delete = false;
+            action.delta = 0;
+            action.jump_first = false;
+            action.jump_last = false;
+            action.enter = false;
+            action.save = false;
+            action.refresh = false;
+            action.focus_search = false;
+        }
+
         action
     }
 
@@ -365,6 +516,9 @@ impl PickerApp {
             }));
         }));
         if refresh_clicked {
+            if self.is_editing() {
+                self.cancel_edit();
+            }
             self.refresh();
         }
         ui.add_space(6.0);
@@ -431,12 +585,18 @@ impl PickerApp {
                 response.scroll_to_me(Some(egui::Align::Center));
             }
             if response.double_clicked() {
+                if self.is_editing() {
+                    self.cancel_edit();
+                }
                 self.selected = Some(clip.id);
                 self.pending_activate = true;
             }
         }));
 
         if clicked {
+            if self.edit_state.as_ref().is_some_and(|state| state.id != clip.id) {
+                self.cancel_edit();
+            }
             self.selected = Some(clip.id);
         }
     }
@@ -462,7 +622,7 @@ impl PickerApp {
         }
     }
 
-    fn render_preview(&self, ui: &mut egui::Ui) {
+    fn render_preview(&mut self, ui: &mut egui::Ui) {
         let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8));
         let _frame = frame.show(ui, |ui| {
             ui.set_min_size(ui.available_size());
@@ -493,12 +653,42 @@ impl PickerApp {
                             drop(ui.label("No clip selected"));
                             return;
                         };
+                        let metadata = metadata.clone();
 
                         let loaded = self.previews.get(&selected).cloned();
-                        Self::render_preview_metadata(ui, metadata, loaded.as_ref());
+                        Self::render_preview_metadata(ui, &metadata, loaded.as_ref());
                         ui.add_space(6.0);
                         drop(ui.separator());
                         ui.add_space(6.0);
+
+                        let editing_this =
+                            self.edit_state.as_ref().is_some_and(|state| state.id == selected);
+                        if editing_this {
+                            drop(
+                                ui.label(
+                                    egui::RichText::new(
+                                        "[EDITING] Ctrl+E: save & exit   Esc: cancel",
+                                    )
+                                    .strong(),
+                                ),
+                            );
+                            ui.add_space(6.0);
+                            if let Some(state) = self.edit_state.as_mut() {
+                                let response = ui.add(
+                                    egui::TextEdit::multiline(&mut state.buffer)
+                                        .id(egui::Id::new("clip_editor"))
+                                        .desired_width(f32::INFINITY)
+                                        .desired_rows(14)
+                                        .lock_focus(true)
+                                        .code_editor(),
+                                );
+                                if state.focus_requested {
+                                    response.request_focus();
+                                    state.focus_requested = false;
+                                }
+                            }
+                            return;
+                        }
 
                         match loaded {
                             Some(PreviewData { content: PreviewContent::Text(text), .. }) => {
@@ -603,17 +793,31 @@ impl PickerApp {
         drop(ui.separator());
         ui.add_space(6.0);
         drop(ui.horizontal(|ui| {
+            let editing = self.is_editing();
+            let can_edit = self
+                .selected_metadata()
+                .is_some_and(|metadata| metadata.mime.type_() == mime::TEXT);
+
+            if ui.button("Delete (Del)").clicked() {
+                if editing {
+                    self.cancel_edit();
+                }
+                self.delete_selected();
+            }
+            if ui.button("Save As (Ctrl+S)").clicked() {
+                self.save_selected();
+            }
+            let edit_label = if editing { "Done (Ctrl+E)" } else { "Edit (Ctrl+E)" };
+            if ui.add_enabled(can_edit || editing, egui::Button::new(edit_label)).clicked() {
+                self.toggle_edit(ctx);
+            }
+
             drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close (Esc)").clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                if ui.button("Delete (Del)").clicked() {
-                    self.delete_selected();
-                }
-                if ui.button("Save As (Ctrl+S)").clicked() {
-                    self.save_selected();
-                }
-                if ui.button("Promote (Enter)").clicked() && self.promote_selected() {
+                let promote = ui.add_enabled(
+                    !editing,
+                    egui::Button::new(egui::RichText::new("Promote (Enter)").strong()),
+                );
+                if promote.clicked() && self.promote_selected() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }));

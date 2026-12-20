@@ -69,6 +69,13 @@ pub enum Error {
         error: String,
     },
 
+    /// Clip update failed.
+    #[snafu(display("Could not update clip, error: {error}"))]
+    UpdateClip {
+        /// Human-readable error message.
+        error: String,
+    },
+
     /// Clipboard client service failed.
     #[snafu(display("Clipboard service error: {error}"))]
     ClipboardService {

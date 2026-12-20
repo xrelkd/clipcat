@@ -12,10 +12,27 @@ pub use self::config::Config;
 use crate::error::{self, Error};
 
 enum Command {
-    List { reply: oneshot::Sender<Result<Vec<ClipEntryMetadata>, Error>> },
-    Get { id: u64, reply: oneshot::Sender<Result<ClipEntry, Error>> },
-    Promote { id: u64, reply: oneshot::Sender<Result<(), Error>> },
-    Remove { id: u64, reply: oneshot::Sender<Result<(), Error>> },
+    List {
+        reply: oneshot::Sender<Result<Vec<ClipEntryMetadata>, Error>>,
+    },
+    Get {
+        id: u64,
+        reply: oneshot::Sender<Result<ClipEntry, Error>>,
+    },
+    Promote {
+        id: u64,
+        reply: oneshot::Sender<Result<(), Error>>,
+    },
+    Remove {
+        id: u64,
+        reply: oneshot::Sender<Result<(), Error>>,
+    },
+    Update {
+        id: u64,
+        data: Vec<u8>,
+        mime: mime::Mime,
+        reply: oneshot::Sender<Result<(bool, u64), Error>>,
+    },
 }
 
 /// Channel-based clipboard client proxy.
@@ -101,6 +118,22 @@ impl Client {
         rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
     }
 
+    /// Updates a clip, blocking the current thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker is unavailable or the request fails.
+    pub fn update_blocking(
+        &self,
+        id: u64,
+        data: Vec<u8>,
+        mime: mime::Mime,
+    ) -> Result<(bool, u64), Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::Update { id, data, mime, reply })?;
+        rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
     fn send(&self, command: Command) -> Result<(), Error> {
         self.tx.send(command).map_err(|_| worker_lost_error())
     }
@@ -128,6 +161,10 @@ async fn run_worker(config: Config, mut rx: mpsc::UnboundedReceiver<Command>) {
             }
             Command::Remove { id, reply } => {
                 let result = handle_remove(&config, &mut client, id).await;
+                drop(reply.send(result));
+            }
+            Command::Update { id, data, mime, reply } => {
+                let result = handle_update(&config, &mut client, id, data, mime).await;
                 drop(reply.send(result));
             }
         }
@@ -196,5 +233,19 @@ async fn handle_remove(
     grpc.remove(id).await.map(|_ok| ()).map_err(|err| {
         *client = None;
         Error::RemoveClip { error: err.to_string() }
+    })
+}
+
+async fn handle_update(
+    config: &Config,
+    client: &mut Option<GrpcClient>,
+    id: u64,
+    data: Vec<u8>,
+    mime: mime::Mime,
+) -> Result<(bool, u64), Error> {
+    let grpc = ensure_client(config, client).await?;
+    grpc.update(id, &data, mime).await.map_err(|err| {
+        *client = None;
+        Error::UpdateClip { error: err.to_string() }
     })
 }
