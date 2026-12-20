@@ -58,6 +58,8 @@ pub struct PickerApp {
     status: String,
     selected: Option<u64>,
     previews: HashMap<u64, Preview>,
+    pending_activate: bool,
+    scroll_to_selected: bool,
 }
 
 impl PickerApp {
@@ -77,6 +79,8 @@ impl PickerApp {
             status: String::new(),
             selected,
             previews: HashMap::new(),
+            pending_activate: false,
+            scroll_to_selected: false,
         }
     }
 
@@ -226,6 +230,10 @@ impl PickerApp {
         self.selected = clips.get(next).map(|clip| clip.id);
     }
 
+    fn select_index(&mut self, clips: &[ClipEntryMetadata], index: usize) {
+        self.selected = clips.get(index).map(|clip| clip.id);
+    }
+
     fn sync_selection(&mut self, filtered: &[ClipEntryMetadata]) {
         if let Some(selected) = self.selected {
             if !filtered.iter().any(|clip| clip.id == selected) {
@@ -236,49 +244,123 @@ impl PickerApp {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keyboard shortcut handling is kept explicit in one place"
+    )]
     fn handle_input(&mut self, ctx: &egui::Context, filtered: &[ClipEntryMetadata]) -> bool {
         let wants_keyboard = ctx.wants_keyboard_input();
-        let (escape, enter, down, up, delete, save) = ctx.input(|i| {
-            let mut escape = false;
+        let (
+            close,
+            enter,
+            down,
+            up,
+            page_down,
+            page_up,
+            home,
+            end,
+            delete,
+            save,
+            refresh,
+            focus_search,
+        ) = ctx.input(|i| {
+            let mut close = false;
             let mut enter = false;
             let mut down = false;
             let mut up = false;
+            let mut page_down = false;
+            let mut page_up = false;
+            let mut home = false;
+            let mut end = false;
             let mut delete = false;
             let mut save = false;
+            let mut refresh = false;
+            let mut focus_search = false;
             for event in &i.events {
                 if let egui::Event::Key { key, pressed: true, modifiers, .. } = event {
                     match key {
-                        egui::Key::Escape => escape = true,
+                        egui::Key::Escape => close = true,
+                        egui::Key::W | egui::Key::Q if modifiers.ctrl || modifiers.command => {
+                            close = true;
+                        }
                         egui::Key::Enter if !modifiers.command && !modifiers.ctrl => enter = true,
                         egui::Key::ArrowDown => down = true,
                         egui::Key::ArrowUp => up = true,
+                        egui::Key::PageDown => page_down = true,
+                        egui::Key::PageUp => page_up = true,
+                        egui::Key::Home => home = true,
+                        egui::Key::End => end = true,
                         egui::Key::Delete if !modifiers.command && !modifiers.ctrl => delete = true,
                         egui::Key::S if modifiers.ctrl || modifiers.command => save = true,
+                        egui::Key::R if modifiers.ctrl || modifiers.command => refresh = true,
+                        egui::Key::F if modifiers.ctrl || modifiers.command => focus_search = true,
                         _ => {}
                     }
                 }
             }
-            (escape, enter, down, up, delete, save)
+            (
+                close,
+                enter,
+                down,
+                up,
+                page_down,
+                page_up,
+                home,
+                end,
+                delete,
+                save,
+                refresh,
+                focus_search,
+            )
         });
 
-        // Keep Esc/Enter/Ctrl+S global; avoid hijacking text editing keys.
+        // Keep close/enter/shortcuts global; avoid hijacking text editing keys.
         let delete = delete && !wants_keyboard;
         let down = down && !wants_keyboard;
         let up = up && !wants_keyboard;
+        let page_down = page_down && !wants_keyboard;
+        let page_up = page_up && !wants_keyboard;
+        let home = home && !wants_keyboard;
+        let end = end && !wants_keyboard;
 
+        if focus_search {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("search_box")));
+        }
+        if refresh {
+            self.refresh();
+            return false;
+        }
+
+        let moved = down || up || page_down || page_up || home || end;
         if down {
             self.move_selection(filtered, 1);
         }
         if up {
             self.move_selection(filtered, -1);
         }
+        if page_down {
+            self.move_selection(filtered, 10);
+        }
+        if page_up {
+            self.move_selection(filtered, -10);
+        }
+        if home {
+            self.select_index(filtered, 0);
+        }
+        if end && !filtered.is_empty() {
+            self.select_index(filtered, filtered.len().saturating_sub(1));
+        }
+        if moved {
+            self.scroll_to_selected = true;
+        }
+
         if delete {
             self.delete_selected();
         }
         if save {
             self.save_selected();
         }
-        if escape {
+        if close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return true;
         }
@@ -309,11 +391,12 @@ impl PickerApp {
             drop(ui.label("Search"));
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text("Type to filter clips...")
+                    .id(egui::Id::new("search_box"))
+                    .hint_text("Type to filter clips... (Ctrl+F)")
                     .desired_width((ui.available_width() - 96.0).max(120.0)),
             );
             drop(response);
-            if ui.button("Refresh").clicked() {
+            if ui.button("Refresh (Ctrl+R)").clicked() {
                 self.refresh();
             }
         }));
@@ -370,16 +453,24 @@ impl PickerApp {
                                 } else {
                                     egui::Stroke::NONE
                                 });
-                            clicked = ui
+                            let response = ui
                                 .add_sized([width, 34.0], button)
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked();
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            clicked = response.clicked();
+                            if self.scroll_to_selected && selected {
+                                response.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if response.double_clicked() {
+                                self.selected = Some(clip.id);
+                                self.pending_activate = true;
+                            }
                         }));
                         if clicked {
                             self.selected = Some(clip.id);
                         }
                     }
                 });
+            self.scroll_to_selected = false;
         });
     }
 
@@ -553,9 +644,17 @@ impl eframe::App for PickerApp {
         });
         drop(panel);
 
-        // Selection may have changed during rendering (mouse click).
+        // Selection may have changed during rendering (mouse click / double
+        // click).
         filtered = self.filtered_clips();
         self.sync_selection(&filtered);
+        if self.pending_activate {
+            self.pending_activate = false;
+            if self.promote_selected() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
         self.ensure_selected_preview(ctx);
     }
 }
