@@ -9,7 +9,11 @@
 }:
 
 let
-  cargo-ext = pkgs.callPackage ./cargo-ext.nix { inherit cargoArgs unitTestArgs; };
+  clipboard-test-run = pkgs.callPackage ./clipboard-test-run.nix { };
+  cargo-ext = pkgs.callPackage ./cargo-ext.nix {
+    inherit cargoArgs unitTestArgs;
+    inherit clipboard-test-run;
+  };
 in
 pkgs.mkShell {
   name = "dev-shell";
@@ -47,6 +51,9 @@ pkgs.mkShell {
       typos
     ]
     ++ lib.optionals stdenv.hostPlatform.isLinux [
+      clipboard-test-run
+      sway
+      wl-clipboard
       xvfb-run
     ];
 

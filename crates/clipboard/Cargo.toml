@@ -16,8 +16,6 @@ autoexamples = false
 [dependencies]
 tracing = { workspace = true }
 
-arboard = { workspace = true }
-
 bytes       = { workspace = true }
 mime        = { workspace = true }
 mio         = { workspace = true }
@@ -31,6 +29,7 @@ x11rb           = { version = "0.14", features = ["xfixes"] }
 wl-clipboard-rs = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+arboard       = { workspace = true }
 objc2-app-kit = "0.3"
 
 [dev-dependencies]
