@@ -114,12 +114,15 @@ impl ClipStoreState {
             && entry.timestamp() - current_clip.timestamp() < self.primary_threshold
             && let ClipboardContent::Plaintext(current_text) = current_clip.as_ref()
         {
-            let text = text.as_bytes();
-            let current_text = current_text.as_bytes();
-            let len = text.len().min(current_text.len());
-            if text[..len] == current_text[..len]
-                && let Some(clip) = self.clips.remove(&id)
-            {
+            let text = text.as_str();
+            let current_text = current_text.as_str();
+            let (short, long) = if text.len() <= current_text.len() {
+                (text, current_text)
+            } else {
+                (current_text, text)
+            };
+            let is_incremental_selection = long.starts_with(short) || long.ends_with(short);
+            if is_incremental_selection && let Some(clip) = self.clips.remove(&id) {
                 let _id = self.timestamp_to_id.remove(&clip.timestamp());
             }
         }
