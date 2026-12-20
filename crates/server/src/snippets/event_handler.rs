@@ -101,3 +101,113 @@ where
     ClipEntry::new(&data, &mime::TEXT_PLAIN_UTF_8, clipcat_base::ClipboardKind::Clipboard, None)
         .ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashMap, io::Write};
+
+    use super::{EventHandler, SnippetWatcherEvent, load};
+
+    #[test]
+    fn load_returns_none_for_missing_empty_and_invalid_utf8_files() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let missing = dir.path().join("missing.txt");
+        assert!(load(&missing).is_none());
+
+        let empty = dir.path().join("empty.txt");
+        drop(std::fs::File::create(&empty).unwrap());
+        assert!(load(&empty).is_none());
+
+        let invalid = dir.path().join("invalid.bin");
+        let mut file = std::fs::File::create(&invalid).unwrap();
+        file.write_all(&[0xff, 0xfe, 0xfd]).unwrap();
+        assert!(load(&invalid).is_none());
+    }
+
+    #[test]
+    fn load_returns_clip_for_valid_utf8_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snippet.txt");
+        std::fs::write(&path, "hello snippet").unwrap();
+
+        let clip = load(&path).unwrap();
+        assert_eq!(clip.as_utf8_string(), "hello snippet");
+        assert_eq!(clip.mime().essence_str(), "text/plain");
+    }
+
+    #[tokio::test]
+    async fn on_snippet_modified_emits_add_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snippet.txt");
+        std::fs::write(&path, "first").unwrap();
+
+        let (mut handler, mut receiver) = EventHandler::new(HashMap::new());
+        handler.on_snippet_modified(vec![path]);
+
+        match receiver.recv().await {
+            Some(SnippetWatcherEvent::Add(clip)) => {
+                assert_eq!(clip.as_utf8_string(), "first");
+            }
+            Some(SnippetWatcherEvent::Remove(_)) => panic!("expected add event"),
+            None => panic!("expected event"),
+        }
+    }
+
+    #[tokio::test]
+    async fn on_snippet_modified_replaces_existing_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snippet.txt");
+        std::fs::write(&path, "first").unwrap();
+        let old_clip = load(&path).unwrap();
+
+        let mut map = HashMap::new();
+        let _unused = map.insert(path.clone(), old_clip.id());
+        let (mut handler, mut receiver) = EventHandler::new(map);
+
+        std::fs::write(&path, "second").unwrap();
+        handler.on_snippet_modified(vec![path.clone()]);
+
+        match receiver.recv().await {
+            Some(SnippetWatcherEvent::Remove(id)) => assert_eq!(id, old_clip.id()),
+            Some(SnippetWatcherEvent::Add(_)) => panic!("expected remove event first"),
+            None => panic!("expected remove event"),
+        }
+        match receiver.recv().await {
+            Some(SnippetWatcherEvent::Add(clip)) => {
+                assert_eq!(clip.as_utf8_string(), "second");
+                assert_ne!(clip.id(), old_clip.id());
+            }
+            Some(SnippetWatcherEvent::Remove(_)) | None => panic!("expected add event"),
+        }
+    }
+
+    #[tokio::test]
+    async fn on_snippet_removed_emits_remove_event_for_known_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snippet.txt");
+        std::fs::write(&path, "first").unwrap();
+        let clip = load(&path).unwrap();
+
+        let mut map = HashMap::new();
+        let _unused = map.insert(path.clone(), clip.id());
+        let (mut handler, mut receiver) = EventHandler::new(map);
+
+        handler.on_snippet_removed(vec![path]);
+
+        match receiver.recv().await {
+            Some(SnippetWatcherEvent::Remove(id)) => assert_eq!(id, clip.id()),
+            Some(SnippetWatcherEvent::Add(_)) => panic!("expected remove event"),
+            None => panic!("expected event"),
+        }
+    }
+
+    #[test]
+    fn on_snippet_removed_ignores_unknown_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unknown.txt");
+        let (mut handler, mut receiver) = EventHandler::new(HashMap::new());
+        handler.on_snippet_removed(vec![path]);
+        assert!(receiver.event_receiver.try_recv().is_err());
+    }
+}

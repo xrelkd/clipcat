@@ -42,3 +42,50 @@ impl tonic::service::Interceptor for Interceptor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tonic::{Request, metadata::MetadataValue, service::Interceptor as _};
+
+    use super::Interceptor;
+
+    #[test]
+    fn allows_requests_when_no_access_token_is_configured() {
+        let mut interceptor = Interceptor::new(None::<String>);
+        let req = Request::new(());
+        assert!(interceptor.call(req).is_ok());
+    }
+
+    #[test]
+    fn empty_access_token_disables_authentication() {
+        let mut interceptor = Interceptor::new(Some(String::new()));
+        let req = Request::new(());
+        assert!(interceptor.call(req).is_ok());
+    }
+
+    #[test]
+    fn rejects_missing_or_invalid_authorization_header() {
+        let mut interceptor = Interceptor::new(Some("secret-token".to_string()));
+
+        let missing = Request::new(());
+        let err = interceptor.call(missing).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::Unauthenticated);
+
+        let mut invalid = Request::new(());
+        let _unused = invalid
+            .metadata_mut()
+            .insert("authorization", MetadataValue::from_static("Bearer wrong"));
+        let err = interceptor.call(invalid).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::Unauthenticated);
+    }
+
+    #[test]
+    fn accepts_valid_bearer_token() {
+        let mut interceptor = Interceptor::new(Some("secret-token".to_string()));
+        let mut req = Request::new(());
+        let _unused = req
+            .metadata_mut()
+            .insert("authorization", MetadataValue::from_static("Bearer secret-token"));
+        assert!(interceptor.call(req).is_ok());
+    }
+}
