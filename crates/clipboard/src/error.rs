@@ -1,12 +1,18 @@
 use snafu::Snafu;
 
+/// Errors returned by clipboard operations and listener backends.
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub))]
 pub enum Error {
+    /// The macOS `arboard` backend failed to access the system clipboard.
     #[cfg(target_os = "macos")]
     #[snafu(display("{error}"))]
-    Arboard { error: arboard::Error },
+    Arboard {
+        /// The underlying `arboard` error.
+        error: arboard::Error,
+    },
 
+    /// The X11 clipboard listener reported an error.
     #[cfg(all(
         unix,
         not(any(
@@ -17,8 +23,12 @@ pub enum Error {
         ))
     ))]
     #[snafu(display("{error}"))]
-    X11Listener { error: crate::listener::x11::Error },
+    X11Listener {
+        /// The underlying X11 listener error.
+        error: crate::listener::x11::Error,
+    },
 
+    /// The X11 clipboard backend reported an error.
     #[cfg(all(
         unix,
         not(any(
@@ -29,8 +39,12 @@ pub enum Error {
         ))
     ))]
     #[snafu(display("{error}"))]
-    X11Backend { error: crate::platform::linux::x11::Error },
+    X11Backend {
+        /// The underlying X11 backend error.
+        error: crate::platform::linux::x11::Error,
+    },
 
+    /// The Wayland clipboard listener reported an error.
     #[cfg(all(
         unix,
         not(any(
@@ -41,8 +55,12 @@ pub enum Error {
         ))
     ))]
     #[snafu(display("{error}"))]
-    WaylandListener { error: crate::listener::wayland::Error },
+    WaylandListener {
+        /// The underlying Wayland listener error.
+        error: crate::listener::wayland::Error,
+    },
 
+    /// The Wayland clipboard backend reported an error.
     #[cfg(all(
         unix,
         not(any(
@@ -53,18 +71,28 @@ pub enum Error {
         ))
     ))]
     #[snafu(display("{error}"))]
-    WaylandBackend { error: crate::platform::linux::wayland::Error },
+    WaylandBackend {
+        /// The underlying Wayland backend error.
+        error: crate::platform::linux::wayland::Error,
+    },
 
+    /// The macOS clipboard listener reported an error.
     #[cfg(target_os = "macos")]
     #[snafu(display("{error}"))]
-    MacOsListener { error: crate::listener::macos::Error },
+    MacOsListener {
+        /// The underlying macOS listener error.
+        error: crate::listener::macos::Error,
+    },
 
+    /// No clipboard content matched the requested criteria.
     #[snafu(display("Clipboard is empty"))]
     Empty,
 
+    /// A shared in-memory clipboard lock was poisoned.
     #[snafu(display("Primitive was poisoned"))]
     PrimitivePoisoned,
 
+    /// The clipboard change notifier is no longer active.
     #[snafu(display("Notifier is closed"))]
     NotifierClosed,
 }

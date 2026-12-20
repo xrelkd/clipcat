@@ -78,6 +78,8 @@ fn linux_clipboard_backend() -> LinuxClipboardBackend {
     })
 }
 
+/// A system clipboard handle with platform-specific load/store and change
+/// subscription support.
 #[derive(Clone)]
 pub struct Clipboard {
     listener: Arc<dyn ClipboardSubscribe<Subscriber = Subscriber>>,
@@ -112,7 +114,17 @@ pub struct Clipboard {
 }
 
 impl Clipboard {
+    /// Creates a system clipboard handle for the selected clipboard kind.
+    ///
+    /// On Linux, the backend is selected from `CLIPCAT_CLIPBOARD_BACKEND` when
+    /// set, otherwise from the active desktop session. On macOS,
+    /// `clipboard_kind`, `clip_filter`, and `event_observers` are currently
+    /// ignored by this constructor.
+    ///
     /// # Errors
+    ///
+    /// Returns an [`Error`] when the platform listener or backend cannot be
+    /// initialized.
     pub fn new(
         clipboard_kind: ClipboardKind,
         clip_filter: Arc<ClipFilter>,
@@ -187,7 +199,12 @@ impl Clipboard {
         Ok(Self { listener, clear_on_drop, clipboard_kind, backend })
     }
 
+    /// Creates a system clipboard handle using the macOS pasteboard backend.
+    ///
     /// # Errors
+    ///
+    /// Returns an [`Error`] when the macOS clipboard listener cannot be
+    /// initialized.
     #[cfg(target_os = "macos")]
     pub fn new_on_macos() -> Result<Self, Error> {
         let listener: Arc<dyn ClipboardSubscribe<Subscriber = Subscriber>> =

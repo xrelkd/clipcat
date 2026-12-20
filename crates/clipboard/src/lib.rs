@@ -1,3 +1,9 @@
+//! Clipboard access and change-notification abstractions for Clipcat.
+//!
+//! This crate provides a platform-aware [`Clipboard`] implementation, an
+//! in-memory [`LocalClipboard`] for testing or local state, and traits for
+//! loading, storing, and subscribing to clipboard changes.
+
 mod default;
 mod error;
 mod listener;
@@ -39,8 +45,12 @@ pub use self::{
     },
 };
 
+/// Identifies the backend listener implementation used for clipboard change
+/// events.
 #[derive(Clone, Copy, Debug)]
 pub enum ListenerKind {
+    /// The X11/XFixes-based listener backend.
     X11,
+    /// The Wayland-based listener backend.
     Wayland,
 }

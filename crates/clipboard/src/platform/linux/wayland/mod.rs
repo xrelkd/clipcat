@@ -12,6 +12,12 @@ use wl_clipboard_rs::{
 pub use self::error::Error;
 use crate::ClipboardKind;
 
+/// Loads clipboard content from the Wayland backend.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the requested clipboard kind or content type is
+/// unsupported, or when reading from the Wayland clipboard fails.
 pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardContent, Error> {
     match mime {
         None => {
@@ -28,6 +34,12 @@ pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardCo
     }
 }
 
+/// Stores clipboard content in the Wayland backend.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the requested clipboard kind is unsupported or
+/// when writing to the Wayland clipboard fails.
 pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error> {
     let clipboard = match kind {
         ClipboardKind::Clipboard => copy::ClipboardType::Regular,
@@ -52,6 +64,12 @@ pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error
     result.map_err(|source| Error::Write { source })
 }
 
+/// Clears clipboard content from the Wayland backend.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the requested clipboard kind is unsupported or
+/// when clearing the Wayland clipboard fails.
 pub fn clear(kind: ClipboardKind) -> Result<(), Error> {
     let clipboard = match kind {
         ClipboardKind::Clipboard => copy::ClipboardType::Regular,

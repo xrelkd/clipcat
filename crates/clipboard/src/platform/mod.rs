@@ -1,3 +1,5 @@
+//! Platform-specific clipboard backends.
+
 #[cfg(all(
     unix,
     not(any(
@@ -7,4 +9,5 @@
         target_os = "emscripten"
     ))
 ))]
+/// Linux clipboard backend implementations.
 pub mod linux;
