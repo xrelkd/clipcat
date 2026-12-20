@@ -1,5 +1,6 @@
 use std::{
-    sync::{Mutex, OnceLock},
+    ffi::{OsStr, OsString},
+    sync::{Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
 
@@ -11,22 +12,42 @@ use clipcat_clipboard::{
 
 static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-#[expect(unsafe_code, reason = "tests serialize clipboard backend selection via process env")]
-pub fn with_backend<T>(backend: &str, f: impl FnOnce() -> T) -> T {
-    let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().expect("env lock poisoned");
-    let key = "CLIPCAT_CLIPBOARD_BACKEND";
-    let previous = std::env::var_os(key);
-    unsafe {
-        std::env::set_var(key, backend);
+struct BackendGuard {
+    _lock: MutexGuard<'static, ()>,
+    previous: Option<OsString>,
+}
+
+impl BackendGuard {
+    #[expect(unsafe_code, reason = "tests temporarily select a clipboard backend via process env")]
+    fn set(backend: &str) -> Self {
+        let lock = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().expect("env lock poisoned");
+        let key = "CLIPCAT_CLIPBOARD_BACKEND";
+        let previous = std::env::var_os(key);
+        unsafe {
+            std::env::set_var(key, backend);
+        }
+        Self { _lock: lock, previous }
     }
-    let result = f();
-    unsafe {
-        match previous {
-            Some(value) => std::env::set_var(key, value),
-            None => std::env::remove_var(key),
+
+    fn previous(&self) -> Option<&OsStr> { self.previous.as_deref() }
+}
+
+impl Drop for BackendGuard {
+    #[expect(unsafe_code, reason = "tests restore the clipboard backend process env")]
+    fn drop(&mut self) {
+        let key = "CLIPCAT_CLIPBOARD_BACKEND";
+        unsafe {
+            match &self.previous {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
         }
     }
-    result
+}
+
+pub fn with_backend<T>(backend: &str, f: impl FnOnce() -> T) -> T {
+    let _guard = BackendGuard::set(backend);
+    f()
 }
 
 pub trait ClipboardTester {
@@ -160,13 +181,17 @@ pub trait ClipboardTester {
 
 #[cfg(test)]
 mod tests {
-    use super::with_backend;
+    use super::BackendGuard;
 
     #[test]
     fn with_backend_sets_and_restores_env() {
         let key = "CLIPCAT_CLIPBOARD_BACKEND";
-        let original = std::env::var_os(key);
-        let value = with_backend("dummy-backend", || std::env::var(key).unwrap());
+        let (original, value) = {
+            let guard = BackendGuard::set("dummy-backend");
+            let original = guard.previous().map(std::ffi::OsStr::to_os_string);
+            let value = std::env::var(key).unwrap();
+            (original, value)
+        };
         assert_eq!(value, "dummy-backend");
         assert_eq!(std::env::var_os(key), original);
     }
