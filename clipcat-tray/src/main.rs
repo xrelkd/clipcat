@@ -11,6 +11,8 @@ mod event;
 #[cfg(target_os = "linux")]
 mod picker;
 #[cfg(target_os = "linux")]
+mod runtime;
+#[cfg(target_os = "linux")]
 mod tray;
 
 #[cfg(target_os = "linux")]
