@@ -12,7 +12,6 @@ use clipcat_clipboard::{
 static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 #[expect(unsafe_code, reason = "tests serialize clipboard backend selection via process env")]
-#[allow(dead_code, reason = "helpers are used by platform-specific integration test binaries")]
 pub fn with_backend<T>(backend: &str, f: impl FnOnce() -> T) -> T {
     let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().expect("env lock poisoned");
     let key = "CLIPCAT_CLIPBOARD_BACKEND";
@@ -30,7 +29,6 @@ pub fn with_backend<T>(backend: &str, f: impl FnOnce() -> T) -> T {
     result
 }
 
-#[allow(dead_code, reason = "helpers are used by platform-specific integration test binaries")]
 pub trait ClipboardTester {
     type Clipboard: 'static
         + Clone
@@ -157,5 +155,19 @@ pub trait ClipboardTester {
         observer3.join().unwrap()?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_backend;
+
+    #[test]
+    fn with_backend_sets_and_restores_env() {
+        let key = "CLIPCAT_CLIPBOARD_BACKEND";
+        let original = std::env::var_os(key);
+        let value = with_backend("dummy-backend", || std::env::var(key).unwrap());
+        assert_eq!(value, "dummy-backend");
+        assert_eq!(std::env::var_os(key), original);
     }
 }
