@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 
 use clipcat_base::ClipboardContent;
 use clipcat_clipboard::{
@@ -6,6 +9,28 @@ use clipcat_clipboard::{
     ClipboardWait, Error,
 };
 
+static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+#[expect(unsafe_code, reason = "tests serialize clipboard backend selection via process env")]
+#[allow(dead_code, reason = "helpers are used by platform-specific integration test binaries")]
+pub fn with_backend<T>(backend: &str, f: impl FnOnce() -> T) -> T {
+    let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().expect("env lock poisoned");
+    let key = "CLIPCAT_CLIPBOARD_BACKEND";
+    let previous = std::env::var_os(key);
+    unsafe {
+        std::env::set_var(key, backend);
+    }
+    let result = f();
+    unsafe {
+        match previous {
+            Some(value) => std::env::set_var(key, value),
+            None => std::env::remove_var(key),
+        }
+    }
+    result
+}
+
+#[allow(dead_code, reason = "helpers are used by platform-specific integration test binaries")]
 pub trait ClipboardTester {
     type Clipboard: 'static
         + Clone

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use clipcat_clipboard::{Clipboard, ClipboardKind, Error, X11ListenerError};
 
-use self::common::ClipboardTester;
+use self::common::{ClipboardTester, with_backend};
 
 #[derive(Debug)]
 pub struct Tester {
@@ -36,22 +36,22 @@ impl ClipboardTester for Tester {
 
 #[test]
 fn test_x11_clipboard() -> Result<(), Error> {
-    match Tester::new(ClipboardKind::Clipboard).run() {
+    with_backend("x11", || match Tester::new(ClipboardKind::Clipboard).run() {
         Err(Error::X11Listener { error: X11ListenerError::Connect { .. } }) => {
             eprintln!("Could not connect to X11 server, skip the further test cases");
             Ok(())
         }
         result => result,
-    }
+    })
 }
 
 #[test]
 fn test_x11_primary() -> Result<(), Error> {
-    match Tester::new(ClipboardKind::Primary).run() {
+    with_backend("x11", || match Tester::new(ClipboardKind::Primary).run() {
         Err(Error::X11Listener { error: X11ListenerError::Connect { .. } }) => {
             eprintln!("Could not connect to X11 server, skip the further test cases");
             Ok(())
         }
         result => result,
-    }
+    })
 }

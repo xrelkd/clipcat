@@ -100,33 +100,37 @@ impl Clipboard {
         clip_filter: Arc<ClipFilter>,
         event_observers: Vec<Arc<dyn EventObserver>>,
     ) -> Result<Self, Error> {
-        let listener: Arc<dyn ClipboardSubscribe<Subscriber = Subscriber>> =
-            if let Ok(display_name) = std::env::var("WAYLAND_DISPLAY") {
-                tracing::info!(
-                    "Build Wayland listener ({clipboard_kind}) with display `{display_name}`"
-                );
-                Arc::new(WaylandListener::new(clipboard_kind, clip_filter)?)
-            } else {
-                match std::env::var("DISPLAY") {
-                    Ok(display_name) => {
-                        tracing::info!(
-                            "Build X11 listener ({clipboard_kind}) with display `{display_name}`"
-                        );
-                        Arc::new(X11Listener::new(
-                            Some(display_name),
-                            clipboard_kind,
-                            clip_filter,
-                            event_observers,
-                        )?)
-                    }
-                    Err(_) => Arc::new(X11Listener::new(
-                        None,
+        let backend = std::env::var("CLIPCAT_CLIPBOARD_BACKEND").ok();
+        let prefer_wayland = match backend.as_deref() {
+            Some("x11") => false,
+            Some("wayland") => true,
+            _ => std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        };
+
+        let listener: Arc<dyn ClipboardSubscribe<Subscriber = Subscriber>> = if prefer_wayland {
+            let display_name = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+            tracing::info!(
+                "Build Wayland listener ({clipboard_kind}) with display `{display_name}`"
+            );
+            Arc::new(WaylandListener::new(clipboard_kind, clip_filter)?)
+        } else {
+            match std::env::var("DISPLAY") {
+                Ok(display_name) => {
+                    tracing::info!(
+                        "Build X11 listener ({clipboard_kind}) with display `{display_name}`"
+                    );
+                    Arc::new(X11Listener::new(
+                        Some(display_name),
                         clipboard_kind,
                         clip_filter,
                         event_observers,
-                    )?),
+                    )?)
                 }
-            };
+                Err(_) => {
+                    Arc::new(X11Listener::new(None, clipboard_kind, clip_filter, event_observers)?)
+                }
+            }
+        };
 
         let clear_on_drop = Arc::new(AtomicBool::from(false));
 
@@ -283,7 +287,9 @@ impl Drop for Clipboard {
     ))
 ))]
 fn load_linux(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardContent, Error> {
-    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let is_wayland = std::env::var("CLIPCAT_CLIPBOARD_BACKEND").ok().as_deref() == Some("wayland")
+        || (std::env::var("CLIPCAT_CLIPBOARD_BACKEND").is_err()
+            && std::env::var_os("WAYLAND_DISPLAY").is_some());
     if is_wayland {
         linux::wayland::load(kind, mime).map_err(|err| match err {
             linux::wayland::Error::Read {
@@ -312,7 +318,9 @@ fn load_linux(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<Clipboard
     ))
 ))]
 fn store_linux(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error> {
-    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let is_wayland = std::env::var("CLIPCAT_CLIPBOARD_BACKEND").ok().as_deref() == Some("wayland")
+        || (std::env::var("CLIPCAT_CLIPBOARD_BACKEND").is_err()
+            && std::env::var_os("WAYLAND_DISPLAY").is_some());
     if is_wayland {
         linux::wayland::store(kind, content).map_err(|error| Error::WaylandBackend { error })
     } else {
@@ -330,7 +338,9 @@ fn store_linux(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Err
     ))
 ))]
 fn clear_linux(kind: ClipboardKind) -> Result<(), Error> {
-    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let is_wayland = std::env::var("CLIPCAT_CLIPBOARD_BACKEND").ok().as_deref() == Some("wayland")
+        || (std::env::var("CLIPCAT_CLIPBOARD_BACKEND").is_err()
+            && std::env::var_os("WAYLAND_DISPLAY").is_some());
     if is_wayland {
         linux::wayland::clear(kind).map_err(|error| Error::WaylandBackend { error })
     } else {

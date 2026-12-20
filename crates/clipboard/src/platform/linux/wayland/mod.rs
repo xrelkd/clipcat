@@ -1,33 +1,16 @@
+mod error;
+
 use std::io::Read;
 
 use bytes::Bytes;
 use clipcat_base::ClipboardContent;
-use snafu::Snafu;
 use wl_clipboard_rs::{
     copy::{self, MimeSource, MimeType, Options as CopyOptions, ServeRequests, Source},
     paste::{self, ClipboardType, Error as PasteError, Seat},
 };
 
+pub use self::error::Error;
 use crate::ClipboardKind;
-
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub))]
-pub enum Error {
-    #[snafu(display("Could not read Wayland clipboard, error: {source}"))]
-    Read { source: PasteError },
-
-    #[snafu(display("Could not read Wayland clipboard data, error: {source}"))]
-    ReadData { source: std::io::Error },
-
-    #[snafu(display("Could not write Wayland clipboard, error: {source}"))]
-    Write { source: copy::Error },
-
-    #[snafu(display("Could not clear Wayland clipboard, error: {source}"))]
-    Clear { source: copy::Error },
-
-    #[snafu(display("Clipboard kind `{kind}` is not supported"))]
-    ClipboardKindNotSupported { kind: ClipboardKind },
-}
 
 fn clipboard_type(kind: ClipboardKind) -> Result<ClipboardType, Error> {
     match kind {
