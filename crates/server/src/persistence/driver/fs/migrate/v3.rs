@@ -95,7 +95,8 @@ where
     manifest_file
         .write_all(content.as_bytes())
         .await
-        .context(error::WriteFileSnafu { file_path: manifest_path })?;
+        .context(error::WriteFileSnafu { file_path: manifest_path.clone() })?;
+    manifest_file.flush().await.context(error::WriteFileSnafu { file_path: manifest_path })?;
 
     Ok(())
 }

@@ -93,16 +93,6 @@ impl FileSystemDriver {
             model::v1::FileHeader::SCHEMA_VERSION => {
                 tracing::info!("Clip history schema `{}` is out-of-date", header.schema);
                 let clips = migrate::v1::load(clips_file_path(file_path)).await?;
-                migrate::v2::migrate_to(
-                    file_path,
-                    header_file_path.clone(),
-                    clips_file_path(file_path),
-                    clips,
-                )
-                .await?;
-                let clips =
-                    migrate::v2::load(clips_file_path(file_path), image_dir_path(file_path))
-                        .await?;
                 migrate::v3::migrate_to(file_path, clips).await?;
                 drop(tokio::fs::remove_file(&header_file_path).await);
                 drop(tokio::fs::remove_file(clips_file_path(file_path)).await);

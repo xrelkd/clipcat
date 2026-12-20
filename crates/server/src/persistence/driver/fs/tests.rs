@@ -122,12 +122,15 @@ async fn image_put_gc_on_compaction() {
 }
 
 #[tokio::test]
-async fn migrate_v1_to_v3_via_driver_uses_v2_step() {
+async fn migrate_v1_legacy_files_to_v3_via_driver() {
     let dir = tempfile::tempdir().unwrap();
     let file_path = dir.path();
     tokio::fs::create_dir_all(file_path).await.unwrap();
 
-    let clips = vec![make_text("v1-a"), make_text("v1-b")];
+    let text_clip = make_text("v1-a");
+    let image_clip = make_image([255_u8, 0, 0, 255]);
+    let clips = vec![text_clip, image_clip.clone()];
+
     let header = model::v1::FileHeader {
         schema: model::v1::FileHeader::SCHEMA_VERSION,
         last_update: time::OffsetDateTime::now_utc(),
@@ -150,10 +153,14 @@ async fn migrate_v1_to_v3_via_driver_uses_v2_step() {
     let loaded = driver.load().await.unwrap();
     assert_eq!(loaded.len(), 2);
     assert!(loaded.iter().any(|c| c.as_utf8_string() == "v1-a"));
-    assert!(loaded.iter().any(|c| c.as_utf8_string() == "v1-b"));
+    assert!(loaded.iter().any(|c| c.mime().type_() == mime::IMAGE));
     assert!(file_path.join("manifest.json").exists());
+    assert!(file_path.join("snapshot.bin").exists());
     assert!(!file_path.join("header.json").exists());
     assert!(!file_path.join("clips").exists());
+    assert!(
+        image_file_path_from_digest(image_dir_path(file_path), image_clip.sha256_digest()).exists()
+    );
 }
 
 #[tokio::test]
