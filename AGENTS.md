@@ -1,34 +1,44 @@
 # AGENTS.md
 
-This file provides guidance for agentic coding assistants working in the Clipcat repository.
+Guidance for agentic coding assistants in this Clipcat repo.
 
-## Before Making Any Changes
+## Read First
 
-Always read these files first:
+- **[conventions.md](conventions.md)** — Rust coding standards (source of truth for style/lints)
+- **[CONTRIBUTING.md](CONTRIBUTING.md)** — workflow/commit conventions
+- For codebase facts, prefer executable config over prose: `Cargo.toml`, `flake.nix`, `devshell/*.nix`, `.github/workflows/*.yaml`, `rust-toolchain.toml`.
 
-- **[conventions.md](conventions.md)** — Rust coding standards
-- **[CONTRIBUTING.md](CONTRIBUTING.md)** — Development workflow, commit conventions
+## Environment (Nix-first)
 
-## Build, Test, and Quality Commands
+- This repo uses a Nix flake; prefer Nix for building/testing to match CI/tooling.
+- Recommended: `nix develop` (or `direnv allow` via `.envrc`) before running Rust commands.
+- CI-style commands: `nix develop --command cargo fmt --all -- --check`, `nix develop --command cargo clippy-all`, `nix develop --command cargo nextest-all --release`.
+- In the Nix devshell, prefer wrappers when available: `cargo-clippy-all`, `cargo-nextest-all`, `cargo-test-all` (they include the right workspace flags; Linux tests run under a clipboard/X11/Wayland test wrapper).
+- If Nix is unavailable, use system toolchain: Rust `stable` (see `rust-toolchain.toml`, MSRV in `Cargo.toml` is 1.93) + `cargo-nextest` + `protobuf` (`protoc`) + `pkg-config`. On Linux, clipboard tests may require `xvfb-run`/a Wayland session; use the Nix devshell if local setup is painful.
+
+## Build / Test / Lint Commands
 
 ```bash
 # Build
-cargo build                    # Debug
-cargo build --release         # Release
-cargo build -p <package>      # Specific package
+cargo build
+cargo build --release
+cargo build -p <package>                  # e.g. clipcatd, clipcatctl, crates/client -> clipcat-client package name
 
-# Test (cargo-nextest is faster, used in CI)
+# Test (nextest preferred; CI uses it)
 cargo nextest run
 cargo nextest run --release
+cargo nextest run -p <package>            # focused package
+cargo nextest run -p <package> <testname> # focused test (name filter)
 
-# Code quality (order matters!)
-cargo fmt                      # Format first
-cargo clippy --fix            # Fix warnings
-cargo check                   # Type check
-cargo nextest run             # Tests last
+# Quality (order matters)
+cargo fmt
+cargo clippy --fix                        # Fix warnings
+cargo clippy --all-targets --all-features # or cargo-clippy-all in nix devshell
+cargo check
+cargo nextest run
 ```
 
-> **Tip**: Always run format → lint → typecheck → test. Fix lints in the same commit as your changes.
+> Fix lints/format issues in the same commit as the change (no lint-only follow-up commits).
 
 ## Critical Conventions
 
