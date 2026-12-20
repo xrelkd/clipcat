@@ -3,19 +3,23 @@ use eframe::egui;
 #[derive(Clone)]
 pub(super) struct PreviewImage {
     pub(super) texture: egui::TextureHandle,
-    pub(super) size: [usize; 2],
 }
 
 #[derive(Clone)]
-pub(super) enum Preview {
+pub(super) enum PreviewContent {
     Text(String),
     Image(PreviewImage),
     Unavailable(String),
 }
 
+#[derive(Clone)]
+pub(super) struct PreviewData {
+    pub(super) content: PreviewContent,
+    pub(super) size_bytes: usize,
+    pub(super) image_dimensions: Option<[usize; 2]>,
+}
+
 pub(super) fn render_image_preview(ui: &mut egui::Ui, image: &PreviewImage) {
-    drop(ui.label(format!("Image {} x {}", image.size[0], image.size[1])));
-    ui.add_space(6.0);
     let max_width = ui.available_width().max(100.0);
     let max_height = ui.available_height().max(120.0);
     let image_widget = egui::Image::new(&image.texture)

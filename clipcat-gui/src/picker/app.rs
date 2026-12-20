@@ -2,13 +2,14 @@ use std::collections::HashMap;
 
 use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use eframe::egui;
+use time::{UtcOffset, format_description::well_known::Rfc3339};
 
 use crate::{
     config::SaveDialogBackend,
     daemon,
     picker::{
         fonts,
-        preview::{Preview, PreviewImage, render_image_preview},
+        preview::{PreviewContent, PreviewData, PreviewImage, render_image_preview},
         save_dialog,
     },
 };
@@ -20,7 +21,7 @@ pub(super) struct PickerApp {
     filter: String,
     status: String,
     selected: Option<u64>,
-    previews: HashMap<u64, Preview>,
+    previews: HashMap<u64, PreviewData>,
     pending_activate: bool,
     scroll_to_selected: bool,
     save_dialog_backends: Vec<SaveDialogBackend>,
@@ -173,17 +174,38 @@ impl PickerApp {
         }
 
         let preview = match self.client.get_blocking(id).map_err(|err| err.to_string()) {
-            Ok(entry) => match entry.content() {
-                ClipboardContent::Plaintext(text) => Preview::Text(text.clone()),
-                ClipboardContent::Image { width, height, bytes } => {
-                    let color =
-                        egui::ColorImage::from_rgba_unmultiplied([*width, *height], bytes.as_ref());
-                    let texture =
-                        ctx.load_texture(format!("clip-{id}"), color, egui::TextureOptions::LINEAR);
-                    Preview::Image(PreviewImage { texture, size: [*width, *height] })
+            Ok(entry) => {
+                let size_bytes = entry.len();
+                match entry.content() {
+                    ClipboardContent::Plaintext(text) => PreviewData {
+                        content: PreviewContent::Text(text.clone()),
+                        size_bytes,
+                        image_dimensions: None,
+                    },
+                    ClipboardContent::Image { width, height, bytes } => {
+                        let dimensions = [*width, *height];
+                        let color = egui::ColorImage::from_rgba_unmultiplied(
+                            [*width, *height],
+                            bytes.as_ref(),
+                        );
+                        let texture = ctx.load_texture(
+                            format!("clip-{id}"),
+                            color,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        PreviewData {
+                            content: PreviewContent::Image(PreviewImage { texture }),
+                            size_bytes,
+                            image_dimensions: Some(dimensions),
+                        }
+                    }
                 }
+            }
+            Err(err) => PreviewData {
+                content: PreviewContent::Unavailable(err),
+                size_bytes: 0,
+                image_dimensions: None,
             },
-            Err(err) => Preview::Unavailable(err),
         };
 
         drop(self.previews.insert(id, preview));
@@ -428,7 +450,9 @@ impl PickerApp {
     }
 
     fn render_list_thumbnail(&self, ui: &mut egui::Ui, id: u64) {
-        if let Some(Preview::Image(image)) = self.previews.get(&id) {
+        if let Some(PreviewData { content: PreviewContent::Image(image), .. }) =
+            self.previews.get(&id)
+        {
             let thumb = egui::Image::new(&image.texture)
                 .fit_to_exact_size(egui::vec2(32.0, 32.0))
                 .corner_radius(4.0);
@@ -464,12 +488,28 @@ impl PickerApp {
                             return;
                         };
 
-                        match self.previews.get(&selected).cloned() {
-                            Some(Preview::Text(text)) => {
+                        let Some(metadata) = self.clips.iter().find(|clip| clip.id == selected)
+                        else {
+                            drop(ui.label("No clip selected"));
+                            return;
+                        };
+
+                        let loaded = self.previews.get(&selected).cloned();
+                        Self::render_preview_metadata(ui, metadata, loaded.as_ref());
+                        ui.add_space(6.0);
+                        drop(ui.separator());
+                        ui.add_space(6.0);
+
+                        match loaded {
+                            Some(PreviewData { content: PreviewContent::Text(text), .. }) => {
                                 self.render_text_preview(ui, selected, &text);
                             }
-                            Some(Preview::Image(image)) => render_image_preview(ui, &image),
-                            Some(Preview::Unavailable(err)) => {
+                            Some(PreviewData { content: PreviewContent::Image(image), .. }) => {
+                                render_image_preview(ui, &image);
+                            }
+                            Some(PreviewData {
+                                content: PreviewContent::Unavailable(err), ..
+                            }) => {
                                 drop(ui.colored_label(
                                     egui::Color32::RED,
                                     format!("Preview unavailable: {err}"),
@@ -482,6 +522,59 @@ impl PickerApp {
                     });
                 });
         });
+    }
+
+    fn render_preview_metadata(
+        ui: &mut egui::Ui,
+        metadata: &ClipEntryMetadata,
+        loaded: Option<&PreviewData>,
+    ) {
+        let type_name = match metadata.mime.type_() {
+            mime::TEXT => "Text",
+            mime::IMAGE => "Image",
+            _ => "Other",
+        };
+        let timestamp = metadata
+            .timestamp
+            .to_offset(UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC))
+            .format(&Rfc3339)
+            .unwrap_or_else(|_| metadata.timestamp.to_string());
+        let size = match loaded {
+            Some(PreviewData { content: PreviewContent::Unavailable(_), .. }) => {
+                String::from("Unavailable")
+            }
+            Some(data) => humansize::format_size(data.size_bytes, humansize::BINARY),
+            None => String::from("Loading..."),
+        };
+        let dimensions = match loaded {
+            Some(PreviewData { image_dimensions: Some([width, height]), .. }) => {
+                Some(format!("{width} x {height}"))
+            }
+            Some(_) if metadata.mime.type_() == mime::IMAGE => Some(String::from("Unavailable")),
+            None if metadata.mime.type_() == mime::IMAGE => Some(String::from("Loading...")),
+            Some(_) | None => None,
+        };
+
+        let _grid = egui::Grid::new("preview-metadata").num_columns(2).spacing([12.0, 4.0]).show(
+            ui,
+            |ui| {
+                Self::render_metadata_row(ui, "ID", &metadata.id.to_string());
+                Self::render_metadata_row(ui, "Type", type_name);
+                Self::render_metadata_row(ui, "MIME", metadata.mime.as_ref());
+                Self::render_metadata_row(ui, "Kind", metadata.kind.as_str());
+                if let Some(dimensions) = dimensions {
+                    Self::render_metadata_row(ui, "Dimensions", &dimensions);
+                }
+                Self::render_metadata_row(ui, "Size", &size);
+                Self::render_metadata_row(ui, "Time", &timestamp);
+            },
+        );
+    }
+
+    fn render_metadata_row(ui: &mut egui::Ui, label: &str, value: &str) {
+        drop(ui.label(egui::RichText::new(label).strong()));
+        drop(ui.add(egui::Label::new(value).wrap()));
+        ui.end_row();
     }
 
     fn render_text_preview(&self, ui: &mut egui::Ui, selected: u64, text: &str) {

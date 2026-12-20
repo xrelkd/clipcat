@@ -26,10 +26,12 @@ tokio   = { workspace = true, features = ["signal"] }
 clap          = { workspace = true }
 clap_complete = { workspace = true }
 http          = { workspace = true }
+humansize     = { workspace = true }
 mime          = { workspace = true }
 shadow-rs     = { workspace = true }
 shellexpand   = { workspace = true }
 snafu         = { workspace = true }
+time          = { workspace = true, features = ["formatting", "local-offset", "macros"] }
 
 clipcat-base   = { workspace = true }
 clipcat-cli    = { workspace = true }
