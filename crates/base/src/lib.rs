@@ -56,6 +56,9 @@ pub const CTL_CONFIG_NAME: &str = "clipcatctl.toml";
 pub const MENU_PROGRAM_NAME: &str = "clipcat-menu";
 pub const MENU_CONFIG_NAME: &str = "clipcat-menu.toml";
 
+pub const GUI_PROGRAM_NAME: &str = "clipcat-gui";
+pub const GUI_CONFIG_NAME: &str = "clipcat-gui.toml";
+
 pub const NOTIFY_PROGRAM_NAME: &str = "clipcat-notify";
 
 pub const DEFAULT_GRPC_PORT: u16 = 45045;

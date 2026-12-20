@@ -40,6 +40,7 @@ stdenv.mkDerivation {
     cp ${clipcat-static}/bin/clipcatctl     "$staging/usr/bin/"
     cp ${clipcat-static}/bin/clipcat-menu   "$staging/usr/bin/"
     cp ${clipcat-static}/bin/clipcat-notify "$staging/usr/bin/"
+    cp ${clipcat-static}/bin/clipcat-gui    "$staging/usr/bin/"
 
     cp ${clipcat-static}/share/bash-completion/completions/* "$staging/usr/share/bash-completion/completions/"
     cp ${clipcat-static}/share/fish/vendor_completions.d/* "$staging/usr/share/fish/vendor_completions.d/"

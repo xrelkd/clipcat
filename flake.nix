@@ -151,7 +151,8 @@
               rustPlatform = rustPlatformMusl;
             };
             container = pkgs.callPackage ./devshell/container.nix {
-              inherit name version clipcat;
+              inherit name version;
+              clipcat = clipcat-static;
             };
             check-format = pkgs.callPackage ./devshell/format.nix { };
             deb-x86_64 = pkgs.callPackage ./devshell/package-nfpm.nix {

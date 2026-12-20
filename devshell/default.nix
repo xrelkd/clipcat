@@ -55,10 +55,34 @@ pkgs.mkShell {
       sway
       wl-clipboard
       xvfb-run
+
+      dbus
+      libGL
+      libxkbcommon
+      wayland
+      libx11
+      libxcursor
+      libxi
+      libxrandr
+      libxcb
     ];
 
   shellHook = ''
     export NIX_PATH="nixpkgs=${pkgs.path}"
+    ${lib.optionalString stdenv.hostPlatform.isLinux ''
+      export LD_LIBRARY_PATH="${
+        lib.makeLibraryPath [
+          pkgs.libGL
+          pkgs.libxkbcommon
+          pkgs.wayland
+          pkgs.libx11
+          pkgs.libxcursor
+          pkgs.libxi
+          pkgs.libxrandr
+          pkgs.libxcb
+        ]
+      }''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    ''}
 
     mkdir -p .cargo
     if [ ! -f .cargo/config.toml ] || ! grep -q 'x86_64-unknown-linux-musl' .cargo/config.toml 2>/dev/null; then
