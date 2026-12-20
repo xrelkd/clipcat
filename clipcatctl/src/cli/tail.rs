@@ -1,7 +1,7 @@
 use std::{num::NonZeroUsize, time::Duration};
 
 use clipcat_base::ClipEntryMetadata;
-use clipcat_client::{Client, Manager};
+use clipcat_client::{Client, Clips};
 use futures::StreamExt;
 use lru::LruCache;
 use snafu::ResultExt;
