@@ -4,9 +4,10 @@ use clap::{CommandFactory, Parser, Subcommand};
 use snafu::ResultExt;
 
 use crate::{
+    backend,
     config::Config,
     error::{self, Error},
-    picker, shadow,
+    picker, shadow, tray,
 };
 
 pub const TRAY_SUBCOMMAND: &str = "tray";
@@ -96,14 +97,14 @@ impl Cli {
             Some(Commands::Picker) => {
                 let config = load_config(config_file, log_level);
                 config.log.registry();
-                return picker::run(config);
+                return picker::run(backend::Config::from(&config));
             }
             Some(Commands::Tray) | None => {}
         }
 
         let config = load_config(config_file, log_level);
         config.log.registry();
-        crate::tray::run(config)
+        tray::run(tray::Config::from(&config))
     }
 }
 

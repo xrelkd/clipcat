@@ -4,7 +4,6 @@ use tokio::runtime::Runtime;
 
 use crate::{
     backend::ClipboardBackend,
-    config::Config,
     error::{self, Error},
 };
 
@@ -20,7 +19,7 @@ impl PickerBackend {
     /// # Errors
     ///
     /// Returns an error if the Tokio runtime cannot be created.
-    pub fn new(config: Config) -> Result<Self, Error> {
+    pub fn new(config: crate::backend::Config) -> Result<Self, Error> {
         let runtime = Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
         Ok(Self { runtime, backend: ClipboardBackend::new(config) })
     }

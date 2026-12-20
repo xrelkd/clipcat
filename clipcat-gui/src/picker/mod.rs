@@ -7,14 +7,14 @@ mod save_dialog;
 use eframe::egui;
 
 use self::{app::PickerApp, backend::PickerBackend};
-use crate::{config::Config, error::Error};
+use crate::error::Error;
 
 /// Runs the native picker window.
 ///
 /// # Errors
 ///
 /// Returns an error if the picker backend or native UI cannot be created.
-pub fn run(config: Config) -> Result<(), Error> {
+pub fn run(config: crate::backend::Config) -> Result<(), Error> {
     let mut backend = PickerBackend::new(config)?;
     let clips = backend.list_clips();
 

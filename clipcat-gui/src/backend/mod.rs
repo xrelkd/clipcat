@@ -1,11 +1,11 @@
+mod config;
+
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use clipcat_client::{Client, Clips};
 use snafu::ResultExt;
 
-use crate::{
-    config::Config,
-    error::{self, Error},
-};
+pub use self::config::Config;
+use crate::error::{self, Error};
 
 /// Async clipboard backend that reuses a gRPC client connection.
 pub struct ClipboardBackend {

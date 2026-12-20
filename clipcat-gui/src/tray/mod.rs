@@ -1,3 +1,4 @@
+mod config;
 mod event;
 mod menu;
 
@@ -6,10 +7,10 @@ use std::time::Duration;
 use snafu::ResultExt;
 use tokio::{runtime::Runtime, sync::mpsc as tokio_mpsc};
 
+pub use self::config::Config;
 use self::{event::Event, menu::ClipcatTray};
 use crate::{
-    backend::ClipboardBackend,
-    config::Config,
+    backend::{self, ClipboardBackend},
     error::{self, Error},
 };
 
@@ -36,7 +37,7 @@ async fn run_backend(
 
     let tray = ClipcatTray {
         clips: Vec::new(),
-        preview_length: config.preview_length,
+        preview_length: config.backend.preview_length,
         menu_length: config.menu_length,
         icon_name: config.icon_name.clone(),
         event_tx: event_tx.clone(),
@@ -47,10 +48,10 @@ async fn run_backend(
     service.spawn();
 
     spawn_shutdown_producer(shutdown_signal, event_tx.clone());
-    spawn_subscription_producer(config.clone(), event_tx.clone());
+    spawn_subscription_producer(config.backend.clone(), event_tx.clone());
     drop(event_tx.send(Event::Refresh));
 
-    let mut backend = ClipboardBackend::new(config);
+    let mut backend = ClipboardBackend::new(config.backend);
 
     while let Some(event) = event_rx.recv().await {
         match event {
@@ -101,7 +102,10 @@ fn spawn_shutdown_producer(
     }));
 }
 
-fn spawn_subscription_producer(config: Config, event_tx: tokio_mpsc::UnboundedSender<Event>) {
+fn spawn_subscription_producer(
+    config: backend::Config,
+    event_tx: tokio_mpsc::UnboundedSender<Event>,
+) {
     drop(tokio::spawn(async move {
         let mut backoff = Duration::from_millis(200);
         let max_backoff = Duration::from_secs(5);
@@ -124,7 +128,7 @@ fn spawn_subscription_producer(config: Config, event_tx: tokio_mpsc::UnboundedSe
 }
 
 async fn subscribe_once(
-    config: &Config,
+    config: &backend::Config,
     event_tx: &tokio_mpsc::UnboundedSender<Event>,
 ) -> Result<(), Error> {
     use clipcat_client::{Client, Clips};
