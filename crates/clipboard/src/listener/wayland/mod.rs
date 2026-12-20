@@ -6,9 +6,10 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::Duration,
 };
 
-use clipcat_base::ClipFilter;
+use clipcat_base::{ClipFilter, utils::RetryInterval};
 use wl_clipboard_rs::{
     paste::Seat,
     watch::{self, ClipboardEvent, Watcher},
@@ -19,6 +20,8 @@ use crate::{
     ClipboardKind, ClipboardSubscribe,
     pubsub::{self, Subscriber},
 };
+
+const MAX_RETRY_COUNT: usize = 10 * 24 * 60 * 60;
 
 pub struct Listener {
     is_running: Arc<AtomicBool>,
@@ -101,55 +104,109 @@ fn build_thread(
                 }
             };
 
-            let mut watcher = Watcher::new(clipboard_type, Seat::Unspecified)
-                .map_err(|err| Error::WaylandWatcher { message: err.to_string() })?;
-            if let Ok(mut guard) = cancel.lock() {
-                *guard = Some(watcher.cancel_handle());
-            }
+            let mut retry_iter = new_retry_interval();
 
             while is_running.load(Ordering::Relaxed) {
-                let event = match watcher.next_event() {
-                    Ok(Some(event)) => event,
-                    Ok(None) => break,
+                let mut watcher = match Watcher::new(clipboard_type, Seat::Unspecified) {
+                    Ok(watcher) => {
+                        retry_iter = new_retry_interval();
+                        watcher
+                    }
                     Err(err) => {
-                        tracing::warn!("Wayland watcher error: {err}");
-                        thread::sleep(std::time::Duration::from_millis(200));
+                        let Some(interval) = retry_iter.next() else {
+                            tracing::error!("Could not connect to Wayland server: {err}");
+                            return Err(Error::WaylandWatcher { message: err.to_string() });
+                        };
+                        tracing::warn!(
+                            "Wayland watcher init failed: {err}, retry after {}ms",
+                            interval.as_millis()
+                        );
+                        sleep_with_cancel(&is_running, interval);
                         continue;
                     }
                 };
 
-                let mime_types = match event {
-                    ClipboardEvent::Changed { mime_types, .. } => mime_types,
-                    ClipboardEvent::Cleared { .. } => continue,
+                if let Ok(mut guard) = cancel.lock() {
+                    *guard = Some(watcher.cancel_handle());
+                }
+
+                while is_running.load(Ordering::Relaxed) {
+                    let event = match watcher.next_event() {
+                        Ok(Some(event)) => event,
+                        Ok(None) => {
+                            drop(notifier);
+                            return Ok(());
+                        }
+                        Err(err) => {
+                            if is_running.load(Ordering::Relaxed) {
+                                tracing::warn!("Wayland watcher error: {err}");
+                            }
+                            break;
+                        }
+                    };
+
+                    let mime_types = match event {
+                        ClipboardEvent::Changed { mime_types, .. } => mime_types,
+                        ClipboardEvent::Cleared { .. } => continue,
+                    };
+
+                    if clip_filter.filter_sensitive_mime_type(mime_types.iter()) {
+                        tracing::info!("Sensitive content detected, ignore it");
+                        continue;
+                    }
+
+                    let mut sorted = mime_types;
+                    sorted.sort_unstable_by_key(|format| {
+                        if format.starts_with("image/png") {
+                            0
+                        } else if format.starts_with("image") {
+                            1
+                        } else if format.starts_with("text") {
+                            2
+                        } else {
+                            u8::MAX
+                        }
+                    });
+                    for mime_type in sorted {
+                        if let Ok(mime) = mime_type.parse() {
+                            notifier.notify_all(mime);
+                            break;
+                        }
+                    }
+                }
+
+                if !is_running.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Some(interval) = retry_iter.next() else {
+                    tracing::error!("Could not reconnect to Wayland server, retry limit reached");
+                    return Err(Error::WaylandWatcher {
+                        message: "retry limit reached".to_owned(),
+                    });
                 };
-
-                if clip_filter.filter_sensitive_mime_type(mime_types.iter()) {
-                    tracing::info!("Sensitive content detected, ignore it");
-                    continue;
-                }
-
-                let mut sorted = mime_types;
-                sorted.sort_unstable_by_key(|format| {
-                    if format.starts_with("image/png") {
-                        0
-                    } else if format.starts_with("image") {
-                        1
-                    } else if format.starts_with("text") {
-                        2
-                    } else {
-                        u8::MAX
-                    }
-                });
-                for mime_type in sorted {
-                    if let Ok(mime) = mime_type.parse() {
-                        notifier.notify_all(mime);
-                        break;
-                    }
-                }
+                tracing::warn!("Reconnecting Wayland watcher after {}ms", interval.as_millis());
+                sleep_with_cancel(&is_running, interval);
             }
 
             drop(notifier);
             Ok(())
         })
         .expect("build thread for listening Wayland clipboard")
+}
+
+fn new_retry_interval() -> RetryInterval {
+    RetryInterval::new(MAX_RETRY_COUNT, Duration::from_secs(3))
+        .add_phase(10, Duration::from_millis(100))
+        .add_phase(50, Duration::from_millis(500))
+        .add_phase(100, Duration::from_millis(2500))
+}
+
+fn sleep_with_cancel(is_running: &Arc<AtomicBool>, duration: Duration) {
+    let step = Duration::from_millis(100);
+    let mut remaining = duration;
+    while is_running.load(Ordering::Relaxed) && remaining > Duration::ZERO {
+        let sleep_for = remaining.min(step);
+        thread::sleep(sleep_for);
+        remaining = remaining.saturating_sub(sleep_for);
+    }
 }

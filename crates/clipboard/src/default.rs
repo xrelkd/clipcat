@@ -34,6 +34,50 @@ use crate::{
     traits::EventObserver,
 };
 
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "emscripten"
+    ))
+))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LinuxClipboardBackend {
+    X11,
+    Wayland,
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "emscripten"
+    ))
+))]
+fn linux_clipboard_backend() -> LinuxClipboardBackend {
+    static DETECTED: std::sync::OnceLock<LinuxClipboardBackend> = std::sync::OnceLock::new();
+
+    if let Some(value) = std::env::var_os("CLIPCAT_CLIPBOARD_BACKEND") {
+        match value.to_str() {
+            Some("x11") => return LinuxClipboardBackend::X11,
+            Some("wayland") => return LinuxClipboardBackend::Wayland,
+            _ => {}
+        }
+    }
+
+    *DETECTED.get_or_init(|| {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            LinuxClipboardBackend::Wayland
+        } else {
+            LinuxClipboardBackend::X11
+        }
+    })
+}
+
 #[derive(Clone)]
 pub struct Clipboard {
     listener: Arc<dyn ClipboardSubscribe<Subscriber = Subscriber>>,
@@ -54,6 +98,17 @@ pub struct Clipboard {
         reason = "field name matches domain term and keeps platform-specific constructor clear"
     )]
     clipboard_kind: ClipboardKind,
+
+    #[cfg(all(
+        unix,
+        not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android",
+            target_os = "emscripten"
+        ))
+    ))]
+    backend: LinuxClipboardBackend,
 }
 
 impl Clipboard {
@@ -100,21 +155,16 @@ impl Clipboard {
         clip_filter: Arc<ClipFilter>,
         event_observers: Vec<Arc<dyn EventObserver>>,
     ) -> Result<Self, Error> {
-        let backend = std::env::var("CLIPCAT_CLIPBOARD_BACKEND").ok();
-        let prefer_wayland = match backend.as_deref() {
-            Some("x11") => false,
-            Some("wayland") => true,
-            _ => std::env::var_os("WAYLAND_DISPLAY").is_some(),
-        };
-
-        let listener: Arc<dyn ClipboardSubscribe<Subscriber = Subscriber>> = if prefer_wayland {
-            let display_name = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
-            tracing::info!(
-                "Build Wayland listener ({clipboard_kind}) with display `{display_name}`"
-            );
-            Arc::new(WaylandListener::new(clipboard_kind, clip_filter)?)
-        } else {
-            match std::env::var("DISPLAY") {
+        let backend = linux_clipboard_backend();
+        let listener: Arc<dyn ClipboardSubscribe<Subscriber = Subscriber>> = match backend {
+            LinuxClipboardBackend::Wayland => {
+                let display_name = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+                tracing::info!(
+                    "Build Wayland listener ({clipboard_kind}) with display `{display_name}`"
+                );
+                Arc::new(WaylandListener::new(clipboard_kind, clip_filter)?)
+            }
+            LinuxClipboardBackend::X11 => match std::env::var("DISPLAY") {
                 Ok(display_name) => {
                     tracing::info!(
                         "Build X11 listener ({clipboard_kind}) with display `{display_name}`"
@@ -129,12 +179,12 @@ impl Clipboard {
                 Err(_) => {
                     Arc::new(X11Listener::new(None, clipboard_kind, clip_filter, event_observers)?)
                 }
-            }
+            },
         };
 
         let clear_on_drop = Arc::new(AtomicBool::from(false));
 
-        Ok(Self { listener, clear_on_drop, clipboard_kind })
+        Ok(Self { listener, clear_on_drop, clipboard_kind, backend })
     }
 
     /// # Errors
@@ -167,7 +217,7 @@ impl ClipboardLoad for Clipboard {
             ))
         ))]
         {
-            load_linux(self.clipboard_kind, mime)
+            self.load_linux(mime)
         }
 
         #[cfg(target_os = "macos")]
@@ -222,7 +272,7 @@ impl ClipboardStore for Clipboard {
             ))
         ))]
         {
-            store_linux(self.clipboard_kind, content)
+            self.store_linux(content)
         }
 
         #[cfg(target_os = "macos")]
@@ -254,7 +304,7 @@ impl ClipboardStore for Clipboard {
             ))
         ))]
         {
-            let result = clear_linux(self.clipboard_kind);
+            let result = self.clear_linux();
             self.clear_on_drop.store(false, Ordering::Relaxed);
             result
         }
@@ -286,64 +336,44 @@ impl Drop for Clipboard {
         target_os = "emscripten"
     ))
 ))]
-fn load_linux(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardContent, Error> {
-    let is_wayland = std::env::var("CLIPCAT_CLIPBOARD_BACKEND").ok().as_deref() == Some("wayland")
-        || (std::env::var("CLIPCAT_CLIPBOARD_BACKEND").is_err()
-            && std::env::var_os("WAYLAND_DISPLAY").is_some());
-    if is_wayland {
-        linux::wayland::load(kind, mime).map_err(|err| match err {
-            linux::wayland::Error::Read {
-                source:
-                    wl_clipboard_rs::paste::Error::NoSeats
-                    | wl_clipboard_rs::paste::Error::ClipboardEmpty
-                    | wl_clipboard_rs::paste::Error::NoMimeType,
-            } => Error::Empty,
-            other => Error::WaylandBackend { error: other },
-        })
-    } else {
-        linux::x11::load(kind, mime).map_err(|err| match err {
-            linux::x11::Error::ContentNotAvailable => Error::Empty,
-            other => Error::X11Backend { error: other },
-        })
+impl Clipboard {
+    fn load_linux(&self, mime: Option<mime::Mime>) -> Result<ClipboardContent, Error> {
+        match self.backend {
+            LinuxClipboardBackend::Wayland => linux::wayland::load(self.clipboard_kind, mime)
+                .map_err(|err| match err {
+                    linux::wayland::Error::Read {
+                        source:
+                            wl_clipboard_rs::paste::Error::NoSeats
+                            | wl_clipboard_rs::paste::Error::ClipboardEmpty
+                            | wl_clipboard_rs::paste::Error::NoMimeType,
+                    } => Error::Empty,
+                    other => Error::WaylandBackend { error: other },
+                }),
+            LinuxClipboardBackend::X11 => {
+                linux::x11::load(self.clipboard_kind, mime).map_err(|err| match err {
+                    linux::x11::Error::ContentNotAvailable => Error::Empty,
+                    other => Error::X11Backend { error: other },
+                })
+            }
+        }
     }
-}
 
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "android",
-        target_os = "emscripten"
-    ))
-))]
-fn store_linux(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error> {
-    let is_wayland = std::env::var("CLIPCAT_CLIPBOARD_BACKEND").ok().as_deref() == Some("wayland")
-        || (std::env::var("CLIPCAT_CLIPBOARD_BACKEND").is_err()
-            && std::env::var_os("WAYLAND_DISPLAY").is_some());
-    if is_wayland {
-        linux::wayland::store(kind, content).map_err(|error| Error::WaylandBackend { error })
-    } else {
-        linux::x11::store(kind, content).map_err(|error| Error::X11Backend { error })
+    fn store_linux(&self, content: ClipboardContent) -> Result<(), Error> {
+        match self.backend {
+            LinuxClipboardBackend::Wayland => linux::wayland::store(self.clipboard_kind, content)
+                .map_err(|error| Error::WaylandBackend { error }),
+            LinuxClipboardBackend::X11 => linux::x11::store(self.clipboard_kind, content)
+                .map_err(|error| Error::X11Backend { error }),
+        }
     }
-}
 
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "android",
-        target_os = "emscripten"
-    ))
-))]
-fn clear_linux(kind: ClipboardKind) -> Result<(), Error> {
-    let is_wayland = std::env::var("CLIPCAT_CLIPBOARD_BACKEND").ok().as_deref() == Some("wayland")
-        || (std::env::var("CLIPCAT_CLIPBOARD_BACKEND").is_err()
-            && std::env::var_os("WAYLAND_DISPLAY").is_some());
-    if is_wayland {
-        linux::wayland::clear(kind).map_err(|error| Error::WaylandBackend { error })
-    } else {
-        linux::x11::clear(kind).map_err(|error| Error::X11Backend { error })
+    fn clear_linux(&self) -> Result<(), Error> {
+        match self.backend {
+            LinuxClipboardBackend::Wayland => linux::wayland::clear(self.clipboard_kind)
+                .map_err(|error| Error::WaylandBackend { error }),
+            LinuxClipboardBackend::X11 => {
+                linux::x11::clear(self.clipboard_kind).map_err(|error| Error::X11Backend { error })
+            }
+        }
     }
 }
