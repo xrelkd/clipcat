@@ -1,7 +1,6 @@
+mod clips;
 pub mod error;
-mod history;
 mod interceptor;
-mod manager;
 mod system;
 mod watcher;
 
@@ -12,9 +11,8 @@ use tokio::net::UnixStream;
 
 use self::interceptor::Interceptor;
 pub use self::{
+    clips::{Clips, SubscribeStream},
     error::{Error, Result},
-    history::History,
-    manager::{Manager, SubscribeStream},
     system::System,
     watcher::Watcher,
 };
