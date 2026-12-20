@@ -36,8 +36,8 @@ pub fn run(config: Config) -> Result<(), Error> {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("clipcat-tray-picker")
             .with_title("Clipcat Picker")
-            .with_inner_size([760.0, 460.0])
-            .with_min_inner_size([520.0, 320.0])
+            .with_inner_size([900.0, 560.0])
+            .with_min_inner_size([680.0, 420.0])
             .with_visible(true),
         ..eframe::NativeOptions::default()
     };
@@ -126,6 +126,49 @@ impl PickerApp {
             }
             Err(err) => {
                 self.status = format!("Failed to remove clip: {err}");
+            }
+        }
+    }
+
+    fn save_selected(&mut self) {
+        let Some(id) = self.selected else {
+            self.status = String::from("No clip selected");
+            return;
+        };
+
+        let entry = match self.backend.get_clip(id) {
+            Ok(entry) => entry,
+            Err(err) => {
+                self.status = format!("Failed to load clip for save: {err}");
+                return;
+            }
+        };
+
+        let (default_name, bytes): (String, Vec<u8>) = match entry.content() {
+            ClipboardContent::Plaintext(text) => {
+                (format!("clip-{id}.txt"), text.as_bytes().to_vec())
+            }
+            ClipboardContent::Image { .. } => match entry.encoded() {
+                Ok(data) => (format!("clip-{id}.png"), data),
+                Err(err) => {
+                    self.status = format!("Failed to encode image for save: {err}");
+                    return;
+                }
+            },
+        };
+
+        let Some(path) = pick_save_path(&default_name) else {
+            self.status =
+                String::from("Save cancelled or no file dialog tool found (zenity/kdialog)");
+            return;
+        };
+
+        match std::fs::write(&path, bytes) {
+            Ok(()) => {
+                self.status = format!("Saved to {}", path.display());
+            }
+            Err(err) => {
+                self.status = format!("Failed to save file: {err}");
             }
         }
     }
@@ -246,51 +289,88 @@ impl PickerApp {
         false
     }
 
-    fn render_top_bar(&mut self, ui: &mut egui::Ui) {
-        drop(ui.heading("Clipcat"));
-        let _search = ui.horizontal(|ui| {
-            drop(ui.label("Search:"));
-            let _response = ui.text_edit_singleline(&mut self.filter);
+    fn render_header(&self, ui: &mut egui::Ui, clip_count: usize) {
+        drop(ui.horizontal(|ui| {
+            drop(ui.heading("Clipcat"));
+            drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let status = if self.status.is_empty() {
+                    format!("{clip_count} clips")
+                } else {
+                    format!("{clip_count} clips · {}", self.status)
+                };
+                drop(ui.small(status));
+            }));
+        }));
+        ui.add_space(4.0);
+    }
+
+    fn render_toolbar(&mut self, ui: &mut egui::Ui) {
+        drop(ui.horizontal(|ui| {
+            drop(ui.label("Search"));
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .hint_text("Type to filter clips...")
+                    .desired_width((ui.available_width() - 96.0).max(120.0)),
+            );
+            drop(response);
             if ui.button("Refresh").clicked() {
                 self.refresh();
             }
-        });
-        if !self.status.is_empty() {
-            drop(ui.label(&self.status));
-        }
+        }));
+        ui.add_space(6.0);
         drop(ui.separator());
+        ui.add_space(6.0);
     }
 
     fn render_list(&mut self, ui: &mut egui::Ui, filtered: &[ClipEntryMetadata]) {
-        drop(ui.heading("Clips"));
-        let _list = egui::ScrollArea::vertical()
-            .id_salt("clips-list")
-            .auto_shrink([false; 2])
-            .show(ui, |ui| {
-                for clip in filtered {
-                    let preview = clip.preview.trim().replace('\n', " ");
-                    let label_text =
-                        if preview.is_empty() { format!("[{}]", clip.mime) } else { preview };
-                    let selected = self.selected == Some(clip.id);
-                    let mut clicked = false;
-                    let row = ui.horizontal(|ui| {
-                        ui.set_width(ui.available_width());
-                        if clip.mime.type_() == mime::IMAGE {
-                            self.render_list_thumbnail(ui, clip.id);
+        let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8));
+        let _frame = frame.show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            drop(ui.horizontal(|ui| {
+                drop(ui.heading("Clips"));
+                drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    drop(ui.small(format!("{}", filtered.len())));
+                }));
+            }));
+            ui.add_space(4.0);
+            drop(ui.separator());
+            ui.add_space(4.0);
+
+            let _list = egui::ScrollArea::vertical()
+                .id_salt("clips-list")
+                .auto_shrink([false; 2])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for clip in filtered {
+                        let preview = clip.preview.trim().replace('\n', " ");
+                        let label_text =
+                            if preview.is_empty() { format!("[{}]", clip.mime) } else { preview };
+                        let selected = self.selected == Some(clip.id);
+                        let mut clicked = false;
+                        drop(ui.horizontal(|ui| {
+                            ui.set_min_width(ui.available_width());
+                            if clip.mime.type_() == mime::IMAGE {
+                                self.render_list_thumbnail(ui, clip.id);
+                            } else {
+                                let (_id, _rect) = ui.allocate_space(egui::vec2(36.0, 32.0));
+                            }
+                            let width = ui.available_width().max(40.0);
+                            let text =
+                                egui::RichText::new(label_text).color(ui.visuals().text_color());
+                            clicked = ui
+                                .add_sized(
+                                    [width, 34.0],
+                                    egui::SelectableLabel::new(selected, text),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked();
+                        }));
+                        if clicked {
+                            self.selected = Some(clip.id);
                         }
-                        let width = ui.available_width().max(40.0);
-                        let text = egui::RichText::new(label_text).color(ui.visuals().text_color());
-                        clicked = ui
-                            .add_sized([width, 34.0], egui::SelectableLabel::new(selected, text))
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked();
-                    });
-                    drop(row);
-                    if clicked {
-                        self.selected = Some(clip.id);
                     }
-                }
-            });
+                });
+        });
     }
 
     fn render_list_thumbnail(&self, ui: &mut egui::Ui, id: u64) {
@@ -305,39 +385,49 @@ impl PickerApp {
     }
 
     fn render_preview(&self, ui: &mut egui::Ui) {
-        drop(ui.heading("Preview"));
-        let _preview = egui::ScrollArea::vertical()
-            .id_salt("clip-preview")
-            .auto_shrink([false; 2])
-            .show(ui, |ui| {
-                let frame = egui::Frame::NONE.inner_margin(egui::Margin {
-                    left: 8,
-                    right: 16,
-                    top: 4,
-                    bottom: 8,
-                });
-                let _content = frame.show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    let Some(selected) = self.selected else {
-                        drop(ui.label("No clip selected"));
-                        return;
-                    };
+        let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8));
+        let _frame = frame.show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            drop(ui.heading("Preview"));
+            ui.add_space(4.0);
+            drop(ui.separator());
+            ui.add_space(4.0);
 
-                    match self.previews.get(&selected).cloned() {
-                        Some(Preview::Text(text)) => self.render_text_preview(ui, selected, &text),
-                        Some(Preview::Image(image)) => Self::render_image_preview(ui, &image),
-                        Some(Preview::Unavailable(err)) => {
-                            drop(ui.colored_label(
-                                egui::Color32::RED,
-                                format!("Preview unavailable: {err}"),
-                            ));
+            let _preview = egui::ScrollArea::vertical()
+                .id_salt("clip-preview")
+                .auto_shrink([false; 2])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let content_frame = egui::Frame::NONE.inner_margin(egui::Margin {
+                        left: 4,
+                        right: 10,
+                        top: 2,
+                        bottom: 4,
+                    });
+                    let _content = content_frame.show(ui, |ui| {
+                        let Some(selected) = self.selected else {
+                            drop(ui.label("No clip selected"));
+                            return;
+                        };
+
+                        match self.previews.get(&selected).cloned() {
+                            Some(Preview::Text(text)) => {
+                                self.render_text_preview(ui, selected, &text);
+                            }
+                            Some(Preview::Image(image)) => Self::render_image_preview(ui, &image),
+                            Some(Preview::Unavailable(err)) => {
+                                drop(ui.colored_label(
+                                    egui::Color32::RED,
+                                    format!("Preview unavailable: {err}"),
+                                ));
+                            }
+                            None => {
+                                drop(ui.label("Loading preview..."));
+                            }
                         }
-                        None => {
-                            drop(ui.label("Loading preview..."));
-                        }
-                    }
+                    });
                 });
-            });
+        });
     }
 
     fn render_text_preview(&self, ui: &mut egui::Ui, selected: u64, text: &str) {
@@ -363,71 +453,36 @@ impl PickerApp {
 
     fn render_image_preview(ui: &mut egui::Ui, image: &PreviewImage) {
         drop(ui.label(format!("Image {} x {}", image.size[0], image.size[1])));
+        ui.add_space(6.0);
         let max_width = ui.available_width().max(100.0);
+        let max_height = ui.available_height().max(120.0);
         let image_widget = egui::Image::new(&image.texture)
-            .max_size(egui::vec2(max_width, 320.0))
+            .max_size(egui::vec2(max_width, max_height))
             .shrink_to_fit()
             .corner_radius(4.0);
         drop(ui.add(image_widget));
     }
 
     fn render_actions(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
         drop(ui.separator());
-        let _actions = ui.horizontal(|ui| {
-            if ui.button("Promote (Enter)").clicked() && self.promote_selected() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            if ui.button("Save As (Ctrl+S)").clicked() {
-                self.save_selected();
-            }
-            if ui.button("Delete (Del)").clicked() {
-                self.delete_selected();
-            }
-            if ui.button("Close (Esc)").clicked() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        });
-    }
-
-    fn save_selected(&mut self) {
-        let Some(id) = self.selected else {
-            self.status = String::from("No clip selected");
-            return;
-        };
-
-        let entry = match self.backend.get_clip(id) {
-            Ok(entry) => entry,
-            Err(err) => {
-                self.status = format!("Failed to load clip for save: {err}");
-                return;
-            }
-        };
-
-        let (default_name, bytes): (String, Vec<u8>) = match entry.content() {
-            ClipboardContent::Plaintext(text) => {
-                (format!("clip-{id}.txt"), text.as_bytes().to_vec())
-            }
-            ClipboardContent::Image { .. } => match entry.encoded() {
-                Ok(data) => (format!("clip-{id}.png"), data),
-                Err(err) => {
-                    self.status = format!("Failed to encode image for save: {err}");
-                    return;
+        ui.add_space(6.0);
+        drop(ui.horizontal(|ui| {
+            drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Close (Esc)").clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-            },
-        };
-
-        let Some(path) = pick_save_path(&default_name) else {
-            self.status =
-                String::from("Save cancelled or no file dialog tool found (zenity/kdialog)");
-            return;
-        };
-
-        if let Err(err) = std::fs::write(&path, bytes) {
-            self.status = format!("Failed to save file: {err}");
-            return;
-        }
-
-        self.status = format!("Saved to {}", path.display());
+                if ui.button("Delete (Del)").clicked() {
+                    self.delete_selected();
+                }
+                if ui.button("Save As (Ctrl+S)").clicked() {
+                    self.save_selected();
+                }
+                if ui.button("Promote (Enter)").clicked() && self.promote_selected() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }));
+        }));
     }
 
     fn ensure_selected_preview(&mut self, ctx: &egui::Context) {
@@ -453,36 +508,38 @@ impl eframe::App for PickerApp {
         }
 
         let panel = egui::CentralPanel::default().show(ctx, |ui| {
-            self.render_top_bar(ui);
-            let total_width = ui.available_width().max(1.0);
-            let gap = 12.0;
-            let left_width = 360.0_f32.min((total_width - gap - 240.0).max(200.0));
-            let right_width = (total_width - left_width - gap).max(180.0);
-            let footer_height = 52.0;
-            let body_height = (ui.available_height() - footer_height).max(120.0);
+            let _layout = ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                self.render_actions(ctx, ui);
 
-            let _body = ui.horizontal(|ui| {
-                let _left = ui.allocate_ui_with_layout(
-                    egui::vec2(left_width, body_height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_min_width(left_width);
-                        ui.spacing_mut().scroll.bar_outer_margin = 4.0;
-                        self.render_list(ui, &filtered);
-                    },
-                );
-                ui.add_space(gap);
-                let _right = ui.allocate_ui_with_layout(
-                    egui::vec2(right_width, body_height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_min_width(right_width);
-                        ui.spacing_mut().scroll.bar_outer_margin = 4.0;
-                        self.render_preview(ui);
-                    },
-                );
+                let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    self.render_header(ui, filtered.len());
+                    self.render_toolbar(ui);
+
+                    let total_width = ui.available_width().max(1.0);
+                    let gap = 12.0;
+                    let left_width = 360.0_f32.min((total_width - gap - 260.0).max(220.0));
+                    let right_width = (total_width - left_width - gap).max(220.0);
+                    let body_height = ui.available_height().max(120.0);
+
+                    drop(ui.horizontal(|ui| {
+                        drop(ui.allocate_ui_with_layout(
+                            egui::vec2(left_width, body_height),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                self.render_list(ui, &filtered);
+                            },
+                        ));
+                        ui.add_space(gap);
+                        drop(ui.allocate_ui_with_layout(
+                            egui::vec2(right_width, body_height),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                self.render_preview(ui);
+                            },
+                        ));
+                    }));
+                });
             });
-            self.render_actions(ctx, ui);
         });
         drop(panel);
 
