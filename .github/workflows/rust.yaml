@@ -25,24 +25,50 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  SCCACHE_GHA_ENABLED: true
-  RUSTC_WRAPPER: "sccache"
+  RUSTC_WRAPPER: sccache
+  SCCACHE_CACHE_SIZE: 5G
+  CARGO_INCREMENTAL: "0"
 
 concurrency:
   group: rust-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  rustfmt:
-    name: Check Rust format
+  warmup-nix-linux:
+    name: Warmup Nix (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Warm devshell
+        run: nix develop --command echo "devshell warmed"
+
+  rustfmt:
+    name: Check Rust format
+    runs-on: ubuntu-latest
+    needs:
+      - warmup-nix-linux
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+
+      - name: Restore Nix store cache
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
 
       - name: Show rustfmt version
         run: |
@@ -52,41 +78,47 @@ jobs:
         run: |
           nix develop --command cargo fmt --all --verbose --check
 
-  clippy:
-    name: Clippy (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  clippy-linux:
+    name: Clippy (ubuntu-latest)
+    runs-on: ubuntu-latest
     needs:
+      - warmup-nix-linux
       - rustfmt
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-          - os: macos-15
     steps:
       - uses: actions/checkout@v7
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore Nix store cache
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
 
-      - name: Pre Cache
-        run: |
-          rm -rf ~/.cargo/registry/index/ ~/.cargo/registry/cache/ ~/.cargo/git/db/ ./target/
-
-      - name: Cache
+      - name: Cache cargo
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ./target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure sccache
+        run: |
+          echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+
+      - name: Cache sccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-sccache-
 
       - name: Show cargo clippy version
         run: |
@@ -96,11 +128,70 @@ jobs:
         run: |
           nix develop --command cargo clippy-all
 
+      - name: Show sccache stats
+        if: always()
+        run: |
+          nix develop --command sccache --show-stats || true
+
+  clippy-macos:
+    name: Clippy (macos-15)
+    runs-on: macos-15
+    needs:
+      - rustfmt
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
+
+      - name: Configure sccache
+        run: |
+          echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+
+      - name: Cache sccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-sccache-
+
+      - name: Show cargo clippy version
+        run: |
+          nix develop --command cargo clippy --version
+
+      - name: Run cargo clippy
+        run: |
+          nix develop --command cargo clippy-all
+
+      - name: Show sccache stats
+        if: always()
+        run: |
+          nix develop --command sccache --show-stats || true
+
   test:
     name: Test
     runs-on: ubuntu-latest
     needs:
-      - clippy
+      - warmup-nix-linux
+      - clippy-linux
 
     env:
       NEXTEST_RETRIES: 5
@@ -113,26 +204,37 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore Nix store cache
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
 
-      - name: Pre Cache
-        run: |
-          rm -rf ~/.cargo/registry/index/ ~/.cargo/registry/cache/ ~/.cargo/git/db/ ./target/
-
-      - name: Cache
+      - name: Cache cargo
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ./target/
-          key: ${{ runner.os }}-cargo-${{ matrix.mode }}-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure sccache
+        run: |
+          echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+
+      - name: Cache sccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-sccache-
 
       - name: Show cargo-nextest version
         run: |
@@ -142,11 +244,16 @@ jobs:
         run: |
           nix develop --command cargo nextest-all ${{ matrix.mode == 'release' && '--release' || '' }}
 
+      - name: Show sccache stats
+        if: always()
+        run: |
+          nix develop --command sccache --show-stats || true
+
   test-macos:
     name: Test (macOS)
     runs-on: macos-15
     needs:
-      - clippy
+      - clippy-macos
 
     env:
       NEXTEST_RETRIES: 5
@@ -154,23 +261,37 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - name: Enable Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore Nix store cache
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
 
-      - name: Cache
+      - name: Cache cargo
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ./target/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure sccache
+        run: |
+          echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+
+      - name: Cache sccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-sccache-
 
       - name: Show cargo-nextest version
         run: |
@@ -184,11 +305,17 @@ jobs:
         run: |
           nix develop --command cargo test --workspace --release --doc
 
+      - name: Show sccache stats
+        if: always()
+        run: |
+          nix develop --command sccache --show-stats || true
+
   doc:
     name: Doc
     runs-on: ubuntu-latest
     needs:
-      - clippy
+      - warmup-nix-linux
+      - clippy-linux
 
     steps:
       - uses: actions/checkout@v7
@@ -196,27 +323,43 @@ jobs:
           submodules: "true"
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
+        uses: cachix/install-nix-action@v32
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Restore Nix store cache
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
 
-      - name: Pre Cache
-        run: |
-          rm -rf ~/.cargo/registry/index/ ~/.cargo/registry/cache/ ~/.cargo/git/db/ ./target/
-
-      - name: Cache
+      - name: Cache cargo
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ./target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure sccache
+        run: |
+          echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+
+      - name: Cache sccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-${{ hashFiles('rust-toolchain.toml', 'flake.lock', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-sccache-
 
       - name: Run cargo doc
         run: |
           nix develop --command cargo doc-all
+
+      - name: Show sccache stats
+        if: always()
+        run: |
+          nix develop --command sccache --show-stats || true

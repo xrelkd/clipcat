@@ -13,20 +13,20 @@ pub enum Error {
     #[snafu(display("Error occurs while creating Unix domain socket listener on `{}`, error: {source}", socket_path.display()))]
     CreateUnixListener { socket_path: PathBuf, source: std::io::Error, backtrace: Backtrace },
 
-    #[snafu(display("Could not create clipboard backend, error: {source}"))]
-    CreateClipboardBackend { source: crate::backend::Error },
+    #[snafu(display("Could not create platform clipboard, error: {source}"))]
+    CreatePlatformClipboard { source: crate::platform_clipboard::Error },
 
-    #[snafu(display("Could not create HistoryManager, error: {source}"))]
-    CreateHistoryManager { source: crate::history::Error },
+    #[snafu(display("Could not create HistoryRepository, error: {source}"))]
+    CreateHistoryRepository { source: crate::persistence::Error },
 
     #[snafu(display("Could not create file watcher, error: {source}"))]
     CreateFileWatcher { source: notify::Error },
 
-    #[snafu(display("Could not load HistoryManager, error: {source}"))]
-    LoadHistoryManager { source: crate::history::Error },
+    #[snafu(display("Could not load HistoryRepository, error: {source}"))]
+    LoadHistoryRepository { source: crate::persistence::Error },
 
-    #[snafu(display("Could not clear HistoryManager, error: {source}"))]
-    ClearHistoryManager { source: crate::history::Error },
+    #[snafu(display("Could not clear HistoryRepository, error: {source}"))]
+    ClearHistoryRepository { source: crate::persistence::Error },
 
     #[snafu(display("Could not serve ClipboardWatcherWorker, error: {source}"))]
     ServeClipboardWatcherWorker { source: crate::watcher::Error },

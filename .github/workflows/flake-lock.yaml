@@ -18,8 +18,6 @@ jobs:
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v23
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
-
       - name: Update flake.lock
         uses: DeterminateSystems/update-flake-lock@v29
         with:

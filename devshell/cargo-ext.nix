@@ -4,12 +4,20 @@
   lib,
   stdenv,
   writeShellScriptBin,
+  clipboard-test-run ? null,
 }:
 
 let
   CARGO_ARGUMENTS = lib.strings.concatMapStrings (x: x + " ") cargoArgs;
   UNIT_TEST_ARGUMENTS = lib.strings.concatMapStrings (x: x + " ") unitTestArgs;
-  test-wrapper = lib.optionalString stdenv.hostPlatform.isLinux "xvfb-run --auto-servernum ";
+  test-wrapper =
+    if stdenv.hostPlatform.isLinux then
+      if clipboard-test-run != null then
+        "${clipboard-test-run}/bin/clipboard-test-run "
+      else
+        "xvfb-run --auto-servernum "
+    else
+      "";
 in
 {
   cargo-build-all = writeShellScriptBin "cargo-build-all" ''

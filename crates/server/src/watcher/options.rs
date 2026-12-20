@@ -98,3 +98,79 @@ pub enum Error {
 impl From<regex::Error> for Error {
     fn from(error: regex::Error) -> Self { Self::ParseRegularExpressions { error } }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Options;
+
+    #[test]
+    fn default_values_are_expected() {
+        let opts = Options::default();
+        assert!(opts.enable_clipboard);
+        assert!(opts.enable_primary);
+        assert!(!opts.enable_secondary);
+        assert!(opts.capture_image);
+        assert_eq!(opts.filter_text_min_length, 1);
+        assert_eq!(opts.filter_text_max_length, 5 * (1 << 20));
+        assert_eq!(opts.filter_image_max_size, 5 * (1 << 20));
+        assert!(opts.denied_text_regex_patterns.is_empty());
+        assert!(opts.sensitive_mime_types.is_empty());
+    }
+
+    #[test]
+    fn clipboard_kinds_respects_enabled_flags() {
+        let opts = Options {
+            enable_clipboard: false,
+            enable_primary: true,
+            enable_secondary: true,
+            ..Options::default()
+        };
+        let kinds = opts.clipboard_kinds();
+        assert_eq!(
+            kinds,
+            vec![clipcat_base::ClipboardKind::Primary, clipcat_base::ClipboardKind::Secondary]
+        );
+    }
+
+    #[test]
+    fn get_enable_kinds_maps_clipboard_and_primary() {
+        let opts = Options {
+            enable_clipboard: true,
+            enable_primary: false,
+            enable_secondary: true,
+            ..Options::default()
+        };
+        let kinds = opts.get_enable_kinds();
+        assert!(kinds[usize::from(clipcat_base::ClipboardKind::Clipboard)]);
+        assert!(!kinds[usize::from(clipcat_base::ClipboardKind::Primary)]);
+        assert!(!kinds[usize::from(clipcat_base::ClipboardKind::Secondary)]);
+    }
+
+    #[test]
+    fn get_enable_kinds_all_false_when_both_primary_and_clipboard_disabled() {
+        let opts = Options {
+            enable_clipboard: false,
+            enable_primary: false,
+            enable_secondary: true,
+            ..Options::default()
+        };
+        let kinds = opts.get_enable_kinds();
+        assert!(kinds.iter().all(|enabled| !enabled));
+    }
+
+    #[test]
+    fn generate_clip_filter_rejects_invalid_regex() {
+        let mut opts = Options::default();
+        let _unused = opts.denied_text_regex_patterns.insert("(".to_owned());
+        let err = opts.generate_clip_filter().unwrap_err();
+        assert!(matches!(err, super::Error::ParseRegularExpressions { .. }));
+    }
+
+    #[test]
+    fn generate_clip_filter_accepts_valid_configuration() {
+        let mut opts = Options::default();
+        let _unused = opts.denied_text_regex_patterns.insert("^secret".to_owned());
+        let _unused = opts.sensitive_mime_types.insert("x-kde-passwordManagerHint".to_owned());
+        assert!(opts.generate_clip_filter().is_ok());
+    }
+}

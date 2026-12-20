@@ -1,52 +1,47 @@
 use clipcat_dbus_variant as dbus_variant;
 use zbus::interface;
 
-use crate::{ClipboardWatcherToggle, metrics, notification};
+use crate::{metrics, watcher::ClipboardWatcher};
 
-pub struct WatcherService<Notification> {
-    watcher_toggle: ClipboardWatcherToggle<Notification>,
+pub struct WatcherService {
+    watcher: ClipboardWatcher,
 }
 
-impl<Notification> WatcherService<Notification> {
+impl WatcherService {
     #[inline]
-    pub const fn new(watcher_toggle: ClipboardWatcherToggle<Notification>) -> Self {
-        Self { watcher_toggle }
-    }
+    pub const fn new(watcher: ClipboardWatcher) -> Self { Self { watcher } }
 }
 
 #[interface(name = "org.clipcat.clipcat.Watcher")]
-impl<Notification> WatcherService<Notification>
-where
-    Notification: notification::Notification + 'static,
-{
+impl WatcherService {
     fn enable(&self) -> dbus_variant::WatcherState {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        self.watcher_toggle.enable();
-        self.watcher_toggle.state().into()
+        self.watcher.enable();
+        self.watcher.state().into()
     }
 
     fn disable(&self) -> dbus_variant::WatcherState {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        self.watcher_toggle.disable();
-        self.watcher_toggle.state().into()
+        self.watcher.disable();
+        self.watcher.state().into()
     }
 
     fn toggle(&self) -> dbus_variant::WatcherState {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        self.watcher_toggle.toggle();
-        self.watcher_toggle.state().into()
+        self.watcher.toggle();
+        self.watcher.state().into()
     }
 
     fn get_state(&self) -> dbus_variant::WatcherState {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        self.watcher_toggle.state().into()
+        self.watcher.state().into()
     }
 }

@@ -6,7 +6,10 @@ mod metrics;
 mod snippet;
 mod watcher;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
@@ -35,6 +38,9 @@ pub struct Config {
 
     pub history_file_path: PathBuf,
 
+    #[serde(default = "Config::default_history_flush_interval_seconds")]
+    pub history_flush_interval_seconds: u64,
+
     pub log: clipcat_cli::config::LogConfig,
 
     #[serde(alias = "monitor")]
@@ -62,6 +68,7 @@ impl Default for Config {
             history_file_path: Self::default_history_file_path(),
             synchronize_selection_with_clipboard:
                 Self::default_synchronize_selection_with_clipboard(),
+            history_flush_interval_seconds: Self::default_history_flush_interval_seconds(),
             log: clipcat_cli::config::LogConfig::default(),
             watcher: WatcherConfig::default(),
             grpc: GrpcConfig::default(),
@@ -125,6 +132,9 @@ impl Config {
 
     #[inline]
     pub const fn default_max_history() -> usize { 50 }
+
+    #[inline]
+    pub const fn default_history_flush_interval_seconds() -> u64 { 30 }
 
     #[inline]
     pub fn default_pid_file_path() -> PathBuf {
@@ -196,6 +206,7 @@ impl From<Config> for clipcat_server::Config {
             clear_history_on_start,
             synchronize_selection_with_clipboard,
             history_file_path,
+            history_flush_interval_seconds,
             watcher,
             desktop_notification,
             dbus,
@@ -223,6 +234,7 @@ impl From<Config> for clipcat_server::Config {
         let metrics = clipcat_server::config::MetricsConfig::from(metrics);
         let snippets =
             snippets.into_iter().map(clipcat_server::config::SnippetConfig::from).collect();
+        let history_flush_interval = Duration::from_secs(history_flush_interval_seconds);
 
         Self {
             grpc_listen_address,
@@ -233,6 +245,7 @@ impl From<Config> for clipcat_server::Config {
             clear_history_on_start,
             synchronize_selection_with_clipboard,
             history_file_path,
+            history_flush_interval,
             watcher,
             dbus,
             desktop_notification,

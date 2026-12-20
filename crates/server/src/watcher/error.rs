@@ -4,7 +4,7 @@ use snafu::Snafu;
 #[snafu(visibility(pub))]
 pub enum Error {
     #[snafu(display("{error}"))]
-    Backend { error: crate::backend::Error },
+    PlatformClipboard { error: crate::platform_clipboard::Error },
 
     #[snafu(display("Could not send clipboard event"))]
     SendClipEntry,
@@ -13,6 +13,6 @@ pub enum Error {
     SubscriberClosed,
 }
 
-impl From<crate::backend::Error> for Error {
-    fn from(error: crate::backend::Error) -> Self { Self::Backend { error } }
+impl From<crate::platform_clipboard::Error> for Error {
+    fn from(error: crate::platform_clipboard::Error) -> Self { Self::PlatformClipboard { error } }
 }

@@ -13,7 +13,7 @@
     <a href="https://github.com/xrelkd/clipcat/blob/main/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/xrelkd/clipcat"></a>
 </p>
 
-**[Installation](#installation) | [Usage](#usage) | [Integration](#integration) | [Contributing](#contributing)**
+**[Installation](#installation) | [Usage](#usage) | [Command Line Interface](#command-line-interface) | [Integration](#integration) | [Contributing](#contributing)**
 
 <details>
 <summary>Table of contents</summary>
@@ -22,6 +22,7 @@
 - [Installation](#installation)
 - [Architecture](#architecture)
 - [Usage](#usage)
+- [Command Line Interface](#command-line-interface)
 - [Configuration](#configuration)
 - [Integration](#integration)
 - [Programs in this Repository](#programs-in-this-repository)
@@ -187,6 +188,619 @@ The following finders are supported by `clipcat-menu`:
 - [rofi](https://github.com/davatorium/rofi)
 - [dmenu](https://tools.suckless.org/dmenu/)
 - [fuzzel](https://codeberg.org/dnkl/fuzzel)
+
+## Command Line Interface
+
+Full `--help` output captured from the built binaries in this repository.
+
+<details>
+<summary><code>clipcatd --help</code></summary>
+
+```text
+$ clipcatd --help
+Clipcat Daemon
+
+Usage: clipcatd [OPTIONS] [COMMAND]
+
+Commands:
+  version         Print version information
+  completions     Output shell completion code for the specified shell (bash, zsh, fish)
+  default-config  Output default configuration
+  help            Print this message or the help of the given subcommand(s)
+
+Options:
+      --no-daemon
+          Do not run as daemon
+  -r, --replace
+          Try to replace existing daemon
+  -c, --config <CONFIG_FILE>
+          Specify a configuration file [env: CLIPCATD_CONFIG_FILE_PATH=]
+      --history-file <HISTORY_FILE_PATH>
+          Specify a history file [env: CLIPCATD_HISTORY_FILE_PATH=]
+      --grpc-host <GRPC_HOST>
+          Specify gRPC host address [env: CLIPCATD_GRPC_HOST=]
+      --grpc-port <GRPC_PORT>
+          Specify gRPC port number [env: CLIPCATD_GRPC_PORT=]
+      --grpc-socket-path <GRPC_SOCKET_PATH>
+          Specify gRPC local socket path [env: CLIPCATD_GRPC_SOCKET_PATH=]
+  -h, --help
+          Print help
+  -V, --version
+          Print version
+```
+
+</details>
+
+<details>
+<summary><code>clipcatctl --help</code></summary>
+
+```text
+$ clipcatctl --help
+Clipcat command line interface
+
+Usage: clipcatctl [OPTIONS] [COMMAND]
+
+Commands:
+  version            Print the client and server version information
+  completions        Output shell completion code for the specified shell (bash, zsh, fish)
+  default-config     Output default configuration
+  insert             Insert new clip into clipboard
+  load               Loads file into clipboard
+  save               Paste content of current clipboard into file
+  get                Print clip with <id>
+  list               Print history of clipboard
+  tail               Print most recent clipboard entries, oldest first; `-f` to follow
+  update             Update clip with <id>
+  edit               Edit clip with <id>
+  remove             Remove clips with [ids]
+  promote            Replace content of clipboard with clip with <id>
+  clear              Remove all clips in clipboard
+  length             Print length of clipboard history
+  enable-watcher     Enable clipboard watcher
+  disable-watcher    Disable clipboard watcher
+  toggle-watcher     Toggle clipboard watcher
+  get-watcher-state  Get clipboard watcher state
+  help               Print this message or the help of the given subcommand(s)
+
+Options:
+  -c, --config <CONFIG_FILE>
+          Specify a configuration file [env: CLIPCATCTL_CONFIG_FILE_PATH=]
+      --server-endpoint <SERVER_ENDPOINT>
+          Specify a server endpoint [env: CLIPCATCTL_SERVER_ENDPOINT=]
+      --log-level <LOG_LEVEL>
+          Specify a log level [env: CLIPCATCTL_LOG_LEVEL=]
+  -h, --help
+          Print help
+  -V, --version
+          Print version
+```
+
+</details>
+
+<details>
+<summary><code>clipcat-menu --help</code></summary>
+
+```text
+$ clipcat-menu --help
+Clipcat Menu
+
+Usage: clipcat-menu [OPTIONS] [COMMAND]
+
+Commands:
+  version         Print the client and server version information
+  completions     Output shell completion code for the specified shell (bash, zsh, fish)
+  default-config  Output default configuration
+  list-finder     Print available text finders
+  insert          Insert selected clip into clipboard
+  remove          Remove selected clip
+  edit            Edit selected clip
+  help            Print this message or the help of the given subcommand(s)
+
+Options:
+      --log-level <LOG_LEVEL>
+          Specify a log level [env: CLIPCAT_MENU_LOG_LEVEL=]
+  -c, --config <CONFIG_FILE>
+          Specify a configuration file [env: CLIPCAT_MENU_CONFIG_FILE_PATH=]
+  -f, --finder <FINDER>
+          Specify a finder [env: CLIPCAT_MENU_FINDER=]
+      --rofi-menu-length <rofi-menu-length>
+          Specify the menu length for Rofi [env: CLIPCAT_MENU_ROFI_MENU_LENGTH=]
+      --rofi-line-length <rofi-line-length>
+          Specify the length of a line showing on Rofi [env: CLIPCAT_MENU_ROFI_LINE_LENGTH=]
+      --rofi-extra-arguments <rofi-extra-arguments>
+          Extra arguments pass to Rofi, use ',' to separate arguments [env: CLIPCAT_MENU_ROFI_EXTRA_ARGUMENTS=]
+      --rofi-show-source-prefix <rofi-show-source-prefix>
+          Show source prefix (e.g. [P], [S], [C]) in Rofi menu [env: CLIPCAT_MENU_ROFI_SHOW_SOURCE_PREFIX=] [possible values: true, false]
+      --dmenu-menu-length <dmenu-menu-length>
+          Specify the menu length of dmenu [env: CLIPCAT_MENU_DMENU_MENU_LENGTH=]
+      --dmenu-line-length <dmenu-line-length>
+          Specify the length of a line showing on dmenu [env: CLIPCAT_MENU_DMENU_LINE_LENGTH=]
+      --dmenu-extra-arguments <dmenu-extra-arguments>
+          Extra arguments pass to dmenu, use ',' to separate arguments [env: CLIPCAT_MENU_DMENU_EXTRA_ARGUMENTS=]
+      --dmenu-show-source-prefix <dmenu-show-source-prefix>
+          Show source prefix (e.g. [P], [S], [C]) in dmenu [env: CLIPCAT_MENU_DMENU_SHOW_SOURCE_PREFIX=] [possible values: true, false]
+      --fuzzel-menu-length <fuzzel-menu-length>
+          Specify the length of a line showing on fuzzel [env: CLIPCAT_MENU_FUZZEL_LINE_LENGTH=]
+      --fuzzel-line-length <fuzzel-line-length>
+          Specify the length of a line showing on fuzzel [env: CLIPCAT_MENU_FUZZEL_LINE_LENGTH=]
+      --fuzzel-extra-arguments <fuzzel-extra-arguments>
+          Extra arguments pass to fuzzel, use ',' to separate arguments [env: CLIPCAT_MENU_FUZZEL_EXTRA_ARGUMENTS=]
+      --fuzzel-show-source-prefix <fuzzel-show-source-prefix>
+          Show source prefix (e.g. [P], [S], [C]) in fuzzel [env: CLIPCAT_MENU_FUZZEL_SHOW_SOURCE_PREFIX=] [possible values: true, false]
+      --custom-finder-program-path <custom-finder-program-path>
+          The program path of custom finder [env: CLIPCAT_MENU_CUSTOM_FINDER_PROGRAM_PATH=]
+      --custom-finder-arguments <custom-finder-arguments>
+          Arguments pass to custom finder, use ',' to separate arguments [env: CLIPCAT_MENU_CUSTOM_FINDER_ARGUMENTS=]
+  -h, --help
+          Print help
+  -V, --version
+          Print version
+```
+
+</details>
+
+<details>
+<summary><code>clipcat-notify --help</code></summary>
+
+```text
+$ clipcat-notify --help
+Clipcat Notification tool
+
+Usage: clipcat-notify [OPTIONS] [COMMAND]
+
+Commands:
+  version      Print version information
+  completions  Output shell completion code for the specified shell (bash, zsh, fish)
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --no-clipboard  Do not listen clipboard
+      --no-primary    Do not listen primary
+      --no-secondary  Do not listen secondary
+  -h, --help          Print help
+  -V, --version       Print version
+```
+
+</details>
+
+<details>
+<summary><code>clipcatd subcommands --help</code></summary>
+
+#### `clipcatd version --help`
+
+```text
+$ clipcatd version --help
+Print version information
+
+Usage: clipcatd version
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatd completions --help`
+
+```text
+$ clipcatd completions --help
+Output shell completion code for the specified shell (bash, zsh, fish)
+
+Usage: clipcatd completions <SHELL>
+
+Arguments:
+  <SHELL>  [possible values: bash, elvish, fish, powershell, zsh]
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatd default-config --help`
+
+```text
+$ clipcatd default-config --help
+Output default configuration
+
+Usage: clipcatd default-config
+
+Options:
+  -h, --help  Print help
+```
+
+</details>
+
+<details>
+<summary><code>clipcatctl subcommands --help</code></summary>
+
+#### `clipcatctl insert --help`
+
+```text
+$ clipcatctl insert --help
+Insert new clip into clipboard
+
+Usage: clipcatctl insert [OPTIONS] <DATA>
+
+Arguments:
+  <DATA>
+
+Options:
+  -k, --kinds <KINDS>  Specify which clipboard to insert ("clipboard", "primary", "secondary") [default: clipboard]
+  -h, --help           Print help
+```
+
+#### `clipcatctl load --help`
+
+```text
+$ clipcatctl load --help
+Loads file into clipboard
+
+Usage: clipcatctl load [OPTIONS]
+
+Options:
+  -k, --kinds <KINDS>     Specify which clipboard to insert ("clipboard", "primary", "secondary") [default: clipboard]
+  -m, --mime <MIME>       Specify the MIME type of the content [default: "text/plain; charset=utf-8"]
+  -f, --file <FILE_PATH>
+  -h, --help              Print help
+```
+
+#### `clipcatctl save --help`
+
+```text
+$ clipcatctl save --help
+Paste content of current clipboard into file
+
+Usage: clipcatctl save [OPTIONS]
+
+Options:
+  -k, --kind <KIND>       Specify which clipboard to extract ("clipboard", "primary", "secondary") [default: clipboard]
+  -f, --file <FILE_PATH>
+  -h, --help              Print help
+```
+
+#### `clipcatctl get --help`
+
+```text
+$ clipcatctl get --help
+Print clip with <id>
+
+Usage: clipcatctl get [ID]
+
+Arguments:
+  [ID]
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl list --help`
+
+```text
+$ clipcatctl list --help
+Print history of clipboard
+
+Usage: clipcatctl list [OPTIONS]
+
+Options:
+      --no-id
+  -h, --help   Print help
+```
+
+#### `clipcatctl tail --help`
+
+```text
+$ clipcatctl tail --help
+Print most recent clipboard entries, oldest first; `-f` to follow
+
+Usage: clipcatctl tail [OPTIONS]
+
+Options:
+      --no-id
+  -n, --lines <LINES>  Print the most recent N entries (oldest of those first) [default: 10]
+  -f, --follow         Follow new clipboard entries; reconnects on clipcatd restart
+  -h, --help           Print help
+```
+
+#### `clipcatctl update --help`
+
+```text
+$ clipcatctl update --help
+Update clip with <id>
+
+Usage: clipcatctl update <ID> <DATA>
+
+Arguments:
+  <ID>
+  <DATA>
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl edit --help`
+
+```text
+$ clipcatctl edit --help
+Edit clip with <id>
+
+Usage: clipcatctl edit --editor <EDITOR> <ID>
+
+Arguments:
+  <ID>
+
+Options:
+  -e, --editor <EDITOR>  [env: EDITOR=]
+  -h, --help             Print help
+```
+
+#### `clipcatctl remove --help`
+
+```text
+$ clipcatctl remove --help
+Remove clips with [ids]
+
+Usage: clipcatctl remove [IDS]...
+
+Arguments:
+  [IDS]...
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl promote --help`
+
+```text
+$ clipcatctl promote --help
+Replace content of clipboard with clip with <id>
+
+Usage: clipcatctl promote [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+  -k, --kinds <KINDS>  Specify which clipboard to insert ("clipboard", "primary", "secondary") [default: clipboard]
+  -h, --help           Print help
+```
+
+#### `clipcatctl clear --help`
+
+```text
+$ clipcatctl clear --help
+Remove all clips in clipboard
+
+Usage: clipcatctl clear
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl length --help`
+
+```text
+$ clipcatctl length --help
+Print length of clipboard history
+
+Usage: clipcatctl length
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl enable-watcher --help`
+
+```text
+$ clipcatctl enable-watcher --help
+Enable clipboard watcher
+
+Usage: clipcatctl enable-watcher
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl disable-watcher --help`
+
+```text
+$ clipcatctl disable-watcher --help
+Disable clipboard watcher
+
+Usage: clipcatctl disable-watcher
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl toggle-watcher --help`
+
+```text
+$ clipcatctl toggle-watcher --help
+Toggle clipboard watcher
+
+Usage: clipcatctl toggle-watcher
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl get-watcher-state --help`
+
+```text
+$ clipcatctl get-watcher-state --help
+Get clipboard watcher state
+
+Usage: clipcatctl get-watcher-state
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl version --help`
+
+```text
+$ clipcatctl version --help
+Print the client and server version information
+
+Usage: clipcatctl version [OPTIONS]
+
+Options:
+      --client  If true, shows client version only (no server required).
+  -h, --help    Print help
+```
+
+#### `clipcatctl completions --help`
+
+```text
+$ clipcatctl completions --help
+Output shell completion code for the specified shell (bash, zsh, fish)
+
+Usage: clipcatctl completions <SHELL>
+
+Arguments:
+  <SHELL>  [possible values: bash, elvish, fish, powershell, zsh]
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcatctl default-config --help`
+
+```text
+$ clipcatctl default-config --help
+Output default configuration
+
+Usage: clipcatctl default-config
+
+Options:
+  -h, --help  Print help
+```
+
+</details>
+
+<details>
+<summary><code>clipcat-menu subcommands --help</code></summary>
+
+#### `clipcat-menu version --help`
+
+```text
+$ clipcat-menu version --help
+Print the client and server version information
+
+Usage: clipcat-menu version [OPTIONS]
+
+Options:
+      --client  If true, shows client version only (no server required).
+  -h, --help    Print help
+```
+
+#### `clipcat-menu completions --help`
+
+```text
+$ clipcat-menu completions --help
+Output shell completion code for the specified shell (bash, zsh, fish)
+
+Usage: clipcat-menu completions <SHELL>
+
+Arguments:
+  <SHELL>  [possible values: bash, elvish, fish, powershell, zsh]
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcat-menu default-config --help`
+
+```text
+$ clipcat-menu default-config --help
+Output default configuration
+
+Usage: clipcat-menu default-config
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcat-menu list-finder --help`
+
+```text
+$ clipcat-menu list-finder --help
+Print available text finders
+
+Usage: clipcat-menu list-finder
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcat-menu insert --help`
+
+```text
+$ clipcat-menu insert --help
+Insert selected clip into clipboard
+
+Usage: clipcat-menu insert [OPTIONS]
+
+Options:
+  -k, --kinds <KINDS>  Specify which clipboard to insert ("clipboard", "primary", "secondary") [default: clipboard]
+  -h, --help           Print help
+```
+
+#### `clipcat-menu remove --help`
+
+```text
+$ clipcat-menu remove --help
+Remove selected clip
+
+Usage: clipcat-menu remove
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcat-menu edit --help`
+
+```text
+$ clipcat-menu edit --help
+Edit selected clip
+
+Usage: clipcat-menu edit --editor <EDITOR>
+
+Options:
+  -e, --editor <EDITOR>  Specify a external editor [env: EDITOR=]
+  -h, --help             Print help
+```
+
+</details>
+
+<details>
+<summary><code>clipcat-notify subcommands --help</code></summary>
+
+#### `clipcat-notify version --help`
+
+```text
+$ clipcat-notify version --help
+Print version information
+
+Usage: clipcat-notify version
+
+Options:
+  -h, --help  Print help
+```
+
+#### `clipcat-notify completions --help`
+
+```text
+$ clipcat-notify completions --help
+Output shell completion code for the specified shell (bash, zsh, fish)
+
+Usage: clipcat-notify completions <SHELL>
+
+Arguments:
+  <SHELL>  [possible values: bash, elvish, fish, powershell, zsh]
+
+Options:
+  -h, --help  Print help
+```
+
+</details>
 
 ## Configuration
 

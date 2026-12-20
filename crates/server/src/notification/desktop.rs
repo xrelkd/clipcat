@@ -1,5 +1,4 @@
 use std::{
-    fmt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -50,7 +49,7 @@ impl Notification {
     }
 }
 
-impl traits::Notification for Notification {
+impl traits::NotificationBackend for Notification {
     fn on_started(&self) { drop(self.event_sender.send(Event::DaemonStarted)); }
 
     fn on_image_fetched(&self, size: usize, width: usize, height: usize) {
@@ -67,23 +66,17 @@ impl traits::Notification for Notification {
 
     fn on_watcher_disabled(&self) { drop(self.event_sender.send(Event::WatcherDisabled)); }
 
-    fn on_x11_connected<C>(&self, clipboard_kind: ClipboardKind, connection_info: C)
-    where
-        C: fmt::Display,
-    {
+    fn on_x11_connected(&self, clipboard_kind: ClipboardKind, connection_info: &str) {
         drop(self.event_sender.send(Event::X11Connected {
             clipboard_kind,
-            connection_info: connection_info.to_string(),
+            connection_info: connection_info.to_owned(),
         }));
     }
 
-    fn on_wayland_connected<C>(&self, clipboard_kind: ClipboardKind, connection_info: C)
-    where
-        C: fmt::Display,
-    {
+    fn on_wayland_connected(&self, clipboard_kind: ClipboardKind, connection_info: &str) {
         drop(self.event_sender.send(Event::WaylandConnected {
             clipboard_kind,
-            connection_info: connection_info.to_string(),
+            connection_info: connection_info.to_owned(),
         }));
     }
 }
@@ -189,16 +182,24 @@ impl Worker {
 impl clipcat_clipboard::EventObserver for Notification {
     fn on_connected(
         &self,
-        backend_kind: clipcat_clipboard::ListenerKind,
+        listener_kind: clipcat_clipboard::ListenerKind,
         clipboard_kind: ClipboardKind,
         connection_info: &str,
     ) {
-        match backend_kind {
+        match listener_kind {
             clipcat_clipboard::ListenerKind::X11 => {
-                traits::Notification::on_x11_connected(self, clipboard_kind, connection_info);
+                traits::NotificationBackend::on_x11_connected(
+                    self,
+                    clipboard_kind,
+                    connection_info,
+                );
             }
             clipcat_clipboard::ListenerKind::Wayland => {
-                traits::Notification::on_wayland_connected(self, clipboard_kind, connection_info);
+                traits::NotificationBackend::on_wayland_connected(
+                    self,
+                    clipboard_kind,
+                    connection_info,
+                );
             }
         }
     }

@@ -1,10 +1,8 @@
-mod history;
+mod clips;
 mod interceptor;
-mod manager;
 mod system;
 mod watcher;
 
 pub use self::{
-    history::HistoryService, interceptor::Interceptor, manager::ManagerService,
-    system::SystemService, watcher::WatcherService,
+    clips::ClipsService, interceptor::Interceptor, system::SystemService, watcher::WatcherService,
 };

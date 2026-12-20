@@ -144,6 +144,19 @@ impl fmt::Display for ClearClipError {
 }
 
 #[derive(Debug)]
+pub enum FlushClipError {
+    Status { source: tonic::Status },
+}
+
+impl fmt::Display for FlushClipError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Status { source } => source.fmt(f),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub enum GetLengthError {
     Status { source: tonic::Status },
 }
@@ -242,19 +255,6 @@ pub enum GetSystemVersionError {
 }
 
 impl fmt::Display for GetSystemVersionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Status { source } => source.fmt(f),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum ClearHistoryError {
-    Status { source: tonic::Status },
-}
-
-impl fmt::Display for ClearHistoryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Status { source } => source.fmt(f),
