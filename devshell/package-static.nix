@@ -60,7 +60,7 @@ rustPlatform.buildRustPackage {
       ''
     else
       ''
-        for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-tray; do
+        for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui; do
           installShellCompletion --cmd $cmd \
             --bash <($out/bin/$cmd completions bash) \
             --fish <($out/bin/$cmd completions fish) \

@@ -6,7 +6,7 @@ pkgs.runCommand "clipcat-completions"
   }
 
   ''
-    for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-tray; do
+    for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui; do
       installShellCompletion --cmd $cmd \
         --bash <(${clipcat}/bin/$cmd completions bash) \
         --fish <(${clipcat}/bin/$cmd completions fish) \
