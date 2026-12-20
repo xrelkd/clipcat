@@ -316,19 +316,24 @@ impl PickerApp {
     }
 
     fn render_toolbar(&mut self, ui: &mut egui::Ui) {
+        let mut refresh_clicked = false;
         drop(ui.horizontal(|ui| {
             drop(ui.label("Search"));
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
-                    .id(egui::Id::new("search_box"))
-                    .hint_text("Type to filter clips... (Ctrl+F)")
-                    .desired_width((ui.available_width() - 96.0).max(120.0)),
-            );
-            drop(response);
-            if ui.button("Refresh (Ctrl+R)").clicked() {
-                self.refresh();
-            }
+            drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                refresh_clicked = ui.button("Refresh (Ctrl+R)").clicked();
+                drop(
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.filter)
+                            .id(egui::Id::new("search_box"))
+                            .hint_text("Type to filter clips... (Ctrl+F)")
+                            .desired_width(ui.available_width()),
+                    ),
+                );
+            }));
         }));
+        if refresh_clicked {
+            self.refresh();
+        }
         ui.add_space(6.0);
         drop(ui.separator());
         ui.add_space(6.0);
