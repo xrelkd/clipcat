@@ -14,8 +14,58 @@ use crate::{
     },
 };
 
+#[derive(Clone, Debug)]
+pub enum ClipEvent {
+    Inserted { metadata: ClipEntryMetadata },
+    Removed { id: u64 },
+    BatchRemoved { ids: Vec<u64> },
+    Cleared,
+    Marked { id: u64, kind: ClipboardKind },
+    Replaced { old_id: u64, new_metadata: ClipEntryMetadata },
+}
+
 pub type SubscribeStream =
-    Pin<Box<dyn Stream<Item = Result<ClipEntryMetadata, SubscribeClipError>> + Send>>;
+    Pin<Box<dyn Stream<Item = Result<ClipEvent, SubscribeClipError>> + Send>>;
+
+fn subscribe_event_from_proto(
+    kind: proto::subscribe_event::Kind,
+) -> Result<ClipEvent, SubscribeClipError> {
+    match kind {
+        proto::subscribe_event::Kind::Inserted(proto::ClipInserted {
+            metadata: Some(metadata),
+        }) => Ok(ClipEvent::Inserted { metadata: ClipEntryMetadata::from(metadata) }),
+        proto::subscribe_event::Kind::Inserted(proto::ClipInserted { metadata: None }) => {
+            Err(SubscribeClipError::Status {
+                source: tonic::Status::data_loss("ClipInserted missing metadata"),
+            })
+        }
+        proto::subscribe_event::Kind::Removed(proto::ClipRemoved { id }) => {
+            Ok(ClipEvent::Removed { id })
+        }
+        proto::subscribe_event::Kind::BatchRemoved(proto::ClipBatchRemoved { ids }) => {
+            Ok(ClipEvent::BatchRemoved { ids })
+        }
+        proto::subscribe_event::Kind::Cleared(proto::ClipboardCleared {}) => Ok(ClipEvent::Cleared),
+        proto::subscribe_event::Kind::Marked(proto::ClipMarked { id, kind }) => {
+            let kind = proto::ClipboardKind::try_from(kind)
+                .unwrap_or(proto::ClipboardKind::Clipboard)
+                .into();
+            Ok(ClipEvent::Marked { id, kind })
+        }
+        proto::subscribe_event::Kind::Replaced(proto::ClipReplaced {
+            old_id,
+            new_metadata: Some(new_metadata),
+        }) => {
+            Ok(ClipEvent::Replaced { old_id, new_metadata: ClipEntryMetadata::from(new_metadata) })
+        }
+        proto::subscribe_event::Kind::Replaced(proto::ClipReplaced {
+            old_id: _,
+            new_metadata: None,
+        }) => Err(SubscribeClipError::Status {
+            source: tonic::Status::data_loss("ClipReplaced missing new_metadata"),
+        }),
+    }
+}
 
 pub trait Clips {
     async fn get(&self, id: u64) -> Result<ClipEntry, GetClipError>;
@@ -187,9 +237,9 @@ impl Clips for Client {
                 .map_err(|source| SubscribeClipError::Status { source })?
                 .into_inner();
         let mapped = stream.map(|item| match item {
-            Ok(proto::SubscribeEvent { metadata: Some(m) }) => Ok(ClipEntryMetadata::from(m)),
-            Ok(proto::SubscribeEvent { metadata: None }) => Err(SubscribeClipError::Status {
-                source: tonic::Status::data_loss("SubscribeEvent missing metadata"),
+            Ok(proto::SubscribeEvent { kind: Some(kind) }) => subscribe_event_from_proto(kind),
+            Ok(proto::SubscribeEvent { kind: None }) => Err(SubscribeClipError::Status {
+                source: tonic::Status::data_loss("SubscribeEvent missing kind"),
             }),
             Err(source) => Err(SubscribeClipError::Status { source }),
         });
