@@ -357,11 +357,21 @@ impl PickerApp {
                             let width = ui.available_width().max(40.0);
                             let text =
                                 egui::RichText::new(label_text).color(ui.visuals().text_color());
+                            let button = egui::Button::new(text)
+                                .wrap_mode(egui::TextWrapMode::Truncate)
+                                .min_size(egui::vec2(width, 34.0))
+                                .fill(if selected {
+                                    ui.visuals().selection.bg_fill
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                })
+                                .stroke(if selected {
+                                    ui.visuals().selection.stroke
+                                } else {
+                                    egui::Stroke::NONE
+                                });
                             clicked = ui
-                                .add_sized(
-                                    [width, 34.0],
-                                    egui::SelectableLabel::new(selected, text),
-                                )
+                                .add_sized([width, 34.0], button)
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked();
                         }));
@@ -517,8 +527,8 @@ impl eframe::App for PickerApp {
 
                     let total_width = ui.available_width().max(1.0);
                     let gap = 12.0;
-                    let left_width = 360.0_f32.min((total_width - gap - 260.0).max(220.0));
-                    let right_width = (total_width - left_width - gap).max(220.0);
+                    let left_width = (total_width * 0.42).clamp(300.0, 420.0);
+                    let right_width = (total_width - left_width - gap).max(260.0);
                     let body_height = ui.available_height().max(120.0);
 
                     drop(ui.horizontal(|ui| {
