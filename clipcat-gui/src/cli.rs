@@ -9,6 +9,9 @@ use crate::{
     picker, shadow,
 };
 
+pub const TRAY_SUBCOMMAND: &str = "tray";
+pub const PICKER_SUBCOMMAND: &str = "picker";
+
 #[derive(Parser)]
 #[command(
     name = clipcat_base::GUI_PROGRAM_NAME,
@@ -34,8 +37,6 @@ pub struct Cli {
     log_level: Option<tracing::Level>,
 }
 
-pub const PICKER_SUBCOMMAND: &str = "picker";
-
 #[derive(Subcommand)]
 enum Commands {
     #[clap(about = "Print version information")]
@@ -49,6 +50,9 @@ enum Commands {
 
     #[clap(about = "Output default configuration")]
     DefaultConfig,
+
+    #[clap(name = TRAY_SUBCOMMAND, alias = "systray", about = "Run system tray (default)")]
+    Tray,
 
     #[clap(name = PICKER_SUBCOMMAND, about = "Open clipboard picker window")]
     Picker,
@@ -94,12 +98,12 @@ impl Cli {
                 config.log.registry();
                 return picker::run(config);
             }
-            None => {}
+            Some(Commands::Tray) | None => {}
         }
 
         let config = load_config(config_file, log_level);
         config.log.registry();
-        crate::runtime::run(config)
+        crate::tray::run(config)
     }
 }
 

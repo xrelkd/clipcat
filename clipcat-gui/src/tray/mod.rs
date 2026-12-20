@@ -1,14 +1,16 @@
+mod event;
+mod menu;
+
 use std::time::Duration;
 
 use snafu::ResultExt;
 use tokio::{runtime::Runtime, sync::mpsc as tokio_mpsc};
 
+use self::{event::Event, menu::ClipcatTray};
 use crate::{
     backend::ClipboardBackend,
     config::Config,
     error::{self, Error},
-    event::Event,
-    tray::ClipcatTray,
 };
 
 pub fn run(config: Config) -> Result<(), Error> {
@@ -73,7 +75,7 @@ async fn run_backend(
             Event::OpenPicker => {
                 spawn_picker_process();
             }
-            Event::QuitTray => {
+            Event::Quit => {
                 tracing::info!("Quit requested from tray menu");
                 handle.shutdown();
                 break;
@@ -105,7 +107,9 @@ fn spawn_subscription_producer(config: Config, event_tx: tokio_mpsc::UnboundedSe
         let max_backoff = Duration::from_secs(5);
         loop {
             match subscribe_once(&config, &event_tx).await {
-                Ok(()) => return,
+                Ok(()) => {
+                    return;
+                }
                 Err(err) => {
                     tracing::warn!("Clipboard subscription disconnected: {err}");
                     if event_tx.send(Event::SubscriptionDisconnected).is_err() {

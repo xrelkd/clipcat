@@ -2,7 +2,7 @@ use clipcat_base::ClipEntryMetadata;
 use ksni::menu::{MenuItem, StandardItem};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::event::Event;
+use crate::tray::event::Event;
 
 /// System tray state and menu rendering for `clipcat-gui`.
 pub struct ClipcatTray {
@@ -63,7 +63,7 @@ impl ksni::Tray for ClipcatTray {
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("Exit"),
             activate: Box::new(|tray: &mut Self| {
-                drop(tray.event_tx.send(Event::QuitTray));
+                drop(tray.event_tx.send(Event::Quit));
             }),
             ..StandardItem::default()
         }));

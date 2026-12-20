@@ -7,11 +7,7 @@ mod config;
 #[cfg(target_os = "linux")]
 mod error;
 #[cfg(target_os = "linux")]
-mod event;
-#[cfg(target_os = "linux")]
 mod picker;
-#[cfg(target_os = "linux")]
-mod runtime;
 #[cfg(target_os = "linux")]
 mod tray;
 

@@ -11,7 +11,7 @@ pub enum Event {
     OpenPicker,
 
     /// Exit requested by the tray menu.
-    QuitTray,
+    Quit,
 
     /// Shutdown signal received.
     Shutdown,

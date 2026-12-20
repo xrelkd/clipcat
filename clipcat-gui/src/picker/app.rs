@@ -3,46 +3,15 @@ use std::collections::HashMap;
 use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use eframe::egui;
 
-use crate::{
+use crate::picker::{
     backend::PickerBackend,
-    config::Config,
-    error::Error,
-    picker::{
-        fonts,
-        preview::{Preview, PreviewImage, render_image_preview},
-        save_dialog,
-    },
+    fonts,
+    preview::{Preview, PreviewImage, render_image_preview},
+    save_dialog,
 };
 
-/// Runs the native picker window.
-///
-/// # Errors
-///
-/// Returns an error if the picker backend or native UI cannot be created.
-pub fn run(config: Config) -> Result<(), Error> {
-    let mut backend = PickerBackend::new(config)?;
-    let clips = backend.list_clips();
-
-    let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_app_id("clipcat-gui-picker")
-            .with_title("Clipcat Picker")
-            .with_inner_size([900.0, 560.0])
-            .with_min_inner_size([680.0, 420.0])
-            .with_visible(true),
-        ..eframe::NativeOptions::default()
-    };
-
-    eframe::run_native(
-        "clipcat-gui-picker",
-        native_options,
-        Box::new(move |cc| Ok(Box::new(PickerApp::new(cc, backend, clips)))),
-    )
-    .map_err(|err| Error::BuildUi { error: err.to_string() })
-}
-
 /// Native picker window state.
-struct PickerApp {
+pub(super) struct PickerApp {
     backend: PickerBackend,
     clips: Vec<ClipEntryMetadata>,
     filter: String,
@@ -55,7 +24,7 @@ struct PickerApp {
 
 impl PickerApp {
     /// Creates a new picker application.
-    fn new(
+    pub(super) fn new(
         cc: &eframe::CreationContext<'_>,
         backend: PickerBackend,
         clips: Vec<ClipEntryMetadata>,
