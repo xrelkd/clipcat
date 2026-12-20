@@ -19,6 +19,12 @@ rustPlatform.buildRustPackage {
     lockFile = ../Cargo.lock;
   };
 
+  cargoBuildFlags = [
+    "--workspace"
+    "--exclude"
+    "clipcat-tray"
+  ];
+
   nativeBuildInputs = [
     pkg-config
     installShellFiles
