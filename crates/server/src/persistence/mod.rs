@@ -139,3 +139,57 @@ enum Event {
         reply_sender: oneshot::Sender<Result<(), Error>>,
     },
 }
+
+#[cfg(test)]
+mod tests {
+    use clipcat_base::{ClipEntry, ClipboardKind};
+
+    use super::Persistence;
+
+    fn make_text(text: &str) -> ClipEntry { ClipEntry::from_string(text, ClipboardKind::Clipboard) }
+
+    #[tokio::test]
+    async fn put_and_load_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let persistence = Persistence::new(dir.path()).await.unwrap();
+        let clip = make_text("persisted");
+        persistence.put(&clip).await.unwrap();
+
+        let loaded = persistence.load().await.unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].as_utf8_string(), "persisted");
+    }
+
+    #[tokio::test]
+    async fn remove_and_clear_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let persistence = Persistence::new(dir.path()).await.unwrap();
+        let clip_a = make_text("a");
+        let clip_b = make_text("b");
+        let id_a = clip_a.id();
+        persistence.put(&clip_a).await.unwrap();
+        persistence.put(&clip_b).await.unwrap();
+
+        persistence.remove(id_a).await.unwrap();
+        let loaded = persistence.load().await.unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].as_utf8_string(), "b");
+
+        persistence.clear().await.unwrap();
+        let loaded = persistence.load().await.unwrap();
+        assert_eq!(loaded, Vec::<ClipEntry>::new());
+    }
+
+    #[tokio::test]
+    async fn save_and_shrink_to_persists_subset() {
+        let dir = tempfile::tempdir().unwrap();
+        let persistence = Persistence::new(dir.path()).await.unwrap();
+        let clips = [make_text("1"), make_text("2"), make_text("3")];
+        let keep = clips[1..].to_vec();
+        persistence.save_and_shrink_to(&keep, 1).await.unwrap();
+
+        let loaded = persistence.load().await.unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].as_utf8_string(), "2");
+    }
+}
