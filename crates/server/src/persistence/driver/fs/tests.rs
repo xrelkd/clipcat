@@ -1,0 +1,187 @@
+use std::io::Write;
+
+use clipcat_base::{ClipEntry, ClipboardKind};
+
+use super::{FileSystemDriver, image_dir_path, image_file_path_from_digest, model};
+use crate::persistence::driver::Driver;
+
+fn make_text(text: &str) -> ClipEntry { ClipEntry::from_string(text, ClipboardKind::Clipboard) }
+
+fn make_image(rgba: [u8; 4]) -> ClipEntry {
+    let image = clipcat_base::ClipboardContent::Image {
+        width: 1,
+        height: 1,
+        bytes: bytes::Bytes::copy_from_slice(&rgba),
+    };
+    ClipEntry::from_clipboard_content(
+        image,
+        ClipboardKind::Clipboard,
+        Some(time::OffsetDateTime::now_utc()),
+    )
+}
+
+#[tokio::test]
+async fn put_and_load_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+    driver.put(&make_text("hello-v3")).await.unwrap();
+
+    let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
+    let loaded = driver2.load().await.unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].as_utf8_string(), "hello-v3");
+}
+
+#[tokio::test]
+async fn load_replays_append_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+    driver.put(&make_text("one")).await.unwrap();
+    driver.put(&make_text("two")).await.unwrap();
+
+    let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
+    let loaded = driver2.load().await.unwrap();
+    assert_eq!(loaded.len(), 2);
+    assert!(loaded.iter().any(|c| c.as_utf8_string() == "one"));
+    assert!(loaded.iter().any(|c| c.as_utf8_string() == "two"));
+}
+
+#[tokio::test]
+async fn save_and_shrink_to_compacts_log_and_keeps_recent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+    for i in 0..5 {
+        driver.put(&make_text(&format!("clip-{i}"))).await.unwrap();
+    }
+
+    let mut clips = driver.load().await.unwrap();
+    clips.sort_unstable();
+    driver.save_and_shrink_to(&clips, 2).await.unwrap();
+
+    let loaded = driver.load().await.unwrap();
+    assert_eq!(loaded.len(), 2);
+    let log_meta = std::fs::metadata(dir.path().join("history.log")).unwrap();
+    assert_eq!(log_meta.len(), 0);
+    let snapshot_meta = std::fs::metadata(dir.path().join("snapshot.bin")).unwrap();
+    assert!(snapshot_meta.len() > 0);
+}
+
+#[tokio::test]
+async fn clear_compacts_and_removes_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+    driver.put(&make_text("a")).await.unwrap();
+    driver.clear().await.unwrap();
+    let loaded = driver.load().await.unwrap();
+    assert_eq!(loaded.len(), 0);
+    let log_meta = std::fs::metadata(dir.path().join("history.log")).unwrap();
+    assert_eq!(log_meta.len(), 0);
+}
+
+#[tokio::test]
+async fn shrink_to_truncates_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+    for i in 0..4 {
+        driver.put(&make_text(&format!("s-{i}"))).await.unwrap();
+    }
+    driver.shrink_to(1).await.unwrap();
+    let loaded = driver.load().await.unwrap();
+    assert_eq!(loaded.len(), 1);
+}
+
+#[tokio::test]
+async fn save_rewrites_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+    let clips = vec![make_text("x"), make_text("y")];
+    driver.save(&clips).await.unwrap();
+    let loaded = driver.load().await.unwrap();
+    assert_eq!(loaded.len(), 2);
+    let log_meta = std::fs::metadata(dir.path().join("history.log")).unwrap();
+    assert_eq!(log_meta.len(), 0);
+}
+
+#[tokio::test]
+async fn image_put_gc_on_compaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+    let img1 = make_image([255_u8, 0, 0, 255]);
+    let img2 = make_image([0_u8, 255, 0, 255]);
+    driver.put(&img1).await.unwrap();
+    driver.put(&img2).await.unwrap();
+
+    let p1 = image_file_path_from_digest(image_dir_path(dir.path()), img1.sha256_digest());
+    let p2 = image_file_path_from_digest(image_dir_path(dir.path()), img2.sha256_digest());
+    assert!(p1.exists());
+    assert!(p2.exists());
+
+    driver.save_and_shrink_to(std::slice::from_ref(&img2), 10).await.unwrap();
+    assert!(!p1.exists());
+    assert!(p2.exists());
+}
+
+#[tokio::test]
+async fn migrate_v1_legacy_files_to_v3_via_driver() {
+    let dir = tempfile::tempdir().unwrap();
+    let file_path = dir.path();
+    tokio::fs::create_dir_all(file_path).await.unwrap();
+
+    let text_clip = make_text("v1-a");
+    let image_clip = make_image([255_u8, 0, 0, 255]);
+    let clips = vec![text_clip, image_clip.clone()];
+
+    let header = model::v1::FileHeader {
+        schema: model::v1::FileHeader::SCHEMA_VERSION,
+        last_update: time::OffsetDateTime::now_utc(),
+    };
+    std::fs::write(file_path.join("header.json"), serde_json::to_vec_pretty(&header).unwrap())
+        .unwrap();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(file_path.join("clips"))
+        .unwrap();
+    for clip in &clips {
+        let v = model::v1::ClipboardValue::from(clip.clone());
+        bincode::serialize_into(&mut f, &v).unwrap();
+    }
+    f.flush().unwrap();
+
+    let mut driver = FileSystemDriver::new(file_path).await.unwrap();
+    let loaded = driver.load().await.unwrap();
+    assert_eq!(loaded.len(), 2);
+    assert!(loaded.iter().any(|c| c.as_utf8_string() == "v1-a"));
+    assert!(loaded.iter().any(|c| c.mime().type_() == mime::IMAGE));
+    assert!(file_path.join("manifest.json").exists());
+    assert!(file_path.join("snapshot.bin").exists());
+    assert!(!file_path.join("header.json").exists());
+    assert!(!file_path.join("clips").exists());
+    assert!(
+        image_file_path_from_digest(image_dir_path(file_path), image_clip.sha256_digest()).exists()
+    );
+}
+
+#[tokio::test]
+async fn load_tolerates_corrupted_log_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+    driver.put(&make_text("good-1")).await.unwrap();
+    driver.put(&make_text("good-2")).await.unwrap();
+    drop(driver);
+
+    {
+        use std::io::Write;
+        let mut log =
+            std::fs::OpenOptions::new().append(true).open(dir.path().join("history.log")).unwrap();
+        log.write_all(&[0xff, 0x00, 0x12]).unwrap();
+    }
+
+    let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
+    let loaded = driver2.load().await.unwrap();
+    assert_eq!(loaded.len(), 2);
+    assert!(loaded.iter().any(|c| c.as_utf8_string() == "good-1"));
+    assert!(loaded.iter().any(|c| c.as_utf8_string() == "good-2"));
+    assert!(dir.path().join("history.log").exists());
+}

@@ -1,12 +1,11 @@
 mod fs;
 
-use async_trait::async_trait;
 use clipcat_base::ClipEntry;
 
 pub use self::fs::FileSystemDriver;
 use crate::persistence::Error;
 
-#[async_trait]
+#[async_trait::async_trait]
 pub trait Driver: Send + Sync {
     async fn load(&mut self) -> Result<Vec<ClipEntry>, Error>;
 
@@ -15,6 +14,8 @@ pub trait Driver: Send + Sync {
     async fn clear(&mut self) -> Result<(), Error>;
 
     async fn put(&mut self, clip_entry: &ClipEntry) -> Result<(), Error>;
+
+    async fn remove(&mut self, id: u64) -> Result<(), Error>;
 
     async fn shrink_to(&mut self, min_capacity: usize) -> Result<(), Error>;
 

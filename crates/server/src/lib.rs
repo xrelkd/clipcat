@@ -89,26 +89,32 @@ pub async fn serve_with_shutdown(
     let (coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker) = {
         let ((snippets_watcher, snippet_event_receiver), snippets) =
             snippets::load_and_create_watcher(&snippets).await?;
+
+        let snippet_count = snippets.len();
+        if snippet_count > 0 {
+            tracing::info!("{snippet_count} snippet(s) loaded");
+        }
+
         tracing::info!("History file path: `{path}`", path = history_file_path.display());
-        let history_repository = Persistence::new(&history_file_path)
+        let history_persistence = Persistence::new(&history_file_path)
             .await
             .context(error::CreateHistoryRepositorySnafu)?;
 
         let history_clips = if clear_history_on_start {
             tracing::info!(
                 "Clearing history at `{path}`",
-                path = history_repository.path().await.display()
+                path = history_persistence.path().display()
             );
-            if let Err(err) = history_repository.clear().await {
+            if let Err(err) = history_persistence.clear().await {
                 tracing::error!("Failed to clear clipboard history, error: {err}");
             }
             Vec::new()
         } else {
             tracing::info!(
                 "Load history from `{path}`",
-                path = history_repository.path().await.display()
+                path = history_persistence.path().display()
             );
-            history_repository
+            history_persistence
                 .load()
                 .await
                 .map_err(|err| {
@@ -125,33 +131,33 @@ pub async fn serve_with_shutdown(
         if clip_count > 0 {
             tracing::info!("{clip_count} clip(s) loaded");
         }
-        let snippet_count = snippets.len();
-        if snippet_count > 0 {
-            tracing::info!("{snippet_count} snippet(s) loaded");
-        }
 
-        tracing::info!("Initialize MemoryStore with capacity {max_history}");
-        let clipboard_history_store =
-            MemoryStore::with_capacity(platform_clipboard.clone(), max_history, primary_threshold);
         let (clipboard_watcher, clipboard_watcher_worker) = ClipboardWatcher::new(
-            platform_clipboard,
+            platform_clipboard.clone(),
             watcher_opts.clone(),
             clip_filter,
             notification.clone(),
         );
-        let coordinator = Coordinator::new(
-            clipboard_history_store,
-            history_repository,
-            clipboard_watcher,
-            notification.clone(),
-            history_flush_interval,
-        );
+        let coordinator = {
+            tracing::info!("Initialize MemoryStore with capacity {max_history}");
+            let memory_store =
+                MemoryStore::with_capacity(platform_clipboard, max_history, primary_threshold);
+            let coordinator = Coordinator::new(
+                memory_store,
+                history_persistence,
+                clipboard_watcher,
+                notification.clone(),
+                history_flush_interval,
+            );
 
-        tracing::info!("Import {clip_count} clip(s) into MemoryStore");
-        coordinator.import(&history_clips).await;
+            tracing::info!("Import {clip_count} clip(s) into MemoryStore");
+            coordinator.import(&history_clips).await;
 
-        tracing::info!("Import {snippet_count} snippet(s) into MemoryStore");
-        coordinator.insert_snippets(&snippets).await;
+            tracing::info!("Import {snippet_count} snippet(s) into MemoryStore");
+            coordinator.insert_snippets(&snippets).await;
+
+            coordinator
+        };
 
         (coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker)
     };

@@ -11,6 +11,9 @@ pub enum Error {
     #[snafu(display("Could not join spawned task, error: {source}"))]
     JoinTask { source: tokio::task::JoinError },
 
+    #[snafu(display("Persistence task is closed"))]
+    TaskClosed,
+
     #[snafu(display("Failed to open file {}, error: {source}", file_path.display()))]
     OpenFile { source: std::io::Error, file_path: PathBuf },
 
@@ -35,9 +38,24 @@ pub enum Error {
     #[snafu(display("Failed to deserialize clip, error: {source}"))]
     DeseriailizeClip { source: bincode::Error },
 
+    #[snafu(display("Failed to encode record, error: {source}"))]
+    EncodeRecord { source: postcard::Error },
+
+    #[snafu(display("Failed to decode record, error: {source}"))]
+    DecodeRecord { source: postcard::Error },
+
     #[snafu(display("Failed to serialize history header, error: {source}"))]
     SeriailizeHistoryHeader { source: serde_json::Error },
 
     #[snafu(display("Failed to deserialize history header, error: {source}"))]
     DeseriailizeHistoryHeader { source: serde_json::Error },
+
+    #[snafu(display("Failed to serialize manifest, error: {source}"))]
+    SeriailizeManifest { source: serde_json::Error },
+
+    #[snafu(display("Failed to deserialize manifest, error: {source}"))]
+    DeseriailizeManifest { source: serde_json::Error },
+
+    #[snafu(display("History log is corrupted at offset {offset}"))]
+    CorruptedLog { offset: u64 },
 }
