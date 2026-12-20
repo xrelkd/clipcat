@@ -120,7 +120,7 @@ impl Cli {
 
         match commands {
             Some(Commands::Version { client }) if client => {
-                print_only_client_version();
+                print_only_client_version()?;
                 return Ok(());
             }
             Some(Commands::Completions { shell }) => {
@@ -131,11 +131,11 @@ impl Cli {
                 return Ok(());
             }
             Some(Commands::DefaultConfig) => {
-                let config_text =
-                    toml::to_string_pretty(&Config::default()).expect("Config is serializable");
+                let config_text = toml::to_string_pretty(&Config::default())
+                    .map_err(|err| Error::Operation { error: err.to_string() })?;
                 std::io::stdout()
                     .write_all(config_text.as_bytes())
-                    .expect("Failed to write to stdout");
+                    .context(error::WriteStdoutSnafu)?;
                 return Ok(());
             }
             Some(Commands::ListFinder) => {
@@ -176,7 +176,7 @@ impl Cli {
             let clips = client.list(config.preview_length).await?;
 
             match commands {
-                Some(Commands::Version { .. }) => print_version(&client).await,
+                Some(Commands::Version { .. }) => print_version(&client).await?,
                 Some(Commands::Insert { mut kinds }) => {
                     if kinds.is_empty() {
                         kinds.push(ClipboardKind::Clipboard);
@@ -270,17 +270,18 @@ async fn insert_clip(
     Ok(())
 }
 
-fn print_only_client_version() {
+fn print_only_client_version() -> Result<(), Error> {
     let client_version = Cli::command().get_version().unwrap_or_default().to_string();
     std::io::stdout()
         .write_all(Cli::command().render_long_version().as_bytes())
-        .expect("Failed to write to stdout");
+        .context(error::WriteStdoutSnafu)?;
     std::io::stdout()
         .write_all(format!("Client Version: {client_version}\n").as_bytes())
-        .expect("Failed to write to stdout");
+        .context(error::WriteStdoutSnafu)?;
+    Ok(())
 }
 
-async fn print_version(client: &Client) {
+async fn print_version(client: &Client) -> Result<(), Error> {
     let client_version = Cli::command().get_version().unwrap_or_default().to_string();
     let server_version = client
         .get_version()
@@ -290,8 +291,9 @@ async fn print_version(client: &Client) {
     let info = format!("Client Version: {client_version}\nServer Version: {server_version}\n");
     std::io::stdout()
         .write_all(Cli::command().render_long_version().as_bytes())
-        .expect("Failed to write to stdout");
-    std::io::stdout().write_all(info.as_bytes()).expect("Failed to write to stdout");
+        .context(error::WriteStdoutSnafu)?;
+    std::io::stdout().write_all(info.as_bytes()).context(error::WriteStdoutSnafu)?;
+    Ok(())
 }
 
 fn build_finder(

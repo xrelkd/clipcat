@@ -6,6 +6,9 @@ pub enum FinderError {
     #[snafu(display("Invalid finder: {finder}"))]
     InvalidFinder { finder: String },
 
+    #[snafu(display("Could not build builtin finder options: {message}"))]
+    BuildBuiltinFinderOptions { message: String },
+
     #[snafu(display("Could not spawn external program {program}, error: {source}"))]
     SpawnExternalProgram { program: String, source: std::io::Error },
 

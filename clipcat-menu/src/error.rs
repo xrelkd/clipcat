@@ -8,6 +8,9 @@ pub enum Error {
     #[snafu(display("Could not create tokio runtime, error: {source}"))]
     InitializeTokioRuntime { source: std::io::Error },
 
+    #[snafu(display("Could not write to stdout, error: {source}"))]
+    WriteStdout { source: std::io::Error },
+
     #[snafu(display("Could not call external editor, error: {source}"))]
     CallEditor { source: clipcat_external_editor::Error },
 

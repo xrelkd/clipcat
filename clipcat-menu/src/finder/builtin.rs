@@ -33,7 +33,9 @@ impl BuiltinFinder {
                 .height("100%".to_string())
                 .multi(multi)
                 .build()
-                .unwrap();
+                .map_err(|err| FinderError::BuildBuiltinFinderOptions {
+                    message: err.to_string(),
+                })?;
 
             let item_reader = SkimItemReader::default();
             let items = item_reader.of_bufread(Cursor::new(input));
@@ -43,10 +45,16 @@ impl BuiltinFinder {
                 .map(|out| out.selected_items)
                 .unwrap_or_default();
 
-            selected_items.iter().map(|item| item.text()).collect::<Vec<_>>().join(ENTRY_SEPARATOR)
+            Ok::<String, FinderError>(
+                selected_items
+                    .iter()
+                    .map(|item| item.text())
+                    .collect::<Vec<_>>()
+                    .join(ENTRY_SEPARATOR),
+            )
         })
         .await
-        .context(error::JoinTaskSnafu)?;
+        .context(error::JoinTaskSnafu)??;
 
         Ok(self.parse_output(output.as_bytes()))
     }
