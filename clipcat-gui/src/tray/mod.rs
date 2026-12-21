@@ -31,7 +31,6 @@ async fn run_backend(config: Config) {
         clips: Vec::new(),
         preview_length: config.daemon.preview_length,
         menu_length: config.menu_length,
-        icon_name: config.icon_name.clone(),
         event_tx: event_tx.clone(),
     };
 
