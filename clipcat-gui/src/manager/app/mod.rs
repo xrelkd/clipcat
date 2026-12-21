@@ -1,3 +1,7 @@
+mod actions;
+mod input;
+mod ui;
+
 use std::collections::HashMap;
 
 use clipcat_base::{ClipEntryMetadata, ClipboardWatcherState};
@@ -7,25 +11,10 @@ use tokio::sync::mpsc;
 
 use crate::{
     cli::ManagerPage,
-    config::SaveDialogBackend,
+    config::{FontConfig, SaveDialogBackend},
     daemon,
     manager::{fonts, icons::ActionIcons, preview::PreviewData},
 };
-
-pub(super) struct DaemonStatus {
-    pub(super) server_endpoint: String,
-    pub(super) config_file: String,
-    pub(super) daemon_version: Option<String>,
-    pub(super) watcher_state: Option<ClipboardWatcherState>,
-    pub(super) clip_count: Option<usize>,
-    pub(super) last_error: Option<String>,
-}
-
-pub(super) struct ManagerLaunch {
-    pub page: ManagerPage,
-    pub server_endpoint: String,
-    pub config_file: String,
-}
 
 /// Native manager window state.
 pub(super) struct ManagerApp {
@@ -46,6 +35,22 @@ pub(super) struct ManagerApp {
     pub(super) daemon_status: DaemonStatus,
 }
 
+pub(super) struct ManagerLaunch {
+    pub page: ManagerPage,
+    pub server_endpoint: String,
+    pub config_file: String,
+    pub font: FontConfig,
+}
+
+pub(super) struct DaemonStatus {
+    pub(super) server_endpoint: String,
+    pub(super) config_file: String,
+    pub(super) daemon_version: Option<String>,
+    pub(super) watcher_state: Option<ClipboardWatcherState>,
+    pub(super) clip_count: Option<usize>,
+    pub(super) last_error: Option<String>,
+}
+
 #[derive(Clone)]
 pub(super) struct EditState {
     pub(super) id: u64,
@@ -63,7 +68,7 @@ impl ManagerApp {
         subscription: mpsc::UnboundedReceiver<ClipEvent>,
         launch: ManagerLaunch,
     ) -> Self {
-        fonts::configure_fonts(&cc.egui_ctx);
+        fonts::configure_fonts(&cc.egui_ctx, &launch.font);
         fonts::configure_style(&cc.egui_ctx);
         let icons = ActionIcons::load(&cc.egui_ctx);
         let selected = clips.first().map(|clip| clip.id);
@@ -95,19 +100,16 @@ impl ManagerApp {
     }
 }
 
-mod actions;
-mod input;
-mod ui;
-
 impl eframe::App for ManagerApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.apply_subscription_events(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.apply_subscription_events(&ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
 
         if self.page == ManagerPage::Clips {
-            let _closed = self.update_clips_page(ctx);
+            let _closed = self.update_clips_page(ui);
         } else {
-            let _closed = self.update_secondary_page(ctx);
+            let _closed = self.update_secondary_page(ui);
         }
     }
 }

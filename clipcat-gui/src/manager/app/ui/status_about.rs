@@ -4,7 +4,8 @@ use super::super::ManagerApp;
 use crate::cli::ManagerPage;
 
 impl ManagerApp {
-    pub(in crate::manager::app) fn update_secondary_page(&mut self, ctx: &egui::Context) -> bool {
+    pub(in crate::manager::app) fn update_secondary_page(&mut self, ui: &mut egui::Ui) -> bool {
+        let ctx = ui.ctx().clone();
         let mut close = false;
         let mut force_close = false;
         let mut toggle_help = false;
@@ -43,7 +44,7 @@ impl ManagerApp {
         {
             self.refresh_daemon_status();
         }
-        let _panel = egui::CentralPanel::default().show(ctx, |ui| {
+        let _panel = egui::CentralPanel::default().show(ui, |ui| {
             let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 self.render_header(ui, self.clips.len());
                 self.render_tabs(ui);
@@ -54,7 +55,7 @@ impl ManagerApp {
                 }
             });
         });
-        self.render_help(ctx);
+        self.render_help(&ctx);
         false
     }
 

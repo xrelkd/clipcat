@@ -8,23 +8,39 @@ use eframe::egui;
 use tokio::runtime::Handle;
 
 use self::app::{ManagerApp, ManagerLaunch};
-use crate::{config::SaveDialogBackend, daemon, error::Error};
+use crate::{
+    config::{FontConfig, SaveDialogBackend},
+    daemon,
+    error::Error,
+};
+
+/// Options for launching the manager window.
+pub struct RunOptions {
+    /// Daemon client settings.
+    pub daemon: daemon::Config,
+    /// Ordered save-file dialog backends to try for "Save As".
+    pub save_dialog_backends: Vec<SaveDialogBackend>,
+    /// Font settings for the manager window.
+    pub font: FontConfig,
+    /// Initial page to show.
+    pub page: crate::cli::ManagerPage,
+    /// Displayed server endpoint.
+    pub server_endpoint: String,
+    /// Displayed config file path.
+    pub config_file: String,
+}
 
 /// Runs the native manager window.
 ///
 /// # Errors
 ///
 /// Returns an error if the manager window cannot be created.
-pub fn run(
-    handle: &Handle,
-    config: daemon::Config,
-    save_dialog_backends: Vec<SaveDialogBackend>,
-    page: crate::cli::ManagerPage,
-    server_endpoint: String,
-    config_file: String,
-) -> Result<(), Error> {
-    let subscription = daemon::spawn_subscription(handle, config.clone(), config.preview_length);
-    let client = daemon::Client::new(handle, config);
+pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
+    let RunOptions { daemon, save_dialog_backends, font, page, server_endpoint, config_file } =
+        options;
+
+    let subscription = daemon::spawn_subscription(handle, daemon.clone(), daemon.preview_length);
+    let client = daemon::Client::new(handle, daemon);
     let clips = client.list_blocking().unwrap_or_default();
 
     let mut viewport = egui::ViewportBuilder::default()
@@ -49,7 +65,7 @@ pub fn run(
                 clips,
                 save_dialog_backends,
                 subscription,
-                ManagerLaunch { page, server_endpoint, config_file },
+                ManagerLaunch { page, server_endpoint, config_file, font },
             )))
         }),
     )

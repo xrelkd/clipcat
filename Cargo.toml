@@ -5,7 +5,7 @@ repository   = "https://github.com/xrelkd/clipcat"
 readme       = "README.md"
 license      = "GPL-3.0-only"
 edition      = "2024"
-rust-version = "1.93"
+rust-version = "1.95"
 categories   = ["clipboard manager"]
 keywords     = ["clipboard"]
 
@@ -87,12 +87,13 @@ daemonize = "0.5"
 directories = "6"
 exitcode = "1"
 hex = "0.4"
-eframe = { version = "0.31", default-features = false, features = [
+eframe = { version = "0.38", default-features = false, features = [
   "default_fonts",
   "glow",
   "wayland",
   "x11",
 ] }
+egui_system_font_provider = "0.38"
 http = "1"
 humansize = "2"
 image = "0.25"

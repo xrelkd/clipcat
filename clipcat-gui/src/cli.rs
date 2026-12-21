@@ -13,14 +13,6 @@ use crate::{
 pub const TRAY_SUBCOMMAND: &str = "tray";
 pub const MANAGER_SUBCOMMAND: &str = "manager";
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
-pub enum ManagerPage {
-    #[default]
-    Clips,
-    Status,
-    About,
-}
-
 #[derive(Parser)]
 #[command(
     name = clipcat_base::GUI_PROGRAM_NAME,
@@ -75,8 +67,12 @@ enum Commands {
     },
 }
 
-impl Default for Cli {
-    fn default() -> Self { Self::parse() }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
+pub enum ManagerPage {
+    #[default]
+    Clips,
+    Status,
+    About,
 }
 
 impl Cli {
@@ -117,15 +113,16 @@ impl Cli {
                 let runtime =
                     tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
                 let _runtime_guard = runtime.enter();
-                let save_dialog_backends = config.save_dialog_backends.clone();
-                let server_endpoint = config.server_endpoint.to_string();
                 return manager::run(
                     runtime.handle(),
-                    daemon::Config::from(&config),
-                    save_dialog_backends,
-                    page,
-                    server_endpoint,
-                    config_file_path.display().to_string(),
+                    manager::RunOptions {
+                        daemon: daemon::Config::from(&config),
+                        save_dialog_backends: config.manager.save_dialog_backends.clone(),
+                        font: config.manager.font.clone(),
+                        page,
+                        server_endpoint: config.daemon.endpoint.to_string(),
+                        config_file: config_file_path.display().to_string(),
+                    },
                 );
             }
             Some(Commands::Tray) | None => {}
@@ -136,6 +133,10 @@ impl Cli {
         let runtime = tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
         runtime.block_on(tray::run(tray::Config::from(&config)))
     }
+}
+
+impl Default for Cli {
+    fn default() -> Self { Self::parse() }
 }
 
 fn load_config(config_file: Option<PathBuf>, log_level: Option<tracing::Level>) -> Config {

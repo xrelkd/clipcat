@@ -1,220 +1,173 @@
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use eframe::egui;
 
+use crate::config::FontConfig;
+
 pub(super) fn configure_style(ctx: &egui::Context) {
-    let mut style = (*ctx.style()).clone();
-    for (text_style, font_id) in &mut style.text_styles {
-        let size = match text_style {
-            egui::TextStyle::Heading => 24.0,
-            egui::TextStyle::Body | egui::TextStyle::Button => 18.0,
-            egui::TextStyle::Monospace | egui::TextStyle::Small => 16.0,
-            egui::TextStyle::Name(_) => font_id.size + 2.0,
-        };
-        font_id.size = size;
-    }
-    ctx.set_style(style);
+    ctx.all_styles_mut(|style| {
+        for (text_style, font_id) in &mut style.text_styles {
+            let size = match text_style {
+                egui::TextStyle::Heading => 24.0,
+                egui::TextStyle::Body | egui::TextStyle::Button => 18.0,
+                egui::TextStyle::Monospace | egui::TextStyle::Small => 16.0,
+                egui::TextStyle::Name(_) => font_id.size + 2.0,
+            };
+            font_id.size = size;
+        }
+    });
 }
 
-pub(super) fn configure_fonts(ctx: &egui::Context) {
-    let mut fonts_to_load = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-
-    // Prioritize broad Unicode coverage first, then emoji/symbol fonts.
-    // We prefer fc-match (one best match per query) over fc-list (full scan).
-    for query in unicode_coverage_queries() {
-        push_font_match(&mut fonts_to_load, &mut seen, &query);
-    }
-    for query in emoji_symbol_queries() {
-        push_font_match(&mut fonts_to_load, &mut seen, &query);
-    }
-
-    if fonts_to_load.is_empty()
-        && let Some(found) = load_fallback_font_from_font_dirs()
+pub(super) fn configure_fonts(ctx: &egui::Context, font: &FontConfig) {
+    #[cfg(target_os = "linux")]
     {
-        let _ = seen.insert(found.0.clone());
-        fonts_to_load.push(found);
+        // Prefer on-demand system fallback (script-aware via
+        // fontique/fontconfig).
+        ctx.add_font_provider(Arc::new(egui_system_font_provider::SystemFontProvider::new()));
+
+        // User-configured fonts take priority when explicitly provided.
+        preload_configured_fonts(ctx, font);
+
+        // Best-effort eager fallback for environments where the on-demand
+        // provider cannot resolve fonts (or for glyphs not covered by the
+        // provider).
+        preload_fallback_fonts(ctx);
     }
-
-    if fonts_to_load.is_empty() {
-        tracing::warn!(
-            "No fallback fonts found for clipcat-gui manager; non-default scripts may not render \
-             correctly"
-        );
-        return;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (ctx, font);
     }
-
-    let mut fonts = egui::FontDefinitions::default();
-    for (idx, (path, data)) in fonts_to_load.into_iter().enumerate() {
-        let name = format!("fallback-{idx}");
-        tracing::info!("Loaded fallback font for clipcat-gui manager: {}", path.display());
-        drop(fonts.font_data.insert(name.clone(), Arc::new(egui::FontData::from_owned(data))));
-
-        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-            family.push(name.clone());
-        }
-        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-            family.push(name);
-        }
-    }
-
-    ctx.set_fonts(fonts);
 }
 
-fn unicode_coverage_queries() -> Vec<String> {
-    // Languages/scripts commonly missing from egui defaults. Keep this broad to
-    // avoid tofu for CJK and non-Latin clipboard content.
-    const LANGS: &[&str] = &[
-        "zh", "ja", "ko", // CJK
-        "ru", "uk", "bg", "sr", "mk", "be", // Cyrillic
-        "el", // Greek
-        "ar", "fa", "ur", // Arabic/Persian/Urdu
-        "he", "yi", // Hebrew/Yiddish
-        "hi", "mr", "ne", "bn", "pa", "gu", "ta", "te", "kn", "ml", "si", // Indic
-        "th", "lo", "km", "my", // SE Asian
-        "ka", "hy", "am", "ti", // other scripts
-        "vi", "tr", "pl", "cs", "ro",
-        "hu", // Latin-ext heavy locales (usually covered, low cost)
-    ];
-    LANGS.iter().map(|lang| format!(":lang={lang}")).collect()
+#[cfg(target_os = "linux")]
+fn preload_configured_fonts(ctx: &egui::Context, font: &FontConfig) {
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut loaded = 0usize;
+
+    for path in &font.paths {
+        load_font_path(ctx, path, &mut seen, &mut loaded, egui::FontPriority::Highest);
+    }
+
+    for family in &font.families {
+        let query = format!(":family={family}");
+        let Some(path) = fc_match_file(&query) else {
+            tracing::warn!("Configured font family not found via fontconfig: {family}");
+            continue;
+        };
+        load_font_path(ctx, &path, &mut seen, &mut loaded, egui::FontPriority::Highest);
+    }
 }
 
-fn emoji_symbol_queries() -> Vec<String> {
-    // Prefer common emoji/symbol families; fc-match resolves the best installed
-    // one.
-    [
-        "Noto Color Emoji",
-        "Noto Emoji",
-        "Apple Color Emoji",
-        "Segoe UI Emoji",
-        "Twitter Color Emoji",
-        "JoyPixels Emoji",
-        "Noto Sans Symbols2",
-        "Noto Sans Symbols",
-        "Symbola",
-        "Unifont Upper",
-        "Unifont",
-    ]
-    .into_iter()
-    .map(|family| format!(":family={family}"))
-    .collect()
+#[cfg(target_os = "linux")]
+fn preload_fallback_fonts(ctx: &egui::Context) {
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut loaded = 0usize;
+
+    for query in fallback_font_queries() {
+        let Some(path) = fc_match_file(&query) else {
+            continue;
+        };
+        load_font_path(ctx, &path, &mut seen, &mut loaded, egui::FontPriority::Lowest);
+    }
+
+    if loaded == 0 {
+        tracing::debug!("No extra fallback fonts preloaded for clipcat-gui manager");
+    }
 }
 
-fn push_font_match(fonts: &mut Vec<(PathBuf, Vec<u8>)>, seen: &mut HashSet<PathBuf>, query: &str) {
-    let Some(path) = fc_match_file(query) else {
-        return;
-    };
-    if !seen.insert(path.clone()) {
+#[cfg(target_os = "linux")]
+fn load_font_path(
+    ctx: &egui::Context,
+    path: &std::path::Path,
+    seen: &mut HashSet<PathBuf>,
+    loaded: &mut usize,
+    priority: egui::FontPriority,
+) {
+    if !seen.insert(path.to_path_buf()) {
         return;
     }
-    match std::fs::read(&path) {
-        Ok(data) => fonts.push((path, data)),
+    let data = match std::fs::read(path) {
+        Ok(data) => data,
         Err(err) => {
-            tracing::debug!("Failed to read fallback font {}: {err}", path.display());
+            tracing::debug!("Failed to read font {}: {err}", path.display());
+            return;
         }
+    };
+
+    let name = format!("font-{}-{loaded}", priority_name(priority));
+    tracing::debug!("Loaded font for clipcat-gui manager: {}", path.display());
+    ctx.add_font(egui::FontInsert::new(
+        &name,
+        egui::FontData::from_owned(data),
+        vec![
+            egui::InsertFontFamily { family: egui::FontFamily::Proportional, priority },
+            egui::InsertFontFamily { family: egui::FontFamily::Monospace, priority },
+        ],
+    ));
+    *loaded += 1;
+}
+
+#[cfg(target_os = "linux")]
+const fn priority_name(priority: egui::FontPriority) -> &'static str {
+    match priority {
+        egui::FontPriority::Highest => "highest",
+        egui::FontPriority::Lowest => "lowest",
     }
 }
 
+#[cfg(target_os = "linux")]
+fn fallback_font_queries() -> Vec<String> {
+    const LANGS: &[&str] = &[
+        "zh", "ja", "ko", "ru", "uk", "bg", "ar", "fa", "he", "hi", "th", "lo", "km", "my", "ka",
+        "hy", "am",
+    ];
+    let mut queries: Vec<String> = LANGS.iter().map(|lang| format!(":lang={lang}")).collect();
+    queries.extend(
+        [
+            "Noto Sans CJK SC",
+            "Noto Sans CJK TC",
+            "Noto Sans CJK JP",
+            "Noto Sans CJK KR",
+            "Noto Sans Mono CJK SC",
+            "Noto Sans Mono CJK TC",
+            "Noto Color Emoji",
+            "Noto Emoji",
+            "Noto Sans Symbols2",
+            "Noto Sans Symbols",
+            "Symbola",
+            "Unifont",
+        ]
+        .into_iter()
+        .map(|family| format!(":family={family}")),
+    );
+    queries
+}
+
+#[cfg(target_os = "linux")]
+#[expect(
+    clippy::literal_string_with_formatting_args,
+    reason = "fontconfig format pattern, not a Rust format arg"
+)]
 fn fc_match_file(query: &str) -> Option<PathBuf> {
-    // `fc-match` is more efficient than scanning all fonts with `fc-list` for
-    // each query.
     let output =
         std::process::Command::new("fc-match").args(["--format=%{file}", query]).output().ok()?;
     if !output.status.success() {
         return None;
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let path = PathBuf::from(stdout.trim());
-    if stdout.trim().is_empty() || !is_supported_font_file(&path) || !path.exists() {
+    let file = stdout.trim();
+    if file.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(file);
+    if !is_supported_font_file(&path) || !path.exists() {
         return None;
     }
     Some(path)
 }
 
-fn load_fallback_font_from_font_dirs() -> Option<(PathBuf, Vec<u8>)> {
-    for dir in font_search_dirs() {
-        if let Some(found) = find_font_in_dir(&dir) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn font_search_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-
-    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
-        dirs.push(PathBuf::from(data_home).join("fonts"));
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        dirs.push(home.join(".local/share/fonts"));
-        dirs.push(home.join(".fonts"));
-    }
-    if let Some(data_dirs) = std::env::var_os("XDG_DATA_DIRS") {
-        for dir in std::env::split_paths(&data_dirs) {
-            dirs.push(dir.join("fonts"));
-        }
-    }
-
-    dirs.push(PathBuf::from("/usr/local/share/fonts"));
-    dirs.push(PathBuf::from("/usr/share/fonts"));
-
-    dirs
-}
-
-fn find_font_in_dir(dir: &Path) -> Option<(PathBuf, Vec<u8>)> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    let mut stack: Vec<PathBuf> =
-        entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
-    while let Some(path) = stack.pop() {
-        if path.is_dir() {
-            if let Ok(entries) = std::fs::read_dir(&path) {
-                for entry in entries.flatten() {
-                    stack.push(entry.path());
-                }
-            }
-            continue;
-        }
-
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if !is_supported_font_file(&path) {
-            continue;
-        }
-
-        let lower = name.to_ascii_lowercase();
-        let is_candidate = lower.contains("cjk")
-            || lower.contains("sourcehan")
-            || lower.contains("source han")
-            || lower.contains("notosans")
-            || lower.contains("noto sans")
-            || lower.contains("notoserif")
-            || lower.contains("noto serif")
-            || lower.contains("dejavu")
-            || lower.contains("liberation")
-            || lower.contains("arial")
-            || lower.contains("wenquanyi")
-            || lower.contains("wqy")
-            || lower.contains("sarasa")
-            || lower.contains("unifont");
-        if !is_candidate {
-            continue;
-        }
-
-        if let Ok(data) = std::fs::read(&path) {
-            return Some((path, data));
-        }
-    }
-    None
-}
-
-fn is_supported_font_file(path: &Path) -> bool {
+#[cfg(target_os = "linux")]
+fn is_supported_font_file(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|ext| {
         ext.eq_ignore_ascii_case("ttf")
             || ext.eq_ignore_ascii_case("otf")

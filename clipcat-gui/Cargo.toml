@@ -38,11 +38,12 @@ clipcat-cli    = { workspace = true }
 clipcat-client = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe  = { workspace = true }
-image   = { workspace = true }
-ksni    = { workspace = true }
-linicon = { workspace = true }
-rfd     = { workspace = true }
+eframe                    = { workspace = true }
+egui_system_font_provider = { workspace = true }
+image                     = { workspace = true }
+ksni                      = { workspace = true }
+linicon                   = { workspace = true }
+rfd                       = { workspace = true }
 
 [build-dependencies]
 shadow-rs = { workspace = true }

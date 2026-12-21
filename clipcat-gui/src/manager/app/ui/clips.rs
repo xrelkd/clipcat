@@ -6,19 +6,20 @@ use super::super::ManagerApp;
 use crate::manager::preview::{PreviewContent, PreviewData, render_image_preview};
 
 impl ManagerApp {
-    pub(in crate::manager::app) fn update_clips_page(&mut self, ctx: &egui::Context) -> bool {
+    pub(in crate::manager::app) fn update_clips_page(&mut self, ui: &mut egui::Ui) -> bool {
+        let ctx = ui.ctx().clone();
         let mut filtered = self.filtered_clips();
         self.sync_selection(&filtered);
-        if self.handle_input(ctx, &filtered) {
+        if self.handle_input(&ctx, &filtered) {
             return true;
         }
         if let Some(selected) = self.selected {
-            self.ensure_preview(ctx, selected);
+            self.ensure_preview(&ctx, selected);
         }
 
-        let panel = egui::CentralPanel::default().show(ctx, |ui| {
+        let panel = egui::CentralPanel::default().show(ui, |ui| {
             let _layout = ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                self.render_actions(ctx, ui);
+                self.render_actions(&ctx, ui);
 
                 let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     self.render_header(ui, filtered.len());
@@ -52,7 +53,7 @@ impl ManagerApp {
             });
         });
         drop(panel);
-        self.render_help(ctx);
+        self.render_help(&ctx);
 
         filtered = self.filtered_clips();
         self.sync_selection(&filtered);
@@ -63,7 +64,7 @@ impl ManagerApp {
                 return true;
             }
         }
-        self.ensure_selected_preview(ctx);
+        self.ensure_selected_preview(&ctx);
         false
     }
 
@@ -92,7 +93,7 @@ impl ManagerApp {
                 drop(
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
-                            .id(egui::Id::new("search_box"))
+                            .id(egui::Id::unique("search_box"))
                             .hint_text("Type to filter clips... (Ctrl+F)")
                             .desired_width(ui.available_width()),
                     ),
@@ -275,7 +276,7 @@ impl ManagerApp {
                             if let Some(state) = self.edit_state.as_mut() {
                                 let response = ui.add(
                                     egui::TextEdit::multiline(&mut state.buffer)
-                                        .id(egui::Id::new("clip_editor"))
+                                        .id(egui::Id::unique("clip_editor"))
                                         .desired_width(f32::INFINITY)
                                         .desired_rows(14)
                                         .lock_focus(true)

@@ -44,7 +44,7 @@ impl ManagerApp {
             if editing {
                 self.cancel_edit();
             }
-            ctx.memory_mut(|m| m.request_focus(egui::Id::new("search_box")));
+            ctx.memory_mut(|m| m.request_focus(egui::Id::unique("search_box")));
         }
         if action.refresh {
             if editing {
@@ -109,7 +109,7 @@ impl ManagerApp {
     }
 
     pub(super) fn read_input_action(ctx: &egui::Context, editing: bool) -> InputAction {
-        let wants_keyboard = ctx.wants_keyboard_input();
+        let wants_keyboard = ctx.egui_wants_keyboard_input();
         let mut action = InputAction::default();
         ctx.input(|input| {
             for event in &input.events {

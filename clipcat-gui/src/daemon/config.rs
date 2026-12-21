@@ -25,10 +25,10 @@ impl Config {
 impl From<&config::Config> for Config {
     fn from(config: &config::Config) -> Self {
         Self {
-            server_endpoint: config.server_endpoint.clone(),
-            access_token: config.access_token(),
-            grpc_max_message_size: config.grpc_max_message_size,
-            preview_length: config.preview_length,
+            server_endpoint: config.daemon.endpoint.clone(),
+            access_token: config.daemon.access_token(),
+            grpc_max_message_size: config.daemon.grpc_max_message_size,
+            preview_length: config.daemon.preview_length,
         }
     }
 }

@@ -15,8 +15,8 @@ impl From<&config::Config> for Config {
     fn from(config: &config::Config) -> Self {
         Self {
             daemon: daemon::Config::from(config),
-            menu_length: config.menu_length,
-            icon_name: config.icon_name.clone(),
+            menu_length: config.tray.menu_length,
+            icon_name: config.tray.icon_name.clone(),
         }
     }
 }
