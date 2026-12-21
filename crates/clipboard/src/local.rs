@@ -7,6 +7,11 @@ use crate::{
     pubsub::{self, Publisher, Subscriber},
 };
 
+/// An in-process clipboard backed by shared memory and local pub/sub
+/// notifications.
+///
+/// This type is useful for tests and non-system clipboard flows where clipboard
+/// content should stay inside the current process.
 #[derive(Clone, Debug)]
 pub struct Clipboard {
     data: Arc<RwLock<Option<ClipboardContent>>>,
@@ -23,10 +28,12 @@ impl Default for Clipboard {
 }
 
 impl Clipboard {
+    /// Creates an empty in-memory clipboard.
     #[inline]
     #[must_use]
     pub fn new() -> Self { Self::default() }
 
+    /// Creates an in-memory clipboard initialized with `content`.
     #[inline]
     #[must_use]
     pub fn with_content(content: ClipboardContent) -> Self {

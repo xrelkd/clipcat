@@ -4,7 +4,7 @@ use axum::{
     Router,
     body::Body,
     extract::Extension,
-    http::{HeaderValue, header},
+    http::{HeaderValue, StatusCode, header},
     response::Response,
     routing,
 };
@@ -19,14 +19,13 @@ use crate::{
     traits,
 };
 
-// FIXME: use `OPENMETRICS_TEXT`
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "Kept for future use when OpenMetrics format is supported")
 )]
 static OPENMETRICS_TEXT: LazyLock<Mime> = LazyLock::new(|| {
     Mime::from_str("application/openmetrics-text; version=1.0.0; charset=utf-8")
-        .expect("is valid mime type; qed")
+        .unwrap_or(mime::TEXT_PLAIN)
 });
 static ENCODER: LazyLock<TextEncoder> = LazyLock::new(TextEncoder::new);
 
@@ -35,9 +34,12 @@ where
     Metrics: traits::Metrics + 'static,
 {
     let mut buffer = BytesMut::new().writer();
-    ENCODER
-        .encode(&metrics.gather(), &mut buffer)
-        .expect("`Writer<BytesMut>` should not encounter io error; qed");
+    if let Err(err) = ENCODER.encode(&metrics.gather(), &mut buffer) {
+        tracing::error!("Failed to encode metrics: {err}");
+        let mut res = Response::new(Body::from("failed to encode metrics"));
+        *res.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+        return res;
+    }
 
     let mut res = Response::new(Body::from(buffer.into_inner().freeze()));
     drop(

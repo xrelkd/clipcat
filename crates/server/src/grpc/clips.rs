@@ -8,7 +8,44 @@ use tokio_stream::{
 };
 use tonic::{Request, Response, Status};
 
-use crate::coordinator::Coordinator;
+use crate::{coordinator::Coordinator, memory_store::ClipStoreEvent};
+
+fn store_event_to_proto(event: ClipStoreEvent, preview_length: usize) -> proto::SubscribeEvent {
+    let kind = match event {
+        ClipStoreEvent::Inserted { entry } => {
+            proto::subscribe_event::Kind::Inserted(proto::ClipInserted {
+                metadata: Some(proto::ClipEntryMetadata::from(
+                    entry.metadata(Some(preview_length)),
+                )),
+            })
+        }
+        ClipStoreEvent::Removed { id } => {
+            proto::subscribe_event::Kind::Removed(proto::ClipRemoved { id })
+        }
+        ClipStoreEvent::BatchRemoved { ids } => {
+            proto::subscribe_event::Kind::BatchRemoved(proto::ClipBatchRemoved { ids })
+        }
+        ClipStoreEvent::Cleared => {
+            proto::subscribe_event::Kind::Cleared(proto::ClipboardCleared {})
+        }
+        ClipStoreEvent::Marked { id, kind } => {
+            proto::subscribe_event::Kind::Marked(proto::ClipMarked {
+                id,
+                kind: proto::ClipboardKind::from(kind) as i32,
+            })
+        }
+        ClipStoreEvent::Replaced { old_id, new_entry } => {
+            proto::subscribe_event::Kind::Replaced(proto::ClipReplaced {
+                old_id,
+                new_metadata: Some(proto::ClipEntryMetadata::from(
+                    new_entry.metadata(Some(preview_length)),
+                )),
+            })
+        }
+    };
+
+    proto::SubscribeEvent { kind: Some(kind) }
+}
 
 pub struct ClipsService {
     service: Coordinator,
@@ -147,10 +184,7 @@ impl proto::Clips for ClipsService {
         let preview_length = usize::try_from(preview_length).unwrap_or(30);
         let receiver = self.service.subscribe().await;
         let stream = BroadcastStream::new(receiver).filter_map(move |result| match result {
-            Ok(entry) => {
-                let metadata = proto::ClipEntryMetadata::from(entry.metadata(Some(preview_length)));
-                Some(Ok(proto::SubscribeEvent { metadata: Some(metadata) }))
-            }
+            Ok(event) => Some(Ok(store_event_to_proto(event, preview_length))),
             Err(BroadcastStreamRecvError::Lagged(skipped)) => {
                 tracing::warn!("Subscriber lagged, skipped {skipped} clip events");
                 None

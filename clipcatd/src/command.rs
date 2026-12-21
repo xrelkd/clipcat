@@ -77,7 +77,7 @@ impl Cli {
             Some(Commands::Version) => {
                 std::io::stdout()
                     .write_all(Self::command().render_long_version().as_bytes())
-                    .expect("failed to write to stdout");
+                    .context(error::WriteStdoutSnafu)?;
                 Ok(())
             }
             Some(Commands::Completions { shell }) => {
@@ -87,11 +87,12 @@ impl Cli {
                 Ok(())
             }
             Some(Commands::DefaultConfig) => {
-                let config_text =
-                    toml::to_string_pretty(&Config::default()).expect("`Config` is serializable");
+                let config_text = toml::to_string_pretty(&Config::default())
+                    .map_err(|err| std::io::Error::other(err.to_string()))
+                    .context(error::WriteStdoutSnafu)?;
                 std::io::stdout()
                     .write_all(config_text.as_bytes())
-                    .expect("failed to write to stdout");
+                    .context(error::WriteStdoutSnafu)?;
                 Ok(())
             }
             None => {

@@ -96,7 +96,15 @@ async fn run_session(
         return Ok(());
     };
     while let Some(item) = stream.next().await {
-        let metadata = item?;
+        let event = item?;
+        let metadata = match event {
+            clipcat_client::ClipEvent::Inserted { metadata }
+            | clipcat_client::ClipEvent::Replaced { new_metadata: metadata, .. } => metadata,
+            clipcat_client::ClipEvent::Removed { .. }
+            | clipcat_client::ClipEvent::BatchRemoved { .. }
+            | clipcat_client::ClipEvent::Cleared
+            | clipcat_client::ClipEvent::Marked { .. } => continue,
+        };
         if state.printed_ids.contains(&metadata.id) {
             continue;
         }

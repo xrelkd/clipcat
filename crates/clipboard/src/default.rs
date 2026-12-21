@@ -29,6 +29,8 @@ use crate::listener::{WaylandListener, X11Listener};
     ))
 ))]
 use crate::platform::linux;
+#[cfg(target_os = "macos")]
+use crate::uri_list;
 use crate::{
     ClipboardKind, ClipboardLoad, ClipboardStore, ClipboardSubscribe, Error, Subscriber,
     traits::EventObserver,
@@ -78,6 +80,8 @@ fn linux_clipboard_backend() -> LinuxClipboardBackend {
     })
 }
 
+/// A system clipboard handle with platform-specific load/store and change
+/// subscription support.
 #[derive(Clone)]
 pub struct Clipboard {
     listener: Arc<dyn ClipboardSubscribe<Subscriber = Subscriber>>,
@@ -112,7 +116,17 @@ pub struct Clipboard {
 }
 
 impl Clipboard {
+    /// Creates a system clipboard handle for the selected clipboard kind.
+    ///
+    /// On Linux, the backend is selected from `CLIPCAT_CLIPBOARD_BACKEND` when
+    /// set, otherwise from the active desktop session. On macOS,
+    /// `clipboard_kind`, `clip_filter`, and `event_observers` are currently
+    /// ignored by this constructor.
+    ///
     /// # Errors
+    ///
+    /// Returns an [`Error`] when the platform listener or backend cannot be
+    /// initialized.
     pub fn new(
         clipboard_kind: ClipboardKind,
         clip_filter: Arc<ClipFilter>,
@@ -187,7 +201,12 @@ impl Clipboard {
         Ok(Self { listener, clear_on_drop, clipboard_kind, backend })
     }
 
+    /// Creates a system clipboard handle using the macOS pasteboard backend.
+    ///
     /// # Errors
+    ///
+    /// Returns an [`Error`] when the macOS clipboard listener cannot be
+    /// initialized.
     #[cfg(target_os = "macos")]
     pub fn new_on_macos() -> Result<Self, Error> {
         let listener: Arc<dyn ClipboardSubscribe<Subscriber = Subscriber>> =
@@ -197,6 +216,56 @@ impl Clipboard {
 
         Ok(Self { listener, clear_on_drop })
     }
+}
+
+impl Clipboard {
+    /// Lists MIME types currently available in the clipboard selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the clipboard backend cannot be queried.
+    #[cfg(target_os = "macos")]
+    pub const fn list_mime_types(&self) -> Result<Vec<String>, Error> {
+        // macOS pasteboard sensitive markers are not represented as XDG
+        // MIME types in this backend; no sensitive MIME metadata is
+        // available.
+        Ok(Vec::new())
+    }
+
+    /// Lists MIME types currently available in the clipboard selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the clipboard backend cannot be queried.
+    #[cfg(all(
+        unix,
+        not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android",
+            target_os = "emscripten"
+        ))
+    ))]
+    pub fn list_mime_types(&self) -> Result<Vec<String>, Error> { self.list_mime_types_linux() }
+
+    /// Lists MIME types currently available in the clipboard selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the clipboard backend cannot be queried.
+    #[cfg(not(any(
+        target_os = "macos",
+        all(
+            unix,
+            not(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "android",
+                target_os = "emscripten"
+            ))
+        )
+    )))]
+    pub const fn list_mime_types(&self) -> Result<Vec<String>, Error> { Ok(Vec::new()) }
 }
 
 impl ClipboardSubscribe for Clipboard {
@@ -235,7 +304,7 @@ impl ClipboardLoad for Clipboard {
                             Error::from(err)
                         }
                     })?;
-                    Ok(ClipboardContent::Plaintext(text))
+                    Ok(uri_list::resolve_text_content(&mime, &text))
                 }
                 Some(mime) if mime.type_() == mime::IMAGE => {
                     let image = arboard.get().image().map_err(|err| {
@@ -363,6 +432,15 @@ impl Clipboard {
             LinuxClipboardBackend::Wayland => linux::wayland::store(self.clipboard_kind, content)
                 .map_err(|error| Error::WaylandBackend { error }),
             LinuxClipboardBackend::X11 => linux::x11::store(self.clipboard_kind, content)
+                .map_err(|error| Error::X11Backend { error }),
+        }
+    }
+
+    fn list_mime_types_linux(&self) -> Result<Vec<String>, Error> {
+        match self.backend {
+            LinuxClipboardBackend::Wayland => linux::wayland::list_mime_types(self.clipboard_kind)
+                .map_err(|error| Error::WaylandBackend { error }),
+            LinuxClipboardBackend::X11 => linux::x11::list_mime_types(self.clipboard_kind)
                 .map_err(|error| Error::X11Backend { error }),
         }
     }

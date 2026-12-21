@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use clipcat_clipboard::{Clipboard, ClipboardKind, Error, WaylandListenerError};
 
-use self::common::{ClipboardTester, with_backend};
+use self::common::{BackendGuard, ClipboardTester};
 
 #[derive(Debug)]
 pub struct Tester {
@@ -36,7 +36,8 @@ impl ClipboardTester for Tester {
 
 #[test]
 fn test_wayland_clipboard() -> Result<(), Error> {
-    with_backend("wayland", || match Tester::new(ClipboardKind::Clipboard).run() {
+    let _guard = BackendGuard::set("wayland");
+    match Tester::new(ClipboardKind::Clipboard).run() {
         Err(Error::WaylandListener {
             error: WaylandListenerError::ClipboardKindNotSupported { .. },
         }) => {
@@ -48,12 +49,13 @@ fn test_wayland_clipboard() -> Result<(), Error> {
             Ok(())
         }
         result => result,
-    })
+    }
 }
 
 #[test]
 fn test_wayland_primary() -> Result<(), Error> {
-    with_backend("wayland", || match Tester::new(ClipboardKind::Primary).run() {
+    let _guard = BackendGuard::set("wayland");
+    match Tester::new(ClipboardKind::Primary).run() {
         Err(Error::WaylandListener {
             error: WaylandListenerError::ClipboardKindNotSupported { .. },
         }) => {
@@ -65,5 +67,5 @@ fn test_wayland_primary() -> Result<(), Error> {
             Ok(())
         }
         result => result,
-    })
+    }
 }

@@ -15,6 +15,11 @@ pub struct Config {
 
     pub primary_threshold: time::Duration,
 
+    /// Maximum character-count difference to treat as an incremental selection
+    /// update. `None` means no limit (any prefix/suffix change within
+    /// `primary_threshold` is collapsed).
+    pub max_incremental_change_chars: Option<usize>,
+
     pub max_history: usize,
 
     pub clear_history_on_start: bool,
@@ -46,8 +51,6 @@ pub struct DBusConfig {
 #[derive(Clone, Debug)]
 pub struct DesktopNotificationConfig {
     pub enable: bool,
-
-    pub icon: PathBuf,
 
     pub timeout: Duration,
 

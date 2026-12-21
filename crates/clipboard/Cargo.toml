@@ -17,6 +17,7 @@ autoexamples = false
 tracing = { workspace = true }
 
 bytes       = { workspace = true }
+image       = { workspace = true }
 mime        = { workspace = true }
 mio         = { workspace = true }
 parking_lot = { workspace = true }

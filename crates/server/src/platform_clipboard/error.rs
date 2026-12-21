@@ -36,6 +36,9 @@ pub enum Error {
     #[snafu(display("Could not load data from clipboard, error: {source}"))]
     LoadDataFromClipboard { source: clipcat_clipboard::Error },
 
+    #[snafu(display("Could not list clipboard MIME types, error: {source}"))]
+    ListClipboardMimeTypes { source: clipcat_clipboard::Error },
+
     #[snafu(display("Could not subscribe clipboard, error: {source}"))]
     SubscribeClipboard { source: clipcat_clipboard::Error },
 }

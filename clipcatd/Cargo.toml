@@ -27,7 +27,6 @@ daemonize     = { workspace = true }
 directories   = { workspace = true }
 exitcode      = { workspace = true }
 libc          = { workspace = true }
-linicon       = { workspace = true }
 mime          = { workspace = true }
 shadow-rs     = { workspace = true }
 shellexpand   = { workspace = true }

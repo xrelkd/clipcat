@@ -56,7 +56,7 @@ impl Cli {
             Some(Commands::Version) => {
                 std::io::stdout()
                     .write_all(Self::command().render_long_version().as_bytes())
-                    .expect("failed to write to stdout");
+                    .context(error::WriteStdoutSnafu)?;
                 Ok(())
             }
             Some(Commands::Completions { shell }) => {
@@ -115,7 +115,7 @@ impl Cli {
                                 ClipInfo { kind, mime, timestamp: now }
                             };
                             serde_json::to_writer_pretty(std::io::stdout(), &info)
-                                .expect("`ClipInfo` is serializable");
+                                .context(error::SerializeClipInfoSnafu)?;
                             return Ok(());
                         }
 

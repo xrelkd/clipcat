@@ -26,12 +26,7 @@ pub trait FinderStream: Send + Sync {
         String::from_utf8_lossy(data)
             .split(ENTRY_SEPARATOR)
             .filter_map(|entry| {
-                entry
-                    .split(INDEX_SEPARATOR)
-                    .next()
-                    .expect("first part must exist")
-                    .parse::<usize>()
-                    .ok()
+                entry.split(INDEX_SEPARATOR).next().and_then(|value| value.parse::<usize>().ok())
             })
             .collect()
     }

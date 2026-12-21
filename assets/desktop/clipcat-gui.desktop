@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Clipcat
+GenericName=Clipboard Manager
+Comment=Clipboard manager written in Rust
+Exec=clipcat-gui
+Icon=clipcat
+Terminal=false
+Categories=Utility;GTK;
+Keywords=clipboard;manager;
+StartupWMClass=clipcat-gui-manager

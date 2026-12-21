@@ -56,6 +56,9 @@ pub const CTL_CONFIG_NAME: &str = "clipcatctl.toml";
 pub const MENU_PROGRAM_NAME: &str = "clipcat-menu";
 pub const MENU_CONFIG_NAME: &str = "clipcat-menu.toml";
 
+pub const GUI_PROGRAM_NAME: &str = "clipcat-gui";
+pub const GUI_CONFIG_NAME: &str = "clipcat-gui.toml";
+
 pub const NOTIFY_PROGRAM_NAME: &str = "clipcat-notify";
 
 pub const DEFAULT_GRPC_PORT: u16 = 45045;
@@ -69,11 +72,12 @@ pub const DEFAULT_METRICS_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 pub const DEFAULT_MENU_PROMPT: &str = "Clipcat";
 
+/// User configuration directory for Clipcat.
 pub static PROJECT_CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    ProjectDirs::from("", PROJECT_NAME, PROJECT_NAME)
-        .expect("Creating `ProjectDirs` should always success")
-        .config_dir()
-        .to_path_buf()
+    ProjectDirs::from("", PROJECT_NAME, PROJECT_NAME).map_or_else(
+        || std::env::temp_dir().join(PROJECT_NAME),
+        |dirs| dirs.config_dir().to_path_buf(),
+    )
 });
 
 #[must_use]

@@ -20,6 +20,7 @@ use crate::{
 
 const POLLING_INTERVAL: Duration = Duration::from_millis(250);
 
+/// A clipboard listener backed by macOS pasteboard polling.
 #[derive(Debug)]
 pub struct Listener {
     is_running: Arc<AtomicBool>,
@@ -28,6 +29,7 @@ pub struct Listener {
 }
 
 impl Listener {
+    /// Creates and starts a macOS pasteboard listener.
     pub fn new() -> Self {
         let (notifier, subscriber) = pubsub::new(ClipboardKind::Clipboard);
         let is_running = Arc::new(AtomicBool::new(true));

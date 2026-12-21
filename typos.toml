@@ -10,6 +10,7 @@ crate = "crate"
 Crate = "Crate"
 de    = "de"
 ser   = "ser"
+worl  = "worl"
 
 # Cloud provider abbreviations
 AKS = "AKS"

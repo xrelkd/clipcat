@@ -23,6 +23,7 @@ use crate::{
 
 const MAX_RETRY_COUNT: usize = 10 * 24 * 60 * 60;
 
+/// A clipboard listener backed by the Wayland clipboard watcher.
 pub struct Listener {
     is_running: Arc<AtomicBool>,
     cancel: Arc<std::sync::Mutex<Option<watch::CancelHandle>>>,
@@ -45,6 +46,15 @@ impl std::fmt::Debug for Listener {
 }
 
 impl Listener {
+    /// Creates and starts a Wayland clipboard listener.
+    ///
+    /// The listener spawns a background thread that watches Wayland clipboard
+    /// changes and publishes notifications to subscribers.
+    ///
+    /// # Errors
+    ///
+    /// This constructor currently always returns `Ok`; the `Result` is kept for
+    /// platform parity.
     #[expect(
         clippy::unnecessary_wraps,
         reason = "constructor keeps fallible signature for platform parity"
@@ -161,8 +171,10 @@ fn build_thread(
                             0
                         } else if format.starts_with("image") {
                             1
-                        } else if format.starts_with("text") {
+                        } else if format == "text/uri-list" {
                             2
+                        } else if format.starts_with("text") {
+                            3
                         } else {
                             u8::MAX
                         }

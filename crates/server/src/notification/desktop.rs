@@ -10,6 +10,11 @@ use tokio::sync::mpsc;
 
 use crate::notification::traits;
 
+const EMBEDDED_ICON_PNG: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/icons/hicolor/128x128/apps/clipcat.png"
+));
+
 enum Event {
     DaemonStarted,
     HistoryCleared,
@@ -28,24 +33,10 @@ pub struct Notification {
 }
 
 impl Notification {
-    pub fn new<IconPath>(
-        icon: IconPath,
-        timeout: Duration,
-        long_plaintext_length: usize,
-    ) -> (Self, Worker)
-    where
-        IconPath: AsRef<Path>,
-    {
+    pub fn new(timeout: Duration, long_plaintext_length: usize) -> (Self, Worker) {
         let (event_sender, event_receiver) = mpsc::unbounded_channel();
-        (
-            Self { event_sender },
-            Worker {
-                event_receiver,
-                icon: icon.as_ref().to_path_buf(),
-                timeout,
-                long_plaintext_length,
-            },
-        )
+        let icon = install_icon();
+        (Self { event_sender }, Worker { event_receiver, icon, timeout, long_plaintext_length })
     }
 }
 
@@ -147,10 +138,11 @@ impl Worker {
                     format!("Daemon is shutting down.\n(version: {PROJECT_VERSION}, PID: {pid})")
                 }
             };
+
             let notification = DesktopNotification::new()
                 .summary(clipcat_base::NOTIFICATION_SUMMARY)
                 .body(&body)
-                .icon(&icon.display().to_string())
+                .icon(&icon_path_uri(icon))
                 .timeout(timeout)
                 .finalize();
 
@@ -202,5 +194,82 @@ impl clipcat_clipboard::EventObserver for Notification {
                 );
             }
         }
+    }
+}
+
+fn icon_path_uri(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if path.starts_with("file://") {
+        return path.into_owned();
+    }
+    if path.starts_with('/') {
+        return format!("file://{path}");
+    }
+    path.into_owned()
+}
+
+fn install_icon() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir);
+    write_icon_to(&base.join("clipcat"))
+}
+
+fn write_icon_to(dir: &Path) -> PathBuf {
+    let path = dir.join("clipcat-notification-icon.png");
+
+    if let Err(err) = std::fs::create_dir_all(dir) {
+        tracing::warn!("Failed to create icon directory {}: {err}", dir.display());
+        return path;
+    }
+
+    let tmp_path = dir.join("clipcat-notification-icon.png.tmp");
+    let write_result = std::fs::write(&tmp_path, EMBEDDED_ICON_PNG)
+        .and_then(|()| std::fs::rename(&tmp_path, &path));
+    if let Err(err) = write_result {
+        drop(std::fs::remove_file(&tmp_path));
+        tracing::warn!("Failed to write notification icon {}: {err}", path.display());
+    }
+
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{EMBEDDED_ICON_PNG, icon_path_uri, write_icon_to};
+
+    #[test]
+    fn test_write_icon_to_writes_png_file() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("clipcat-test-icon-{}-{nanos}", std::process::id()));
+        let path = write_icon_to(&dir);
+
+        assert_eq!(path, dir.join("clipcat-notification-icon.png"));
+        let bytes = std::fs::read(&path).expect("icon file should be readable");
+        assert_eq!(bytes, EMBEDDED_ICON_PNG);
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let path2 = write_icon_to(&dir);
+        let bytes2 = std::fs::read(&path2).expect("icon file should be readable after rewrite");
+        assert_eq!(bytes2, EMBEDDED_ICON_PNG);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_icon_path_uri() {
+        assert_eq!(
+            icon_path_uri(Path::new("/tmp/clipcat-icon.png")),
+            "file:///tmp/clipcat-icon.png"
+        );
+        assert_eq!(icon_path_uri(Path::new("file:///tmp/a.png")), "file:///tmp/a.png");
+        assert_eq!(icon_path_uri(Path::new("clipcat")), "clipcat");
     }
 }

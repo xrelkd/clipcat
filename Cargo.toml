@@ -1,11 +1,11 @@
 [workspace.package]
-version      = "0.28.0"
+version      = "0.29.0"
 authors      = ["xrelkd <46590321+xrelkd@users.noreply.github.com>"]
 repository   = "https://github.com/xrelkd/clipcat"
 readme       = "README.md"
 license      = "GPL-3.0-only"
 edition      = "2024"
-rust-version = "1.93"
+rust-version = "1.95"
 categories   = ["clipboard manager"]
 keywords     = ["clipboard"]
 
@@ -17,6 +17,7 @@ resolver = "2"
 members = [
   "clipcat-menu",
   "clipcat-notify",
+  "clipcat-gui",
   "clipcatctl",
   "clipcatd",
 
@@ -86,9 +87,21 @@ daemonize = "0.5"
 directories = "6"
 exitcode = "1"
 hex = "0.4"
+eframe = { version = "0.38", default-features = false, features = [
+  "default_fonts",
+  "glow",
+  "wayland",
+  "x11",
+] }
+egui_system_font_provider = "0.38"
 http = "1"
 humansize = "2"
 image = "0.25"
+ksni = "0.2"
+rfd = { version = "0.15", default-features = false, features = [
+  "tokio",
+  "xdg-portal",
+] }
 libc = "0.2"
 linicon = "2"
 lru = "0.19"

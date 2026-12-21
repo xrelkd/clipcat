@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo/clipcat.png" alt="Clipcat logo" width="160" />
+</p>
+
 <h1 align="center">Clipcat</h1>
 
 <p align="center">
@@ -38,14 +42,19 @@
 - [x] Persistent clipboard contents
 - [x] Support for snippets
 - [x] Support for `X11`
-- [x] Support for `Wayland` (experimental)
+- [x] Support for `Wayland`
 - [x] Support for `macOS`
 - [x] Support for `gRPC`
   - [x] gRPC over `HTTP`
   - [x] gRPC over `Unix domain socket`
 - [x] Support for `D-Bus`
+- [x] Provide GUI Client (Linux-only)
 
 ## Screenshots and Demonstration
+
+- Use [clipcat-gui](clipcat-gui) to select clip
+
+  ![screenshot clipat_gui](docs/_static/screenshot-clipcat-gui.png)
 
 - Demonstration with [Rofi](https://github.com/davatorium/rofi)
 
@@ -118,11 +127,12 @@ Clipcat can watch any combination of these selections using `enable_clipboard` a
 
 ### List of Implementations
 
-| Program        | Role Type | Comment                                                                                      |
-| -------------- | --------- | -------------------------------------------------------------------------------------------- |
-| `clipcatd`     | `Server`  | The `clipcat` server (daemon).                                                               |
-| `clipcatctl`   | `Client`  | The `clipcat` client providing a command line interface.                                     |
-| `clipcat-menu` | `Client`  | The `clipcat` client that calls a built-in finder or an external finder for selecting clips. |
+| Program        | Role Type | Comment                                                                                        |
+| -------------- | --------- | ---------------------------------------------------------------------------------------------- |
+| `clipcatd`     | `Server`  | The `clipcat` server (daemon).                                                                 |
+| `clipcatctl`   | `Client`  | The `clipcat` client providing a command line interface.                                       |
+| `clipcat-menu` | `Client`  | The `clipcat` client that calls a built-in finder or an external finder for selecting clips.   |
+| `clipcat-gui`  | `Client`  | The `clipcat` GUI client (Linux-only), providing a system tray and a clipboard manager window. |
 
 ## Usage
 
@@ -134,6 +144,7 @@ Clipcat can watch any combination of these selections using `enable_clipboard` a
 > - `clipcatd default-config` → `clipcatd.toml` (server config)
 > - `clipcatctl default-config` → `clipcatctl.toml` (client config)
 > - `clipcat-menu default-config` → `clipcat-menu.toml` (client config)
+> - `clipcat-gui default-config` → `clipcat-gui.toml` (GUI client config, Linux-only)
 >
 > Using the wrong config file (e.g., using `clipcatctl` config for `clipcatd`) will result in parse errors.
 
@@ -145,6 +156,7 @@ mkdir -p "$XDG_CONFIG_HOME/clipcat"
 clipcatd default-config      > "$XDG_CONFIG_HOME/clipcat/clipcatd.toml"
 clipcatctl default-config    > "$XDG_CONFIG_HOME/clipcat/clipcatctl.toml"
 clipcat-menu default-config  > "$XDG_CONFIG_HOME/clipcat/clipcat-menu.toml"
+clipcat-gui default-config   > "$XDG_CONFIG_HOME/clipcat/clipcat-gui.toml"
 ```
 
 1. Start `clipcatd` for watching clipboard events.
@@ -189,9 +201,22 @@ The following finders are supported by `clipcat-menu`:
 - [dmenu](https://tools.suckless.org/dmenu/)
 - [fuzzel](https://codeberg.org/dnkl/fuzzel)
 
+4. (Optional, Linux-only) Start the `clipcat-gui`:
+
+```bash
+# Start system tray (default)
+clipcat-gui
+
+# Open clipboard manager window
+clipcat-gui manager
+
+# Open manager on a specific page
+clipcat-gui manager --page status
+```
+
 ## Command Line Interface
 
-Full `--help` output captured from the built binaries in this repository.
+Top-level `--help` output captured from the built binaries in this repository. Use `<program> <subcommand> --help` for subcommand details.
 
 <details>
 <summary><code>clipcatd --help</code></summary>
@@ -364,440 +389,27 @@ Options:
 </details>
 
 <details>
-<summary><code>clipcatd subcommands --help</code></summary>
-
-#### `clipcatd version --help`
+<summary><code>clipcat-gui --help</code> (Linux-only)</summary>
 
 ```text
-$ clipcatd version --help
-Print version information
+$ clipcat-gui --help
+Clipcat GUI
 
-Usage: clipcatd version
+Usage: clipcat-gui [OPTIONS] [COMMAND]
 
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatd completions --help`
-
-```text
-$ clipcatd completions --help
-Output shell completion code for the specified shell (bash, zsh, fish)
-
-Usage: clipcatd completions <SHELL>
-
-Arguments:
-  <SHELL>  [possible values: bash, elvish, fish, powershell, zsh]
+Commands:
+  version         Print version information
+  completions     Output shell completion code for the specified shell (bash, zsh, fish)
+  default-config  Output default configuration
+  tray            Run system tray (default)
+  manager         Open clipboard manager window
+  help            Print this message or the help of the given subcommand(s)
 
 Options:
-  -h, --help  Print help
-```
-
-#### `clipcatd default-config --help`
-
-```text
-$ clipcatd default-config --help
-Output default configuration
-
-Usage: clipcatd default-config
-
-Options:
-  -h, --help  Print help
-```
-
-</details>
-
-<details>
-<summary><code>clipcatctl subcommands --help</code></summary>
-
-#### `clipcatctl insert --help`
-
-```text
-$ clipcatctl insert --help
-Insert new clip into clipboard
-
-Usage: clipcatctl insert [OPTIONS] <DATA>
-
-Arguments:
-  <DATA>
-
-Options:
-  -k, --kinds <KINDS>  Specify which clipboard to insert ("clipboard", "primary", "secondary") [default: clipboard]
-  -h, --help           Print help
-```
-
-#### `clipcatctl load --help`
-
-```text
-$ clipcatctl load --help
-Loads file into clipboard
-
-Usage: clipcatctl load [OPTIONS]
-
-Options:
-  -k, --kinds <KINDS>     Specify which clipboard to insert ("clipboard", "primary", "secondary") [default: clipboard]
-  -m, --mime <MIME>       Specify the MIME type of the content [default: "text/plain; charset=utf-8"]
-  -f, --file <FILE_PATH>
-  -h, --help              Print help
-```
-
-#### `clipcatctl save --help`
-
-```text
-$ clipcatctl save --help
-Paste content of current clipboard into file
-
-Usage: clipcatctl save [OPTIONS]
-
-Options:
-  -k, --kind <KIND>       Specify which clipboard to extract ("clipboard", "primary", "secondary") [default: clipboard]
-  -f, --file <FILE_PATH>
-  -h, --help              Print help
-```
-
-#### `clipcatctl get --help`
-
-```text
-$ clipcatctl get --help
-Print clip with <id>
-
-Usage: clipcatctl get [ID]
-
-Arguments:
-  [ID]
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl list --help`
-
-```text
-$ clipcatctl list --help
-Print history of clipboard
-
-Usage: clipcatctl list [OPTIONS]
-
-Options:
-      --no-id
-  -h, --help   Print help
-```
-
-#### `clipcatctl tail --help`
-
-```text
-$ clipcatctl tail --help
-Print most recent clipboard entries, oldest first; `-f` to follow
-
-Usage: clipcatctl tail [OPTIONS]
-
-Options:
-      --no-id
-  -n, --lines <LINES>  Print the most recent N entries (oldest of those first) [default: 10]
-  -f, --follow         Follow new clipboard entries; reconnects on clipcatd restart
-  -h, --help           Print help
-```
-
-#### `clipcatctl update --help`
-
-```text
-$ clipcatctl update --help
-Update clip with <id>
-
-Usage: clipcatctl update <ID> <DATA>
-
-Arguments:
-  <ID>
-  <DATA>
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl edit --help`
-
-```text
-$ clipcatctl edit --help
-Edit clip with <id>
-
-Usage: clipcatctl edit --editor <EDITOR> <ID>
-
-Arguments:
-  <ID>
-
-Options:
-  -e, --editor <EDITOR>  [env: EDITOR=]
-  -h, --help             Print help
-```
-
-#### `clipcatctl remove --help`
-
-```text
-$ clipcatctl remove --help
-Remove clips with [ids]
-
-Usage: clipcatctl remove [IDS]...
-
-Arguments:
-  [IDS]...
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl promote --help`
-
-```text
-$ clipcatctl promote --help
-Replace content of clipboard with clip with <id>
-
-Usage: clipcatctl promote [OPTIONS] <ID>
-
-Arguments:
-  <ID>
-
-Options:
-  -k, --kinds <KINDS>  Specify which clipboard to insert ("clipboard", "primary", "secondary") [default: clipboard]
-  -h, --help           Print help
-```
-
-#### `clipcatctl clear --help`
-
-```text
-$ clipcatctl clear --help
-Remove all clips in clipboard
-
-Usage: clipcatctl clear
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl length --help`
-
-```text
-$ clipcatctl length --help
-Print length of clipboard history
-
-Usage: clipcatctl length
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl enable-watcher --help`
-
-```text
-$ clipcatctl enable-watcher --help
-Enable clipboard watcher
-
-Usage: clipcatctl enable-watcher
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl disable-watcher --help`
-
-```text
-$ clipcatctl disable-watcher --help
-Disable clipboard watcher
-
-Usage: clipcatctl disable-watcher
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl toggle-watcher --help`
-
-```text
-$ clipcatctl toggle-watcher --help
-Toggle clipboard watcher
-
-Usage: clipcatctl toggle-watcher
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl get-watcher-state --help`
-
-```text
-$ clipcatctl get-watcher-state --help
-Get clipboard watcher state
-
-Usage: clipcatctl get-watcher-state
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl version --help`
-
-```text
-$ clipcatctl version --help
-Print the client and server version information
-
-Usage: clipcatctl version [OPTIONS]
-
-Options:
-      --client  If true, shows client version only (no server required).
-  -h, --help    Print help
-```
-
-#### `clipcatctl completions --help`
-
-```text
-$ clipcatctl completions --help
-Output shell completion code for the specified shell (bash, zsh, fish)
-
-Usage: clipcatctl completions <SHELL>
-
-Arguments:
-  <SHELL>  [possible values: bash, elvish, fish, powershell, zsh]
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcatctl default-config --help`
-
-```text
-$ clipcatctl default-config --help
-Output default configuration
-
-Usage: clipcatctl default-config
-
-Options:
-  -h, --help  Print help
-```
-
-</details>
-
-<details>
-<summary><code>clipcat-menu subcommands --help</code></summary>
-
-#### `clipcat-menu version --help`
-
-```text
-$ clipcat-menu version --help
-Print the client and server version information
-
-Usage: clipcat-menu version [OPTIONS]
-
-Options:
-      --client  If true, shows client version only (no server required).
-  -h, --help    Print help
-```
-
-#### `clipcat-menu completions --help`
-
-```text
-$ clipcat-menu completions --help
-Output shell completion code for the specified shell (bash, zsh, fish)
-
-Usage: clipcat-menu completions <SHELL>
-
-Arguments:
-  <SHELL>  [possible values: bash, elvish, fish, powershell, zsh]
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcat-menu default-config --help`
-
-```text
-$ clipcat-menu default-config --help
-Output default configuration
-
-Usage: clipcat-menu default-config
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcat-menu list-finder --help`
-
-```text
-$ clipcat-menu list-finder --help
-Print available text finders
-
-Usage: clipcat-menu list-finder
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcat-menu insert --help`
-
-```text
-$ clipcat-menu insert --help
-Insert selected clip into clipboard
-
-Usage: clipcat-menu insert [OPTIONS]
-
-Options:
-  -k, --kinds <KINDS>  Specify which clipboard to insert ("clipboard", "primary", "secondary") [default: clipboard]
-  -h, --help           Print help
-```
-
-#### `clipcat-menu remove --help`
-
-```text
-$ clipcat-menu remove --help
-Remove selected clip
-
-Usage: clipcat-menu remove
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcat-menu edit --help`
-
-```text
-$ clipcat-menu edit --help
-Edit selected clip
-
-Usage: clipcat-menu edit --editor <EDITOR>
-
-Options:
-  -e, --editor <EDITOR>  Specify a external editor [env: EDITOR=]
-  -h, --help             Print help
-```
-
-</details>
-
-<details>
-<summary><code>clipcat-notify subcommands --help</code></summary>
-
-#### `clipcat-notify version --help`
-
-```text
-$ clipcat-notify version --help
-Print version information
-
-Usage: clipcat-notify version
-
-Options:
-  -h, --help  Print help
-```
-
-#### `clipcat-notify completions --help`
-
-```text
-$ clipcat-notify completions --help
-Output shell completion code for the specified shell (bash, zsh, fish)
-
-Usage: clipcat-notify completions <SHELL>
-
-Arguments:
-  <SHELL>  [possible values: bash, elvish, fish, powershell, zsh]
-
-Options:
-  -h, --help  Print help
+  -c, --config <CONFIG_FILE>   Specify a configuration file [env: CLIPCAT_GUI_CONFIG_FILE_PATH=]
+      --log-level <LOG_LEVEL>  Specify a log level [env: CLIPCAT_GUI_LOG_LEVEL=]
+  -h, --help                   Print help
+  -V, --version                Print version
 ```
 
 </details>
@@ -809,6 +421,7 @@ Options:
 | `clipcatd`     | `$XDG_CONFIG_HOME/clipcat/clipcatd.toml`     |
 | `clipcatctl`   | `$XDG_CONFIG_HOME/clipcat/clipcatctl.toml`   |
 | `clipcat-menu` | `$XDG_CONFIG_HOME/clipcat/clipcat-menu.toml` |
+| `clipcat-gui`  | `$XDG_CONFIG_HOME/clipcat/clipcat-gui.toml`  |
 
 <details>
     <summary>Configuration for <b>clipcatd</b></summary>
@@ -837,10 +450,17 @@ history_file_path = "/home/<username>/.cache/clipcat/clipcatd-history"
 # If this value is omitted, `clipcatd` will place the PID file in `$XDG_RUNTIME_DIR/clipcatd.pid`.
 pid_file = "/run/user/<user-id>/clipcatd.pid"
 
-# Controls how often the program updates its stored value of the Linux primary selection.
-# In the Linux environment, the primary selection automatically updates to reflect the currently highlighted text or object,
-# typically updating with every mouse movement.
+# Time window (milliseconds) for collapsing incremental selection updates of the same clipboard kind.
+# Some applications (e.g. Chrome, VSCode, Meld) update the selection for every character while dragging,
+# which can flood history with near-duplicate entries. Within this window, a prefix/suffix grow-or-shrink
+# plaintext update replaces the previous current entry instead of creating a new one.
+# Applies to both primary and clipboard selections. Set to 0 to disable.
 primary_threshold_ms = 5000
+
+# Maximum character-count difference for incremental deduplication.
+# Omit (or set to null) for no limit (default). Set to a small number (e.g. 1)
+# to only collapse single-character incremental updates.
+# max_incremental_change_chars = 1
 
 [log]
 # Emit log messages to a log file.
@@ -920,11 +540,6 @@ identifier = "instance-0"
 [desktop_notification]
 # Enable desktop notifications.
 enable = true
-
-# Path for an icon; the given icon will be displayed in the desktop notification,
-# if your desktop notification server supports showing an icon.
-# If this value is not provided, the default value `accessories-clipboard` will be used.
-icon = "/path/to/the/icon"
 
 # Timeout duration in milliseconds.
 # This sets the time from when the notification is displayed until it is closed by the notification server.
@@ -1109,6 +724,51 @@ args = []
 
 </details>
 
+<details>
+    <summary>Configuration for <b>clipcat-gui</b> (Linux-only)</summary>
+
+```toml
+[daemon]
+# gRPC endpoint of the `clipcatd` daemon.
+endpoint = "/tmp/clipcat/grpc.sock"
+
+# Maximum gRPC message size (in bytes) accepted from the server.
+grpc_max_message_size = 16777216
+
+# Maximum number of characters shown in clip previews.
+preview_length = 80
+
+[tray]
+# Maximum number of recent clips shown in the tray menu.
+menu_length = 20
+
+[manager]
+# Ordered save-file dialog backends to try for "Save As".
+save_dialog_backends = ["rfd", "zenity", "kdialog", "yad"]
+
+[manager.font]
+# Font family names to try first for fallback/proportional rendering.
+families = []
+
+# Extra font file paths to load (absolute or `~`/env-expanded).
+paths = []
+
+[log]
+# Emit log messages to systemd-journald.
+emit_journald = true
+
+# Emit log messages to stdout.
+emit_stdout = false
+
+# Emit log messages to stderr.
+emit_stderr = false
+
+# Log level.
+level = "INFO"
+```
+
+</details>
+
 ## Integration
 
 <details>
@@ -1283,7 +943,7 @@ systemctl --user status clipcat.service
 - `clipcatd`: The `clipcat` server (daemon).
 - `clipcatctl`: The `clipcat` client that provides a command line interface.
 - `clipcat-menu`: The `clipcat` client that utilizes a built-in or external finder to select clips.
-
+- `clipcat-gui`: The `clipcat` GUI client (Linux-only). It provides a system tray and a clipboard manager window.
 - `clipcat-notify`: A tool for monitoring clipboard events. It watches the clipboard and exits when a change is detected, returning an exit code of 0 for success and 1 for errors.
 
 > [!Note]

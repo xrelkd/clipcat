@@ -12,6 +12,9 @@ pub trait PlatformClipboard: Sync + Send {
 
     async fn clear(&self, kind: ClipboardKind) -> Result<()>;
 
+    /// Lists MIME types currently available for the clipboard selection.
+    async fn list_mime_types(&self, kind: ClipboardKind) -> Result<Vec<String>>;
+
     /// # Errors
     fn subscribe(&self) -> Result<Subscriber>;
 

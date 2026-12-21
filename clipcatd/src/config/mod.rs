@@ -28,7 +28,19 @@ pub struct Config {
 
     pub pid_file: PathBuf,
 
+    /// Time window (ms) for collapsing incremental selection updates of the
+    /// same clipboard kind. Within this window, a
+    /// prefix/suffix-growing-or-shrinking plaintext update replaces the
+    /// previous current entry instead of creating a new history item.
+    /// Set to 0 to disable time-based deduplication.
     pub primary_threshold_ms: i64,
+
+    /// Maximum character-count difference allowed when collapsing incremental
+    /// selection updates. Omit for no limit (default); only the time window and
+    /// prefix/suffix relation apply. Set to a small number (e.g. 1) to
+    /// collapse only single-character incremental updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_incremental_change_chars: Option<usize>,
 
     pub max_history: usize,
 
@@ -63,6 +75,7 @@ impl Default for Config {
             daemonize: true,
             pid_file: Self::default_pid_file_path(),
             primary_threshold_ms: Self::default_primary_threshold_ms(),
+            max_incremental_change_chars: Self::default_max_incremental_change_chars(),
             max_history: Self::default_max_history(),
             clear_history_on_start: false,
             history_file_path: Self::default_history_file_path(),
@@ -129,6 +142,9 @@ impl Config {
 
     #[inline]
     pub const fn default_primary_threshold_ms() -> i64 { 5000 }
+
+    #[inline]
+    pub const fn default_max_incremental_change_chars() -> Option<usize> { None }
 
     #[inline]
     pub const fn default_max_history() -> usize { 50 }
@@ -202,6 +218,7 @@ impl From<Config> for clipcat_server::Config {
         Config {
             grpc,
             primary_threshold_ms,
+            max_incremental_change_chars,
             max_history,
             clear_history_on_start,
             synchronize_selection_with_clipboard,
@@ -241,6 +258,7 @@ impl From<Config> for clipcat_server::Config {
             grpc_local_socket,
             grpc_access_token,
             primary_threshold,
+            max_incremental_change_chars,
             max_history,
             clear_history_on_start,
             synchronize_selection_with_clipboard,
@@ -283,6 +301,7 @@ mod tests {
         assert_eq!(config.daemonize, deserialized.daemonize);
         assert_eq!(config.max_history, deserialized.max_history);
         assert_eq!(config.primary_threshold_ms, deserialized.primary_threshold_ms);
+        assert_eq!(config.max_incremental_change_chars, deserialized.max_incremental_change_chars);
         assert_eq!(config.clear_history_on_start, deserialized.clear_history_on_start);
         assert_eq!(
             config.synchronize_selection_with_clipboard,
@@ -298,6 +317,7 @@ mod tests {
         assert_eq!(config.max_history, 100);
         assert!(config.daemonize);
         assert_eq!(config.primary_threshold_ms, 5000);
+        assert_eq!(config.max_incremental_change_chars, None);
         assert!(!config.clear_history_on_start);
         assert!(config.synchronize_selection_with_clipboard);
         assert!(config.snippets.is_empty(), "expected default config to have no snippets");

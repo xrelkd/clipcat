@@ -28,17 +28,19 @@ impl ExternalEditor {
     }
 
     /// # Errors
-    /// # Panics
-    ///
-    /// This function panics while failed to get current timestamp.
     pub async fn execute(&self, data: &str) -> Result<String, Error> {
         let tmp_file = {
             let timestamp =
-                SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).expect("system time");
+                SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
 
             [
                 std::env::temp_dir(),
-                PathBuf::from(format!(".{}-{:?}", clipcat_base::PROJECT_NAME, timestamp)),
+                PathBuf::from(format!(
+                    ".{}-{}-{:?}",
+                    clipcat_base::PROJECT_NAME,
+                    std::process::id(),
+                    timestamp
+                )),
             ]
             .into_iter()
             .collect::<PathBuf>()

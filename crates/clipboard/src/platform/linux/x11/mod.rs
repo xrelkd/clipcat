@@ -24,7 +24,7 @@ use x11rb::{
 };
 
 pub use self::error::Error;
-use crate::ClipboardKind;
+use crate::{ClipboardKind, uri_list};
 
 const LONG_TIMEOUT: Duration = Duration::from_secs(2);
 const SHORT_SLEEP: Duration = Duration::from_millis(5);
@@ -78,17 +78,31 @@ impl Atoms {
     }
 }
 
+/// Loads clipboard content from the X11 backend.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the X11 clipboard cannot be read or the requested
+/// content type is unavailable or unsupported.
 pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardContent, Error> {
     let (conn, _, window, atoms) = open(None)?;
     let requested = mime.unwrap_or(mime::TEXT_PLAIN_UTF_8);
     if requested.type_() == mime::TEXT {
-        for target in [atoms.utf8_string, atoms.text_plain_utf8, atoms.text] {
+        let mut targets = Vec::with_capacity(4);
+        if uri_list::is_uri_list_mime(&requested)
+            && let Ok(atom) = intern_atom(&conn, b"text/uri-list")
+        {
+            targets.push(atom);
+        }
+        targets.extend([atoms.utf8_string, atoms.text_plain_utf8, atoms.text]);
+
+        for target in targets {
             match read_selection(&conn, window, &atoms, kind, target) {
                 Ok(bytes) => {
                     let text = String::from_utf8(bytes).map_err(|_| Error::UnsupportedContent)?;
                     drop(conn.destroy_window(window));
                     drop(conn.flush());
-                    return Ok(ClipboardContent::Plaintext(text));
+                    return Ok(uri_list::resolve_text_content(&requested, &text));
                 }
                 Err(Error::ContentNotAvailable) => {}
                 Err(err) => return Err(err),
@@ -111,6 +125,15 @@ pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardCo
     Err(Error::UnsupportedContent)
 }
 
+/// Stores clipboard content in the X11 backend.
+///
+/// This function claims selection ownership and serves the stored content to
+/// requestors from a background thread.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the X11 connection cannot be established or
+/// selection ownership cannot be claimed.
 pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error> {
     let (conn, _screen, window, atoms) = open(None)?;
     let selection = atoms.selection(kind);
@@ -218,6 +241,12 @@ pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error
     Ok(())
 }
 
+/// Clears the X11 clipboard selection.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the X11 connection or selection-clear request
+/// fails.
 pub fn clear(kind: ClipboardKind) -> Result<(), Error> {
     let (conn, _screen, window, atoms) = open(None)?;
     let selection = atoms.selection(kind);
@@ -235,6 +264,70 @@ pub fn clear(kind: ClipboardKind) -> Result<(), Error> {
     drop(conn.destroy_window(window));
     conn.flush().context(error::ConnectionSnafu)?;
     Ok(())
+}
+
+/// Lists available MIME/target type names currently offered by the X11
+/// selection.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the X11 clipboard cannot be queried.
+pub fn list_mime_types(kind: ClipboardKind) -> Result<Vec<String>, Error> {
+    let (conn, _screen, window, atoms) = open(None)?;
+    let selection = atoms.selection(kind);
+
+    drop(
+        conn.convert_selection(window, selection, atoms.targets, atoms.property, CURRENT_TIME)
+            .context(error::ConnectionSnafu)?,
+    );
+    conn.flush().context(error::ConnectionSnafu)?;
+
+    let deadline = Instant::now() + LONG_TIMEOUT;
+    while Instant::now() < deadline {
+        let Some(event) = conn.poll_for_event().context(error::ConnectionSnafu)? else {
+            thread::sleep(SHORT_SLEEP);
+            continue;
+        };
+
+        let Event::SelectionNotify(event) = event else {
+            continue;
+        };
+        if event.requestor != window || event.selection != selection {
+            continue;
+        }
+        if event.property == Atom::from(AtomEnum::NONE) {
+            drop(conn.destroy_window(window));
+            drop(conn.flush());
+            return Ok(Vec::new());
+        }
+
+        let reply = conn
+            .get_property(false, window, event.property, AtomEnum::NONE, 0, 1024 * 64)
+            .context(error::ConnectionSnafu)?
+            .reply()
+            .context(error::ReplySnafu)?;
+
+        let mut formats = Vec::new();
+        if let Some(values) = reply.value32() {
+            for atom in values {
+                let name = conn
+                    .get_atom_name(atom)
+                    .context(error::ConnectionSnafu)?
+                    .reply()
+                    .context(error::ReplySnafu)?
+                    .name;
+                formats.push(String::from_utf8_lossy(&name).into_owned());
+            }
+        }
+
+        drop(conn.destroy_window(window));
+        drop(conn.flush());
+        return Ok(formats);
+    }
+
+    drop(conn.destroy_window(window));
+    drop(conn.flush());
+    Ok(Vec::new())
 }
 
 fn intern_atom(conn: &RustConnection, name: &[u8]) -> Result<Atom, Error> {

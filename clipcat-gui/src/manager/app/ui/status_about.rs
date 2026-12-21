@@ -1,0 +1,180 @@
+use eframe::egui;
+
+use crate::{cli::ManagerPage, manager::app::ManagerApp};
+
+impl ManagerApp {
+    pub(in crate::manager::app) fn update_secondary_page(&mut self, ui: &mut egui::Ui) -> bool {
+        let ctx = ui.ctx().clone();
+        let mut close = false;
+        let mut force_close = false;
+        let mut toggle_help = false;
+        ctx.input(|input| {
+            for event in &input.events {
+                let egui::Event::Key { key, pressed: true, modifiers, .. } = event else {
+                    continue;
+                };
+                let ctrl_or_cmd = modifiers.ctrl || modifiers.command;
+                match key {
+                    egui::Key::Escape => close = true,
+                    egui::Key::W if ctrl_or_cmd => force_close = true,
+                    egui::Key::Q if !ctrl_or_cmd && !modifiers.alt => close = true,
+                    egui::Key::F1 => toggle_help = true,
+                    egui::Key::Slash if !ctrl_or_cmd && modifiers.shift => {
+                        toggle_help = true;
+                    }
+                    _ => {}
+                }
+            }
+        });
+        if toggle_help {
+            self.show_help = !self.show_help;
+        }
+        if force_close || (close && !self.show_help) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return true;
+        }
+        if close && self.show_help {
+            self.show_help = false;
+        }
+
+        if self.page == ManagerPage::Status
+            && self.daemon_status.daemon_version.is_none()
+            && self.daemon_status.last_error.is_none()
+        {
+            self.refresh_daemon_status();
+        }
+        let _panel = egui::CentralPanel::default().show(ui, |ui| {
+            let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                self.render_header(ui, self.clips.len());
+                self.render_tabs(ui);
+                match self.page {
+                    ManagerPage::Status => self.render_status_page(ui),
+                    ManagerPage::About => Self::render_about_page(ui),
+                    ManagerPage::Clips => {}
+                }
+            });
+        });
+        self.render_help(&ctx);
+        false
+    }
+
+    pub(in crate::manager::app) fn render_tabs(&mut self, ui: &mut egui::Ui) {
+        drop(ui.horizontal(|ui| {
+            drop(ui.selectable_value(&mut self.page, ManagerPage::Clips, "Clips"));
+            drop(ui.selectable_value(&mut self.page, ManagerPage::Status, "Status"));
+            drop(ui.selectable_value(&mut self.page, ManagerPage::About, "About"));
+        }));
+        ui.add_space(6.0);
+        drop(ui.separator());
+        ui.add_space(6.0);
+    }
+
+    pub(in crate::manager::app) fn render_status_page(&mut self, ui: &mut egui::Ui) {
+        let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(12));
+        let _frame = frame.show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            drop(ui.heading("Status"));
+            ui.add_space(8.0);
+            if ui.button("↻ Refresh status").clicked() {
+                self.refresh_daemon_status();
+            }
+            ui.add_space(8.0);
+
+            let watcher = self
+                .daemon_status
+                .watcher_state
+                .map_or_else(|| String::from("Unknown"), |s| format!("{s:?}"));
+            let version = self
+                .daemon_status
+                .daemon_version
+                .clone()
+                .unwrap_or_else(|| String::from("Unknown"));
+            let clips = self
+                .daemon_status
+                .clip_count
+                .map_or_else(|| String::from("Unknown"), |n| n.to_string());
+            let last_error =
+                self.daemon_status.last_error.clone().unwrap_or_else(|| String::from("-"));
+
+            let _grid = egui::Grid::new("daemon-status-grid")
+                .num_columns(2)
+                .spacing([16.0, 8.0])
+                .show(ui, |ui| {
+                    for (k, v) in [
+                        ("Daemon endpoint", self.daemon_status.server_endpoint.clone()),
+                        ("Daemon version", version),
+                        ("Watcher state", watcher),
+                        ("Clips (daemon)", clips),
+                        ("Config file", self.daemon_status.config_file.clone()),
+                        ("Last error", last_error),
+                    ] {
+                        drop(ui.label(egui::RichText::new(k).strong()));
+                        drop(ui.add(egui::Label::new(v).wrap()));
+                        ui.end_row();
+                    }
+                });
+
+            ui.add_space(12.0);
+            if ui.button("Toggle watcher").clicked() {
+                match self.client.toggle_watcher_blocking() {
+                    Ok(state) => {
+                        self.daemon_status.watcher_state = Some(state);
+                        self.daemon_status.last_error = None;
+                        self.status = format!("Watcher: {state:?}");
+                    }
+                    Err(err) => {
+                        self.daemon_status.last_error = Some(err.to_string());
+                        self.status = format!("Failed to toggle watcher: {err}");
+                    }
+                }
+            }
+        });
+    }
+
+    pub(in crate::manager::app) fn render_about_page(ui: &mut egui::Ui) {
+        let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(12));
+        let _frame = frame.show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            drop(ui.heading("About"));
+            ui.add_space(8.0);
+
+            let version = clipcat_base::PROJECT_VERSION;
+            let _grid =
+                egui::Grid::new("about-grid").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                    for (k, v) in [
+                        ("Application", clipcat_base::PROJECT_NAME_WITH_INITIAL_CAPITAL.to_owned()),
+                        ("GUI", format!("{} {version}", clipcat_base::GUI_PROGRAM_NAME)),
+                        ("Description", "Clipboard manager GUI (manager + tray)".to_owned()),
+                        ("License", "GPL-3.0-only".to_owned()),
+                        ("Repository", "https://github.com/xrelkd/clipcat".to_owned()),
+                        ("Build", crate::shadow::CLAP_LONG_VERSION.to_owned()),
+                    ] {
+                        drop(ui.label(egui::RichText::new(k).strong()));
+                        drop(ui.add(egui::Label::new(v).wrap()));
+                        ui.end_row();
+                    }
+                });
+        });
+    }
+
+    pub(in crate::manager::app) fn render_header(&self, ui: &mut egui::Ui, clip_count: usize) {
+        drop(ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+            drop(ui.horizontal(|ui| {
+                let logo_size = egui::vec2(22.0, 22.0);
+                if let Some(logo) = self.icons.logo.as_ref() {
+                    drop(ui.add(egui::Image::new(logo).fit_to_exact_size(logo_size)));
+                }
+                drop(ui.heading("Clipcat"));
+            }));
+        }));
+        drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            let status = if self.status.is_empty() {
+                format!("{clip_count} clips")
+            } else {
+                format!("{clip_count} clips · {}", self.status)
+            };
+            drop(ui.small(status));
+        }));
+        ui.add_space(4.0);
+    }
+}

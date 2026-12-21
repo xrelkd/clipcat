@@ -22,13 +22,15 @@ use std::str::FromStr;
 use time::OffsetDateTime;
 
 pub use self::proto::{
-    BatchRemoveRequest, BatchRemoveResponse, ClipEntry, ClipEntryMetadata, ClipboardKind,
+    BatchRemoveRequest, BatchRemoveResponse, ClipBatchRemoved, ClipEntry, ClipEntryMetadata,
+    ClipInserted, ClipMarked, ClipRemoved, ClipReplaced, ClipboardCleared, ClipboardKind,
     GetCurrentClipRequest, GetCurrentClipResponse, GetRequest, GetResponse,
     GetSystemVersionResponse, InsertRequest, InsertResponse, LengthResponse, ListRequest,
     ListResponse, MarkRequest, MarkResponse, RemoveRequest, RemoveResponse, SubscribeEvent,
     SubscribeRequest, UpdateRequest, UpdateResponse, WatcherState, WatcherStateReply,
     clips_client::ClipsClient,
     clips_server::{Clips, ClipsServer},
+    subscribe_event,
     system_client::SystemClient,
     system_server::{System, SystemServer},
     watcher_client::WatcherClient,

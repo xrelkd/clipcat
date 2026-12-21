@@ -240,10 +240,10 @@ impl Cli {
             Some(Commands::Version { client }) if client => {
                 std::io::stdout()
                     .write_all(Self::command().render_long_version().as_bytes())
-                    .expect("Failed to write to stdout");
+                    .context(error::WriteStdoutSnafu)?;
                 std::io::stdout()
                     .write_all(format!("Client Version: {client_version}\n").as_bytes())
-                    .expect("Failed to write to stdout");
+                    .context(error::WriteStdoutSnafu)?;
 
                 return Ok(0);
             }
@@ -254,11 +254,11 @@ impl Cli {
                 return Ok(0);
             }
             Some(Commands::DefaultConfig) => {
-                let config_text =
-                    toml::to_string_pretty(&Config::default()).expect("Config is serializable");
+                let config_text = toml::to_string_pretty(&Config::default())
+                    .map_err(|err| Error::Operation { error: err.to_string() })?;
                 std::io::stdout()
                     .write_all(config_text.as_bytes())
-                    .expect("Failed to write to stdout");
+                    .context(error::WriteStdoutSnafu)?;
                 return Ok(0);
             }
             _ => {}
@@ -290,10 +290,10 @@ impl Cli {
                     );
                     std::io::stdout()
                         .write_all(Self::command().render_long_version().as_bytes())
-                        .expect("Failed to write to stdout");
+                        .context(error::WriteStdoutSnafu)?;
                     std::io::stdout()
                         .write_all(info.as_bytes())
-                        .expect("Failed to write to stdout");
+                        .context(error::WriteStdoutSnafu)?;
 
                     return Ok(0);
                 }

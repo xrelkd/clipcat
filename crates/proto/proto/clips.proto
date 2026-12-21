@@ -118,6 +118,38 @@ message BatchRemoveResponse {
 message SubscribeRequest {
   uint64 preview_length = 1;
 }
+
 message SubscribeEvent {
+  oneof kind {
+    ClipInserted inserted = 1;
+    ClipRemoved removed = 2;
+    ClipBatchRemoved batch_removed = 3;
+    ClipboardCleared cleared = 4;
+    ClipMarked marked = 5;
+    ClipReplaced replaced = 6;
+  }
+}
+
+message ClipInserted {
   ClipEntryMetadata metadata = 1;
+}
+
+message ClipRemoved {
+  uint64 id = 1;
+}
+
+message ClipBatchRemoved {
+  repeated uint64 ids = 1;
+}
+
+message ClipboardCleared {}
+
+message ClipMarked {
+  uint64 id = 1;
+  ClipboardKind kind = 2;
+}
+
+message ClipReplaced {
+  uint64 old_id = 1;
+  ClipEntryMetadata new_metadata = 2;
 }
