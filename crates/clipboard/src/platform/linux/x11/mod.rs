@@ -24,7 +24,7 @@ use x11rb::{
 };
 
 pub use self::error::Error;
-use crate::ClipboardKind;
+use crate::{ClipboardKind, uri_list};
 
 const LONG_TIMEOUT: Duration = Duration::from_secs(2);
 const SHORT_SLEEP: Duration = Duration::from_millis(5);
@@ -88,13 +88,21 @@ pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardCo
     let (conn, _, window, atoms) = open(None)?;
     let requested = mime.unwrap_or(mime::TEXT_PLAIN_UTF_8);
     if requested.type_() == mime::TEXT {
-        for target in [atoms.utf8_string, atoms.text_plain_utf8, atoms.text] {
+        let mut targets = Vec::with_capacity(4);
+        if uri_list::is_uri_list_mime(&requested)
+            && let Ok(atom) = intern_atom(&conn, b"text/uri-list")
+        {
+            targets.push(atom);
+        }
+        targets.extend([atoms.utf8_string, atoms.text_plain_utf8, atoms.text]);
+
+        for target in targets {
             match read_selection(&conn, window, &atoms, kind, target) {
                 Ok(bytes) => {
                     let text = String::from_utf8(bytes).map_err(|_| Error::UnsupportedContent)?;
                     drop(conn.destroy_window(window));
                     drop(conn.flush());
-                    return Ok(ClipboardContent::Plaintext(text));
+                    return Ok(uri_list::resolve_text_content(&requested, &text));
                 }
                 Err(Error::ContentNotAvailable) => {}
                 Err(err) => return Err(err),

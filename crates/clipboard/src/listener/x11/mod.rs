@@ -246,10 +246,12 @@ fn extract_mime(formats: &mut Vec<String>) -> Option<mime::Mime> {
             1
         } else if format.starts_with("image") {
             2
-        } else if format.starts_with("text") {
+        } else if format == "text/uri-list" {
             3
-        } else if format == "UTF8_STRING" {
+        } else if format.starts_with("text") {
             4
+        } else if format == "UTF8_STRING" {
+            5
         } else {
             u8::MAX
         }
