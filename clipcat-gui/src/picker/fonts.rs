@@ -21,7 +21,9 @@ pub(super) fn configure_style(ctx: &egui::Context) {
 }
 
 pub(super) fn configure_fonts(ctx: &egui::Context) {
-    let fonts_to_load = load_fallback_fonts();
+    let mut fonts_to_load = load_fallback_fonts();
+    fonts_to_load.extend(load_symbol_fonts());
+
     if fonts_to_load.is_empty() {
         tracing::warn!(
             "No fallback fonts found for clipcat-gui picker; non-default scripts may not render \
@@ -31,8 +33,14 @@ pub(super) fn configure_fonts(ctx: &egui::Context) {
     }
 
     let mut fonts = egui::FontDefinitions::default();
-    for (idx, (path, data)) in fonts_to_load.into_iter().enumerate() {
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut idx = 0usize;
+    for (path, data) in fonts_to_load {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
         let name = format!("fallback-{idx}");
+        idx += 1;
         tracing::info!("Loaded fallback font for clipcat-gui picker: {}", path.display());
         drop(fonts.font_data.insert(name.clone(), Arc::new(egui::FontData::from_owned(data))));
 
@@ -70,6 +78,72 @@ fn load_fallback_fonts() -> Vec<(PathBuf, Vec<u8>)> {
     }
 
     loaded
+}
+
+fn load_symbol_fonts() -> Vec<(PathBuf, Vec<u8>)> {
+    let mut loaded: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+
+    for family in [
+        "Noto Color Emoji",
+        "Noto Emoji",
+        "Apple Color Emoji",
+        "Segoe UI Emoji",
+        "Twitter Color Emoji",
+        "JoyPixels",
+        "Noto Sans Symbols2",
+        "Noto Sans Symbols",
+        "Symbola",
+        "DejaVu Sans",
+    ] {
+        if let Some((path, data)) = load_font_from_fontconfig_family(family)
+            && seen.insert(path.clone())
+        {
+            loaded.push((path, data));
+        }
+    }
+
+    loaded
+}
+
+fn load_font_from_fontconfig_family(family: &str) -> Option<(PathBuf, Vec<u8>)> {
+    let pattern = format!(":family={family}");
+    let output = std::process::Command::new("fc-list")
+        .args([pattern.as_str(), "file", "style"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut candidates: Vec<(u8, PathBuf)> = Vec::new();
+    for line in stdout.lines() {
+        let Some((path_part, style_part)) = line.split_once(':') else {
+            continue;
+        };
+        let path = PathBuf::from(path_part.trim());
+        if !is_supported_font_file(&path) {
+            continue;
+        }
+        let style = style_part.to_ascii_lowercase();
+        let rank = if style.contains("regular") {
+            0
+        } else if style.contains("book") || style.contains("normal") || style.contains("medium") {
+            1
+        } else {
+            2
+        };
+        candidates.push((rank, path));
+    }
+
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, path) in candidates {
+        if let Ok(data) = std::fs::read(&path) {
+            return Some((path, data));
+        }
+    }
+    None
 }
 
 fn load_font_from_fontconfig_lang(lang: &str) -> Option<(PathBuf, Vec<u8>)> {

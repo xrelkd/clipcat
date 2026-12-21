@@ -11,6 +11,7 @@ use crate::{
     daemon,
     picker::{
         fonts,
+        icons::ActionIcons,
         preview::{PreviewContent, PreviewData, PreviewImage, render_image_preview},
         save_dialog,
     },
@@ -30,6 +31,7 @@ pub(super) struct PickerApp {
     edit_state: Option<EditState>,
     subscription: mpsc::UnboundedReceiver<ClipEvent>,
     show_help: bool,
+    icons: ActionIcons,
 }
 
 #[expect(
@@ -70,6 +72,7 @@ impl PickerApp {
     ) -> Self {
         fonts::configure_fonts(&cc.egui_ctx);
         fonts::configure_style(&cc.egui_ctx);
+        let icons = ActionIcons::load(&cc.egui_ctx);
         let selected = clips.first().map(|clip| clip.id);
         Self {
             client,
@@ -84,6 +87,7 @@ impl PickerApp {
             edit_state: None,
             subscription,
             show_help: false,
+            icons,
         }
     }
 
@@ -463,23 +467,37 @@ impl PickerApp {
                     continue;
                 };
                 let ctrl_or_cmd = modifiers.ctrl || modifiers.command;
+                let plain = !ctrl_or_cmd && !modifiers.alt;
+                let can_vim = plain && !wants_keyboard && !editing;
                 match key {
                     egui::Key::Escape => action.close = true,
                     egui::Key::W if ctrl_or_cmd => action.force_close = true,
-                    egui::Key::Enter if !ctrl_or_cmd => action.enter = true,
-                    egui::Key::ArrowDown | egui::Key::J if !ctrl_or_cmd => action.delta += 1,
-                    egui::Key::ArrowUp | egui::Key::K if !ctrl_or_cmd => action.delta -= 1,
+                    egui::Key::Q if can_vim => action.close = true,
+                    egui::Key::Enter if plain => action.enter = true,
+                    egui::Key::ArrowDown | egui::Key::J if plain => action.delta += 1,
+                    egui::Key::ArrowUp | egui::Key::K if plain => action.delta -= 1,
+                    egui::Key::N if ctrl_or_cmd => action.delta += 1,
+                    egui::Key::P if ctrl_or_cmd => action.delta -= 1,
+                    egui::Key::U if ctrl_or_cmd => action.delta -= 10,
                     egui::Key::PageDown => action.delta += 10,
                     egui::Key::PageUp => action.delta -= 10,
                     egui::Key::Home => action.jump_first = true,
                     egui::Key::End => action.jump_last = true,
-                    egui::Key::Delete if !ctrl_or_cmd => action.delete = true,
+                    egui::Key::G if plain && modifiers.shift => action.jump_last = true,
+                    egui::Key::G if plain && !modifiers.shift && can_vim => {
+                        action.jump_first = true;
+                    }
+                    egui::Key::Delete if plain => action.delete = true,
                     egui::Key::D if ctrl_or_cmd => action.delete = true,
+                    egui::Key::X if can_vim => action.delete = true,
                     egui::Key::S if ctrl_or_cmd => action.save = true,
                     egui::Key::E if ctrl_or_cmd => action.edit_toggle = true,
+                    egui::Key::I if can_vim => action.edit_toggle = true,
                     egui::Key::R if ctrl_or_cmd => action.refresh = true,
                     egui::Key::F5 => action.refresh = true,
                     egui::Key::F if ctrl_or_cmd => action.focus_search = true,
+                    egui::Key::Slash if can_vim && !modifiers.shift => action.focus_search = true,
+                    egui::Key::Slash if can_vim && modifiers.shift => action.toggle_help = true,
                     egui::Key::F1 => action.toggle_help = true,
                     _ => {}
                 }
@@ -506,16 +524,16 @@ impl PickerApp {
     }
 
     fn render_header(&self, ui: &mut egui::Ui, clip_count: usize) {
-        drop(ui.horizontal(|ui| {
+        drop(ui.vertical_centered(|ui| {
             drop(ui.heading("Clipcat"));
-            drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let status = if self.status.is_empty() {
-                    format!("{clip_count} clips")
-                } else {
-                    format!("{clip_count} clips · {}", self.status)
-                };
-                drop(ui.small(status));
-            }));
+        }));
+        drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            let status = if self.status.is_empty() {
+                format!("{clip_count} clips")
+            } else {
+                format!("{clip_count} clips · {}", self.status)
+            };
+            drop(ui.small(status));
         }));
         ui.add_space(4.0);
     }
@@ -526,10 +544,22 @@ impl PickerApp {
         drop(ui.horizontal(|ui| {
             drop(ui.label("Search"));
             drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                toggle_help_clicked =
-                    ui.small_button("?").on_hover_text("Keyboard shortcuts (F1)").clicked();
+                let help_btn = if let Some(icon) = self.icons.help.as_ref() {
+                    ui.add(
+                        egui::Button::image(
+                            egui::Image::new(icon).fit_to_exact_size(egui::vec2(14.0, 14.0)),
+                        )
+                        .small(),
+                    )
+                } else {
+                    ui.small_button("?")
+                };
+                toggle_help_clicked = help_btn.on_hover_text("Keyboard shortcuts (F1)").clicked();
+
                 refresh_clicked =
-                    ui.button("↻ Refresh").on_hover_text("Refresh clips (Ctrl+R / F5)").clicked();
+                    Self::action_button(ui, self.icons.refresh.as_ref(), "Refresh", true, false)
+                        .on_hover_text("Refresh clips (Ctrl+R / F5)")
+                        .clicked();
                 drop(
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
@@ -816,6 +846,26 @@ impl PickerApp {
         drop(ui.add(egui::Label::new(egui::RichText::new(text)).wrap().selectable(true)));
     }
 
+    fn action_button(
+        ui: &mut egui::Ui,
+        icon: Option<&egui::TextureHandle>,
+        label: &str,
+        enabled: bool,
+        strong: bool,
+    ) -> egui::Response {
+        let text =
+            if strong { egui::RichText::new(label).strong() } else { egui::RichText::new(label) };
+        let button = if let Some(icon) = icon {
+            egui::Button::image_and_text(
+                egui::Image::new(icon).fit_to_exact_size(egui::vec2(16.0, 16.0)),
+                text,
+            )
+        } else {
+            egui::Button::new(text)
+        };
+        ui.add_enabled(enabled, button)
+    }
+
     fn render_actions(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         drop(ui.separator());
@@ -826,38 +876,43 @@ impl PickerApp {
                 .selected_metadata()
                 .is_some_and(|metadata| metadata.mime.type_() == mime::TEXT);
 
-            if ui.button("✖ Delete").on_hover_text("Delete selected clip (Del / Ctrl+D)").clicked()
-            {
+            let delete = Self::action_button(ui, self.icons.delete.as_ref(), "Delete", true, false)
+                .on_hover_text("Delete selected clip (Del / Ctrl+D)");
+            if delete.clicked() {
                 if editing {
                     self.cancel_edit();
                 }
                 self.delete_selected();
             }
-            if ui.button("⤓ Save As").on_hover_text("Save selected clip to file (Ctrl+S)").clicked()
-            {
+
+            let save = Self::action_button(ui, self.icons.save.as_ref(), "Save As", true, false)
+                .on_hover_text("Save selected clip to file (Ctrl+S)");
+            if save.clicked() {
                 self.save_selected();
             }
-            let edit_label = if editing { "✓ Done" } else { "✎ Edit" };
+
+            let edit_label = if editing { "Done" } else { "Edit" };
             let edit_hint = if editing {
                 "Save changes and exit edit mode (Ctrl+E)"
             } else {
                 "Edit selected text clip (Ctrl+E)"
             };
-            if ui
-                .add_enabled(can_edit || editing, egui::Button::new(edit_label))
-                .on_hover_text(edit_hint)
-                .clicked()
-            {
+            let edit = Self::action_button(
+                ui,
+                self.icons.edit.as_ref(),
+                edit_label,
+                can_edit || editing,
+                false,
+            )
+            .on_hover_text(edit_hint);
+            if edit.clicked() {
                 self.toggle_edit(ctx);
             }
 
             drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let promote = ui
-                    .add_enabled(
-                        !editing,
-                        egui::Button::new(egui::RichText::new("↵ Promote").strong()),
-                    )
-                    .on_hover_text("Promote selected clip to clipboard (Enter)");
+                let promote =
+                    Self::action_button(ui, self.icons.promote.as_ref(), "Promote", !editing, true)
+                        .on_hover_text("Promote selected clip to clipboard (Enter)");
                 if promote.clicked() && self.promote_selected() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -948,17 +1003,17 @@ impl PickerApp {
                     .show(ui, |ui| {
                         for (key, action) in [
                             ("Enter", "Promote selected clip"),
-                            ("Ctrl+E", "Edit text clip / save & exit edit"),
+                            ("Ctrl+E / i", "Edit text clip / save & exit edit"),
                             ("Esc", "Cancel edit, or close picker"),
-                            ("Ctrl+W", "Close picker"),
+                            ("Ctrl+W / q", "Close picker"),
                             ("Ctrl+S", "Save selected clip as file"),
-                            ("Del / Ctrl+D", "Delete selected clip"),
+                            ("Del / Ctrl+D / x", "Delete selected clip"),
                             ("Ctrl+R / F5", "Refresh clips"),
-                            ("Ctrl+F", "Focus search"),
-                            ("Up / Down / J / K", "Move selection"),
-                            ("PageUp / PageDown", "Move selection by 10"),
-                            ("Home / End", "Jump to first / last"),
-                            ("F1", "Toggle this help"),
+                            ("Ctrl+F / /", "Focus search"),
+                            ("j / k / ↑ / ↓ / Ctrl+N / Ctrl+P", "Move selection"),
+                            ("PageDown / PageUp / Ctrl+U", "Move selection by page"),
+                            ("g / G / Home / End", "Jump to first / last"),
+                            ("F1 / ?", "Toggle this help"),
                         ] {
                             drop(ui.label(egui::RichText::new(key).strong()));
                             drop(ui.label(action));
