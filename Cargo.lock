@@ -1119,7 +1119,6 @@ dependencies = [
  "directories",
  "exitcode",
  "libc",
- "linicon",
  "mime",
  "serde",
  "shadow-rs",
