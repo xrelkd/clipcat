@@ -65,6 +65,8 @@
               stable.rust-std
               targets.x86_64-unknown-linux-musl.stable.rust-std
               targets.aarch64-unknown-linux-musl.stable.rust-std
+              targets.x86_64-unknown-linux-gnu.stable.rust-std
+              targets.aarch64-unknown-linux-gnu.stable.rust-std
               default.rustfmt
             ];
 
@@ -107,9 +109,44 @@
             else
               null;
 
+          crossPkgsGnu =
+            if isCross then
+              import nixpkgs {
+                inherit system;
+                crossSystem = {
+                  config = "aarch64-unknown-linux-gnu";
+                };
+                overlays = [
+                  self.overlays.default
+                  fenix.overlays.default
+                ];
+              }
+            else if isCrossFromAarch64 then
+              import nixpkgs {
+                inherit system;
+                crossSystem = {
+                  config = "x86_64-unknown-linux-gnu";
+                };
+                overlays = [
+                  self.overlays.default
+                  fenix.overlays.default
+                ];
+              }
+            else
+              null;
+
           rustPlatformCrossMusl =
             if isCross || isCrossFromAarch64 then
               crossPkgs.pkgsStatic.makeRustPlatform {
+                cargo = rustToolchain;
+                rustc = rustToolchain;
+              }
+            else
+              null;
+
+          rustPlatformCrossGnu =
+            if isCross || isCrossFromAarch64 then
+              crossPkgsGnu.makeRustPlatform {
                 cargo = rustToolchain;
                 rustc = rustToolchain;
               }
@@ -150,6 +187,42 @@
               inherit name version completions;
               rustPlatform = rustPlatformMusl;
             };
+
+            clipcat-cross-aarch64-gnu =
+              if isCross then
+                crossPkgsGnu.callPackage ./devshell/package.nix {
+                  inherit name version completions;
+                  rustPlatform = rustPlatformCrossGnu;
+                }
+              else
+                null;
+
+            clipcat-cross-x86_64-gnu =
+              if isCrossFromAarch64 then
+                crossPkgsGnu.callPackage ./devshell/package.nix {
+                  inherit name version completions;
+                  rustPlatform = rustPlatformCrossGnu;
+                }
+              else
+                null;
+
+            gui-distro-x86_64 =
+              if pkgs.stdenv.hostPlatform.isLinux then
+                pkgs.callPackage ./devshell/package-gui-distro.nix {
+                  clipcat = if isCrossFromAarch64 then clipcat-cross-x86_64-gnu else clipcat;
+                  interpreter = "/lib64/ld-linux-x86-64.so.2";
+                }
+              else
+                null;
+
+            gui-distro-aarch64 =
+              if pkgs.stdenv.hostPlatform.isLinux then
+                pkgs.callPackage ./devshell/package-gui-distro.nix {
+                  clipcat = if isCross then clipcat-cross-aarch64-gnu else clipcat;
+                  interpreter = "/lib/ld-linux-aarch64.so.1";
+                }
+              else
+                null;
             container = pkgs.callPackage ./devshell/container.nix {
               inherit name version;
               clipcat = clipcat-static;
@@ -158,12 +231,14 @@
             deb-x86_64 = pkgs.callPackage ./devshell/package-nfpm.nix {
               inherit name version;
               clipcat-static = if isCrossFromAarch64 then static-x86_64 else clipcat-static;
+              clipcat-gui = gui-distro-x86_64;
               packager = "deb";
               arch = "amd64";
             };
             rpm-x86_64 = pkgs.callPackage ./devshell/package-nfpm.nix {
               inherit name version;
               clipcat-static = if isCrossFromAarch64 then static-x86_64 else clipcat-static;
+              clipcat-gui = gui-distro-x86_64;
               packager = "rpm";
               arch = "x86_64";
             };
@@ -176,6 +251,7 @@
             tarball-x86_64 = pkgs.callPackage ./devshell/package-tarball.nix {
               inherit name version;
               clipcat-static = if isCrossFromAarch64 then static-x86_64 else clipcat-static;
+              clipcat-gui = gui-distro-x86_64;
             };
             static-aarch64 =
               if isCross then
@@ -196,12 +272,14 @@
             deb-aarch64 = pkgs.callPackage ./devshell/package-nfpm.nix {
               inherit name version;
               clipcat-static = static-aarch64;
+              clipcat-gui = gui-distro-aarch64;
               packager = "deb";
               arch = "arm64";
             };
             rpm-aarch64 = pkgs.callPackage ./devshell/package-nfpm.nix {
               inherit name version;
               clipcat-static = static-aarch64;
+              clipcat-gui = gui-distro-aarch64;
               packager = "rpm";
               arch = "aarch64";
             };
@@ -214,6 +292,7 @@
             tarball-aarch64 = pkgs.callPackage ./devshell/package-tarball.nix {
               inherit name version;
               clipcat-static = static-aarch64;
+              clipcat-gui = gui-distro-aarch64;
               target = "aarch64-unknown-linux-musl";
             };
           };
