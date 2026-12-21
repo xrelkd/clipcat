@@ -46,6 +46,18 @@ stdenv.mkDerivation {
     cp ${clipcat-static}/share/fish/vendor_completions.d/* "$staging/usr/share/fish/vendor_completions.d/"
     cp ${clipcat-static}/share/zsh/site-functions/* "$staging/usr/share/zsh/site-functions/"
 
+    mkdir -p "$staging/usr/share/applications"
+    cp ${clipcat-static}/share/applications/clipcat-gui.desktop "$staging/usr/share/applications/"
+
+    for size in 16 22 24 32 48 64 128 256 512; do
+      mkdir -p "$staging/usr/share/icons/hicolor/''${size}x''${size}/apps"
+      cp "${clipcat-static}/share/icons/hicolor/''${size}x''${size}/apps/clipcat.png" \
+        "$staging/usr/share/icons/hicolor/''${size}x''${size}/apps/"
+    done
+    mkdir -p "$staging/usr/share/icons/hicolor/scalable/apps"
+    cp ${clipcat-static}/share/icons/hicolor/scalable/apps/clipcat-tray.svg \
+      "$staging/usr/share/icons/hicolor/scalable/apps/"
+
     mkdir -p $out
     cd "$staging"
     nfpm package -f ${nfpmConfig} --packager ${packager} --target "$out"
