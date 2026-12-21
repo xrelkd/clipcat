@@ -42,14 +42,19 @@
 - [x] Persistent clipboard contents
 - [x] Support for snippets
 - [x] Support for `X11`
-- [x] Support for `Wayland` (experimental)
+- [x] Support for `Wayland`
 - [x] Support for `macOS`
 - [x] Support for `gRPC`
   - [x] gRPC over `HTTP`
   - [x] gRPC over `Unix domain socket`
 - [x] Support for `D-Bus`
+- [x] Provide GUI Client (Linux-only)
 
 ## Screenshots and Demonstration
+
+- Use [clipcat-gui](clipcat-gui) to select clip
+
+  ![screenshot clipat_gui](docs/_static/screenshot-clipcat-gui.png)
 
 - Demonstration with [Rofi](https://github.com/davatorium/rofi)
 
@@ -939,7 +944,6 @@ systemctl --user status clipcat.service
 - `clipcatctl`: The `clipcat` client that provides a command line interface.
 - `clipcat-menu`: The `clipcat` client that utilizes a built-in or external finder to select clips.
 - `clipcat-gui`: The `clipcat` GUI client (Linux-only). It provides a system tray and a clipboard manager window.
-
 - `clipcat-notify`: A tool for monitoring clipboard events. It watches the clipboard and exits when a change is detected, returning an exit code of 0 for success and 1 for errors.
 
 > [!Note]
