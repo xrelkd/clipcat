@@ -216,6 +216,52 @@ impl Clipboard {
     }
 }
 
+impl Clipboard {
+    /// Lists MIME types currently available in the clipboard selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the clipboard backend cannot be queried.
+    pub fn list_mime_types(&self) -> Result<Vec<String>, Error> {
+        #[cfg(all(
+            unix,
+            not(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "android",
+                target_os = "emscripten"
+            ))
+        ))]
+        {
+            self.list_mime_types_linux()
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            // macOS pasteboard sensitive markers are not represented as XDG
+            // MIME types in this backend; no sensitive MIME metadata is
+            // available.
+            Ok(Vec::new())
+        }
+
+        #[cfg(not(any(
+            all(
+                unix,
+                not(any(
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "android",
+                    target_os = "emscripten"
+                ))
+            ),
+            target_os = "macos"
+        )))]
+        {
+            Ok(Vec::new())
+        }
+    }
+}
+
 impl ClipboardSubscribe for Clipboard {
     type Subscriber = Subscriber;
 
@@ -380,6 +426,15 @@ impl Clipboard {
             LinuxClipboardBackend::Wayland => linux::wayland::store(self.clipboard_kind, content)
                 .map_err(|error| Error::WaylandBackend { error }),
             LinuxClipboardBackend::X11 => linux::x11::store(self.clipboard_kind, content)
+                .map_err(|error| Error::X11Backend { error }),
+        }
+    }
+
+    fn list_mime_types_linux(&self) -> Result<Vec<String>, Error> {
+        match self.backend {
+            LinuxClipboardBackend::Wayland => linux::wayland::list_mime_types(self.clipboard_kind)
+                .map_err(|error| Error::WaylandBackend { error }),
+            LinuxClipboardBackend::X11 => linux::x11::list_mime_types(self.clipboard_kind)
                 .map_err(|error| Error::X11Backend { error }),
         }
     }

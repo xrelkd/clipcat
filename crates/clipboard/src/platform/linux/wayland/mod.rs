@@ -81,6 +81,23 @@ pub fn clear(kind: ClipboardKind) -> Result<(), Error> {
     copy::clear(clipboard, copy::Seat::All).map_err(|source| Error::Clear { source })
 }
 
+/// Lists available MIME types currently offered by the Wayland clipboard.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the requested clipboard kind is unsupported or
+/// when querying the Wayland clipboard fails.
+pub fn list_mime_types(kind: ClipboardKind) -> Result<Vec<String>, Error> {
+    let clipboard_type = clipboard_type(kind)?;
+    match paste::get_mime_types(clipboard_type, Seat::Unspecified) {
+        Ok(types) => Ok(types.into_iter().collect()),
+        Err(PasteError::NoSeats | PasteError::ClipboardEmpty | PasteError::NoMimeType) => {
+            Ok(Vec::new())
+        }
+        Err(source) => Err(Error::Read { source }),
+    }
+}
+
 fn clipboard_type(kind: ClipboardKind) -> Result<ClipboardType, Error> {
     match kind {
         ClipboardKind::Clipboard => Ok(ClipboardType::Regular),
