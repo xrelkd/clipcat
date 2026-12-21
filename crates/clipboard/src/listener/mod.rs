@@ -1,5 +1,15 @@
 //! Platform-specific clipboard change listeners.
 
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "emscripten"
+    ))
+))]
+mod common;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(all(
