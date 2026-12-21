@@ -94,7 +94,11 @@ fn load_font_path(
         }
     };
 
-    let name = format!("font-{}-{loaded}", priority_name(priority));
+    let priority_name = match priority {
+        egui::FontPriority::Highest => "highest",
+        egui::FontPriority::Lowest => "lowest",
+    };
+    let name = format!("font-{priority_name}-{loaded}");
     tracing::debug!("Loaded font for clipcat-gui manager: {}", path.display());
     ctx.add_font(egui::FontInsert::new(
         &name,
@@ -108,19 +112,8 @@ fn load_font_path(
 }
 
 #[cfg(target_os = "linux")]
-const fn priority_name(priority: egui::FontPriority) -> &'static str {
-    match priority {
-        egui::FontPriority::Highest => "highest",
-        egui::FontPriority::Lowest => "lowest",
-    }
-}
-
-#[cfg(target_os = "linux")]
 fn fallback_font_queries() -> Vec<String> {
-    const LANGS: &[&str] = &[
-        "zh", "ja", "ko", "ru", "uk", "bg", "ar", "fa", "he", "hi", "th", "lo", "km", "my", "ka",
-        "hy", "am",
-    ];
+    const LANGS: &[&str] = &["zh", "ja", "ko"];
     let mut queries: Vec<String> = LANGS.iter().map(|lang| format!(":lang={lang}")).collect();
     queries.extend(
         [
@@ -128,13 +121,10 @@ fn fallback_font_queries() -> Vec<String> {
             "Noto Sans CJK TC",
             "Noto Sans CJK JP",
             "Noto Sans CJK KR",
-            "Noto Sans Mono CJK SC",
-            "Noto Sans Mono CJK TC",
             "Noto Color Emoji",
             "Noto Emoji",
             "Noto Sans Symbols2",
             "Noto Sans Symbols",
-            "Symbola",
             "Unifont",
         ]
         .into_iter()
