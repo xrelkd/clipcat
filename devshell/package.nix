@@ -17,6 +17,7 @@
   libxi,
   libxrandr,
   libxcb,
+  completions ? null,
 }:
 
 rustPlatform.buildRustPackage {
@@ -56,25 +57,35 @@ rustPlatform.buildRustPackage {
     "--skip=test_x11_primary"
   ];
 
-  postInstall = ''
-    for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui; do
-      installShellCompletion --cmd $cmd \
-        --bash <($out/bin/$cmd completions bash) \
-        --fish <($out/bin/$cmd completions fish) \
-        --zsh  <($out/bin/$cmd completions zsh)
-    done
+  postInstall =
+    (
+      if completions != null then
+        ''
+          mkdir -p $out/share
+          cp -r ${completions}/share/* $out/share/
+        ''
+      else
+        ''
+          for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui; do
+            installShellCompletion --cmd $cmd \
+              --bash <($out/bin/$cmd completions bash) \
+              --fish <($out/bin/$cmd completions fish) \
+              --zsh  <($out/bin/$cmd completions zsh)
+          done
+        ''
+    )
+    + ''
+      install -Dm644 assets/desktop/clipcat-gui.desktop \
+        $out/share/applications/clipcat-gui.desktop
 
-    install -Dm644 assets/desktop/clipcat-gui.desktop \
-      $out/share/applications/clipcat-gui.desktop
+      for size in 16 22 24 32 48 64 128 256 512; do
+        install -Dm644 "assets/icons/hicolor/''${size}x''${size}/apps/clipcat.png" \
+          "$out/share/icons/hicolor/''${size}x''${size}/apps/clipcat.png"
+      done
 
-    for size in 16 22 24 32 48 64 128 256 512; do
-      install -Dm644 "assets/icons/hicolor/''${size}x''${size}/apps/clipcat.png" \
-        "$out/share/icons/hicolor/''${size}x''${size}/apps/clipcat.png"
-    done
-
-    install -Dm644 assets/icons/hicolor/scalable/apps/clipcat-tray.svg \
-      $out/share/icons/hicolor/scalable/apps/clipcat-tray.svg
-  '';
+      install -Dm644 assets/icons/hicolor/scalable/apps/clipcat-tray.svg \
+        $out/share/icons/hicolor/scalable/apps/clipcat-tray.svg
+    '';
 
   postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
     wrapProgram $out/bin/clipcat-gui \

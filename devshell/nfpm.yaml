@@ -9,10 +9,36 @@ priority: "optional"
 maintainer: "xrelkd"
 description: |
   Clipcat - Clipboard manager written in Rust Programming Language.
-  Statically linked binary.
+  CLI binaries are statically linked; GUI binary is dynamically linked.
 vendor: "Clipcat"
 homepage: "https://github.com/xrelkd/clipcat"
 license: "GPL-3.0"
+
+depends:
+  - libc6
+  - libdbus-1-3
+  - libgcc-s1
+  - libgl1
+  - libwayland-client0
+  - libx11-6
+  - libxcursor1
+  - libxi6
+  - libxkbcommon0
+  - libxrandr2
+
+overrides:
+  rpm:
+    depends:
+      - glibc
+      - dbus-libs
+      - libgcc
+      - libwayland-client
+      - libxkbcommon
+      - mesa-libGL
+      - libX11
+      - libXcursor
+      - libXi
+      - libXrandr
 
 contents:
   - src: ./usr/bin/clipcatd
