@@ -5,18 +5,18 @@
   stdenv,
   rustPlatform,
   makeBinaryWrapper,
+  installShellFiles,
   pkg-config,
   protobuf,
-  installShellFiles,
   dbus,
   libGL,
-  libxkbcommon,
-  wayland,
   libx11,
+  libxcb,
   libxcursor,
   libxi,
+  libxkbcommon,
   libxrandr,
-  libxcb,
+  wayland,
   completions ? null,
 }:
 
@@ -42,19 +42,13 @@ rustPlatform.buildRustPackage {
   buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
     dbus
     libGL
-    libxkbcommon
-    wayland
     libx11
+    libxcb
     libxcursor
     libxi
+    libxkbcommon
     libxrandr
-    libxcb
-  ];
-
-  checkFlags = [
-    # Some test cases interact with X11, skip them
-    "--skip=test_x11_clipboard"
-    "--skip=test_x11_primary"
+    wayland
   ];
 
   postInstall =
@@ -62,7 +56,7 @@ rustPlatform.buildRustPackage {
       if completions != null then
         ''
           mkdir -p $out/share
-          cp -r ${completions}/share/* $out/share/
+          cp -r --no-preserve=mode ${completions}/share/* $out/share/
         ''
       else
         ''
@@ -74,7 +68,7 @@ rustPlatform.buildRustPackage {
           done
         ''
     )
-    + ''
+    + lib.optionalString stdenv.hostPlatform.isLinux ''
       install -Dm644 assets/desktop/clipcat-gui.desktop \
         $out/share/applications/clipcat-gui.desktop
 
@@ -93,16 +87,17 @@ rustPlatform.buildRustPackage {
         --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ wayland ]}"
     done
 
-    wrapProgram $out/bin/clipcat-gui \
+    wrapProgram "$out/bin/clipcat-gui" \
       --prefix LD_LIBRARY_PATH : "${
         lib.makeLibraryPath [
           libGL
-          libxkbcommon
-          wayland
           libx11
+          libxcb
           libxcursor
           libxi
+          libxkbcommon
           libxrandr
+          wayland
         ]
       }"
   '';
