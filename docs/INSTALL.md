@@ -41,6 +41,7 @@ export PATH="$PATH:$HOME/bin"
 clipcatd     version
 clipcatctl   version --client
 clipcat-menu version --client
+clipcat-gui  version --client
 ```
 
 ## Build from source
@@ -60,6 +61,7 @@ cd clipcat
 cargo install --path clipcatd
 cargo install --path clipcatctl
 cargo install --path clipcat-menu
+cargo install --path clipcat-gui   # Linux-only
 ```
 
 ## Install via Package Manager
