@@ -416,7 +416,13 @@ impl ManagerApp {
         if focus {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            // `Focus` is ignored on Wayland; request user attention as a
+            // neutral fallback so compositors can highlight the window
+            // (decoration/taskbar) when activation is denied.
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
             ctx.request_repaint();
         }
     }
