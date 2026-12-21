@@ -97,7 +97,7 @@ egui_system_font_provider = "0.38"
 http = "1"
 humansize = "2"
 image = "0.25"
-ksni = "0.2"
+ksni = "0.3"
 rfd = { version = "0.16", default-features = false, features = [
   "tokio",
   "xdg-portal",
