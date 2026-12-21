@@ -5,9 +5,15 @@ use snafu::ResultExt;
 
 use crate::{
     config::Config,
+    daemon,
     error::{self, Error},
-    picker, shadow,
+    manager, shadow,
+    single_instance::SingleInstance,
+    tray,
 };
+
+pub const TRAY_SUBCOMMAND: &str = "tray";
+pub const MANAGER_SUBCOMMAND: &str = "manager";
 
 #[derive(Parser)]
 #[command(
@@ -34,8 +40,6 @@ pub struct Cli {
     log_level: Option<tracing::Level>,
 }
 
-pub const PICKER_SUBCOMMAND: &str = "picker";
-
 #[derive(Subcommand)]
 enum Commands {
     #[clap(about = "Print version information")]
@@ -50,12 +54,27 @@ enum Commands {
     #[clap(about = "Output default configuration")]
     DefaultConfig,
 
-    #[clap(name = PICKER_SUBCOMMAND, about = "Open clipboard picker window")]
-    Picker,
+    #[clap(name = TRAY_SUBCOMMAND, alias = "systray", about = "Run system tray (default)")]
+    Tray,
+
+    #[clap(name = MANAGER_SUBCOMMAND, about = "Open clipboard manager window")]
+    Manager {
+        #[arg(
+            long = "page",
+            value_enum,
+            default_value_t = ManagerPage::Clips,
+            help = "Open manager on a specific page"
+        )]
+        page: ManagerPage,
+    },
 }
 
-impl Default for Cli {
-    fn default() -> Self { Self::parse() }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
+pub enum ManagerPage {
+    #[default]
+    Clips,
+    Status,
+    About,
 }
 
 impl Cli {
@@ -89,18 +108,43 @@ impl Cli {
                     .context(error::WriteStdoutSnafu)?;
                 return Ok(());
             }
-            Some(Commands::Picker) => {
-                let config = load_config(config_file, log_level);
+            Some(Commands::Manager { page }) => {
+                if try_activate_running_manager(page)? {
+                    return Ok(());
+                }
+
+                let _instance = SingleInstance::try_acquire("manager")?;
+                let config_file_path = config_file.unwrap_or_else(Config::search_config_file_path);
+                let config = load_config(Some(config_file_path.clone()), log_level);
                 config.log.registry();
-                return picker::run(config);
+                let runtime =
+                    tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
+                let _runtime_guard = runtime.enter();
+                return manager::run(
+                    runtime.handle(),
+                    manager::RunOptions {
+                        daemon: daemon::Config::from(&config),
+                        save_dialog_backends: config.manager.save_dialog_backends.clone(),
+                        font: config.manager.font.clone(),
+                        page,
+                        server_endpoint: config.daemon.endpoint.to_string(),
+                        config_file: config_file_path.display().to_string(),
+                    },
+                );
             }
-            None => {}
+            Some(Commands::Tray) | None => {}
         }
 
+        let _instance = SingleInstance::try_acquire("tray")?;
         let config = load_config(config_file, log_level);
         config.log.registry();
-        crate::runtime::run(config)
+        let runtime = tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
+        runtime.block_on(tray::run(tray::Config::from(&config)))
     }
+}
+
+impl Default for Cli {
+    fn default() -> Self { Self::parse() }
 }
 
 fn load_config(config_file: Option<PathBuf>, log_level: Option<tracing::Level>) -> Config {
@@ -110,4 +154,19 @@ fn load_config(config_file: Option<PathBuf>, log_level: Option<tracing::Level>) 
         config.log.level = log_level;
     }
     config
+}
+
+fn try_activate_running_manager(page: ManagerPage) -> Result<bool, Error> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context(error::InitializeTokioRuntimeSnafu)?;
+    match runtime.block_on(manager::control::send_show_page(page)) {
+        Ok(()) => Ok(true),
+        Err(manager::control::Error::ConnectSocket { .. }) => Ok(false),
+        Err(err) => {
+            tracing::warn!("Failed to activate running manager instance: {err}");
+            Ok(false)
+        }
+    }
 }

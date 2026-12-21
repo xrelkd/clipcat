@@ -13,7 +13,7 @@ use tokio::sync::broadcast;
 
 use crate::{
     error::Error,
-    memory_store::{Error as MemoryStoreError, MemoryStore},
+    memory_store::{ClipStoreEvent, Error as MemoryStoreError, MemoryStore},
     notification::Notification,
     persistence::Persistence,
     snippets::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
@@ -60,7 +60,9 @@ impl Coordinator {
     pub fn watcher(&self) -> ClipboardWatcher { self.watcher.clone() }
 
     #[inline]
-    pub async fn subscribe(&self) -> broadcast::Receiver<ClipEntry> { self.store.subscribe().await }
+    pub async fn subscribe(&self) -> broadcast::Receiver<ClipStoreEvent> {
+        self.store.subscribe().await
+    }
 
     #[inline]
     pub async fn import(&self, clips: &[ClipEntry]) { self.store.import(clips).await; }
@@ -106,14 +108,11 @@ impl Coordinator {
     }
 
     pub async fn batch_remove(&self, ids: &[u64]) -> Vec<u64> {
-        let mut removed = Vec::new();
-        for &id in ids {
-            if self.store.remove(id).await {
-                if let Err(err) = self.history.remove(id).await {
-                    tracing::warn!("Failed to persist clipboard removal, id {id}, error: {err}");
-                    self.dirty.store(true, Ordering::Release);
-                }
-                removed.push(id);
+        let removed = self.store.remove_batch(ids).await;
+        for &id in &removed {
+            if let Err(err) = self.history.remove(id).await {
+                tracing::warn!("Failed to persist clipboard removal, id {id}, error: {err}");
+                self.dirty.store(true, Ordering::Release);
             }
         }
         removed

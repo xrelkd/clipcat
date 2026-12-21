@@ -7,7 +7,7 @@ use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardContent, ClipboardKind
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 
-use crate::platform_clipboard::PlatformClipboard;
+use crate::{memory_store::ClipStoreEvent, platform_clipboard::PlatformClipboard};
 
 const CLIP_EVENT_CHANNEL_CAPACITY: usize = 64;
 
@@ -26,7 +26,7 @@ pub(super) struct ClipStoreState {
 
     snippet_ids: HashSet<u64>,
 
-    clip_sender: broadcast::Sender<ClipEntry>,
+    clip_sender: broadcast::Sender<ClipStoreEvent>,
 }
 
 impl ClipStoreState {
@@ -48,7 +48,7 @@ impl ClipStoreState {
         }
     }
 
-    pub(super) fn subscribe(&self) -> broadcast::Receiver<ClipEntry> {
+    pub(super) fn subscribe(&self) -> broadcast::Receiver<ClipStoreEvent> {
         self.clip_sender.subscribe()
     }
 
@@ -105,9 +105,9 @@ impl ClipStoreState {
         self.current_clips[usize::from(kind)].and_then(|id| self.clips.get(&id).cloned())
     }
 
-    pub(super) fn insert(&mut self, data: ClipEntry) -> u64 { self.insert_inner(data) }
+    pub(super) fn insert(&mut self, data: ClipEntry) -> u64 { self.insert_inner(data, true) }
 
-    fn insert_inner(&mut self, entry: ClipEntry) -> u64 {
+    fn insert_inner(&mut self, entry: ClipEntry, emit_event: bool) -> u64 {
         if let Some(id) = self.current_clips[usize::from(entry.kind())]
             && let ClipboardContent::Plaintext(text) = entry.as_ref()
             && let Some(current_clip) = self.clips.get(&id)
@@ -123,7 +123,11 @@ impl ClipStoreState {
             };
             let is_incremental_selection = long.starts_with(short) || long.ends_with(short);
             if is_incremental_selection && let Some(clip) = self.clips.remove(&id) {
+                let removed_id = clip.id();
                 let _id = self.timestamp_to_id.remove(&clip.timestamp());
+                if emit_event {
+                    let _unused = self.clip_sender.send(ClipStoreEvent::Removed { id: removed_id });
+                }
             }
         }
 
@@ -132,7 +136,9 @@ impl ClipStoreState {
         drop(self.clips.insert(id, entry.clone()));
         let _unused = self.timestamp_to_id.insert(timestamp, id);
         self.remove_oldest();
-        let _unused = self.clip_sender.send(entry);
+        if emit_event {
+            let _unused = self.clip_sender.send(ClipStoreEvent::Inserted { entry });
+        }
         id
     }
 
@@ -163,14 +169,42 @@ impl ClipStoreState {
     }
 
     pub(super) fn remove_snippet(&mut self, id: u64) -> bool {
-        if self.snippet_ids.remove(&id) { self.clips.remove(&id).is_some() } else { false }
+        if self.snippet_ids.remove(&id) {
+            let removed = self.clips.remove(&id).is_some();
+            if removed {
+                let _unused = self.clip_sender.send(ClipStoreEvent::Removed { id });
+            }
+            removed
+        } else {
+            false
+        }
     }
 
-    pub(super) fn remove(&mut self, id: u64) -> bool { self.remove_inner(id).is_some() }
+    pub(super) fn remove(&mut self, id: u64) -> bool {
+        let removed = self.remove_inner(id).is_some();
+        if removed {
+            let _unused = self.clip_sender.send(ClipStoreEvent::Removed { id });
+        }
+        removed
+    }
+
+    pub(super) fn remove_batch(&mut self, ids: &[u64]) -> Vec<u64> {
+        let mut removed = Vec::new();
+        for &id in ids {
+            if self.remove_inner(id).is_some() {
+                removed.push(id);
+            }
+        }
+        if !removed.is_empty() {
+            let _unused =
+                self.clip_sender.send(ClipStoreEvent::BatchRemoved { ids: removed.clone() });
+        }
+        removed
+    }
 
     fn remove_inner(&mut self, id: u64) -> Option<ClipEntry> {
-        if let Some(id) = self.snippet_ids.get(&id) {
-            return self.clips.get(id).cloned();
+        if self.snippet_ids.contains(&id) {
+            return None;
         }
 
         for kind in ClipboardKind::all_kinds().map(usize::from) {
@@ -191,15 +225,27 @@ impl ClipStoreState {
         self.timestamp_to_id.retain(|_, id| self.snippet_ids.contains(id));
         self.current_clips = [None; ClipboardKind::MAX_LENGTH];
         self.clips.retain(|id, _| self.snippet_ids.contains(id));
+        let _unused = self.clip_sender.send(ClipStoreEvent::Cleared);
     }
 
     pub(super) fn replace(&mut self, old_id: u64, data: &[u8], mime: &mime::Mime) -> (bool, u64) {
-        let kind = self.remove_inner(old_id).map_or(ClipboardKind::Primary, |clip| clip.kind());
-        ClipEntry::new(data, mime, kind, None).map_or((false, old_id), |entry| {
-            let new_id = entry.id();
-            let _ = self.insert_inner(entry);
-            (true, new_id)
-        })
+        let Some(old_clip) = self.clips.get(&old_id).cloned() else {
+            return (false, old_id);
+        };
+        if self.snippet_ids.contains(&old_id) {
+            return (false, old_id);
+        }
+
+        let kind = old_clip.kind();
+        let Ok(new_entry) = ClipEntry::new(data, mime, kind, None) else {
+            return (false, old_id);
+        };
+
+        drop(self.remove_inner(old_id));
+        let new_id = new_entry.id();
+        let _ = self.insert_inner(new_entry.clone(), false);
+        let _unused = self.clip_sender.send(ClipStoreEvent::Replaced { old_id, new_entry });
+        (true, new_id)
     }
 
     pub(super) fn prepare_mark(
@@ -210,6 +256,10 @@ impl ClipStoreState {
         let clip = self.clips.get_mut(&id)?;
         clip.mark(clipboard_kind);
         Some(clip.clone())
+    }
+
+    pub(super) fn emit_marked(&self, id: u64, kind: ClipboardKind) {
+        let _unused = self.clip_sender.send(ClipStoreEvent::Marked { id, kind });
     }
 
     pub(super) fn is_snippet(&self, id: u64) -> bool { self.snippet_ids.contains(&id) }

@@ -27,7 +27,7 @@ pub enum Error {
         source: toml::ser::Error,
     },
 
-    /// The native picker UI could not be created.
+    /// The native manager UI could not be created.
     #[snafu(display("Could not build UI, error: {error}"))]
     BuildUi {
         /// Human-readable error message.
@@ -37,6 +37,13 @@ pub enum Error {
     /// Clip listing failed.
     #[snafu(display("Could not list clips, error: {error}"))]
     ListClips {
+        /// Human-readable error message.
+        error: String,
+    },
+
+    /// Clipboard subscription failed.
+    #[snafu(display("Could not subscribe clipboard events, error: {error}"))]
+    SubscribeClips {
         /// Human-readable error message.
         error: String,
     },
@@ -62,6 +69,20 @@ pub enum Error {
         error: String,
     },
 
+    /// Clip update failed.
+    #[snafu(display("Could not update clip, error: {error}"))]
+    UpdateClip {
+        /// Human-readable error message.
+        error: String,
+    },
+
+    /// Clipboard client service failed.
+    #[snafu(display("Clipboard service error: {error}"))]
+    ClipboardService {
+        /// Human-readable error message.
+        error: String,
+    },
+
     /// Connecting to `clipcatd` failed.
     #[snafu(display("Could not connect to clipcatd, error: {source}"))]
     ConnectDaemon {
@@ -75,8 +96,19 @@ pub enum Error {
         /// Underlying configuration error.
         source: config::Error,
     },
+
+    /// Another GUI instance is already running.
+    #[snafu(display("{source}"))]
+    SingleInstance {
+        /// Underlying singleton lock error.
+        source: crate::single_instance::Error,
+    },
 }
 
 impl From<config::Error> for Error {
     fn from(source: config::Error) -> Self { Self::Config { source } }
+}
+
+impl From<crate::single_instance::Error> for Error {
+    fn from(source: crate::single_instance::Error) -> Self { Self::SingleInstance { source } }
 }

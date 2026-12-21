@@ -11,7 +11,7 @@ use tokio::net::UnixStream;
 
 use self::interceptor::Interceptor;
 pub use self::{
-    clips::{Clips, SubscribeStream},
+    clips::{ClipEvent, Clips, SubscribeStream},
     error::{Error, Result},
     system::System,
     watcher::Watcher,

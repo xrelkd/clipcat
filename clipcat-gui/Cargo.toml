@@ -20,24 +20,31 @@ serde      = { workspace = true }
 serde_with = { workspace = true }
 toml       = { workspace = true }
 
-sigfinn = { workspace = true }
-tokio   = { workspace = true }
+futures = { workspace = true }
+tokio   = { workspace = true, features = ["signal"] }
 
 clap          = { workspace = true }
 clap_complete = { workspace = true }
 http          = { workspace = true }
+humansize     = { workspace = true }
 mime          = { workspace = true }
 shadow-rs     = { workspace = true }
 shellexpand   = { workspace = true }
 snafu         = { workspace = true }
+time          = { workspace = true, features = ["formatting", "local-offset", "macros"] }
 
 clipcat-base   = { workspace = true }
 clipcat-cli    = { workspace = true }
 clipcat-client = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe = { workspace = true }
-ksni   = { workspace = true }
+eframe                    = { workspace = true }
+egui_system_font_provider = { workspace = true }
+image                     = { workspace = true }
+ksni                      = { workspace = true }
+libc                      = { workspace = true }
+linicon                   = { workspace = true }
+rfd                       = { workspace = true }
 
 [build-dependencies]
 shadow-rs = { workspace = true }

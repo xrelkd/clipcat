@@ -2,7 +2,7 @@ use clipcat_base::ClipEntryMetadata;
 use ksni::menu::{MenuItem, StandardItem};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::event::Event;
+use crate::tray::event::Event;
 
 /// System tray state and menu rendering for `clipcat-gui`.
 pub struct ClipcatTray {
@@ -14,7 +14,7 @@ pub struct ClipcatTray {
     pub menu_length: usize,
     /// `StatusNotifier` icon name.
     pub icon_name: String,
-    /// Channel used to send events to the backend task.
+    /// Channel used to send events to the tray event loop task.
     pub event_tx: UnboundedSender<Event>,
 }
 
@@ -33,7 +33,9 @@ impl ksni::Tray for ClipcatTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) { drop(self.event_tx.send(Event::OpenPicker)); }
+    fn activate(&mut self, _x: i32, _y: i32) {
+        drop(self.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::Clips }));
+    }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut items: Vec<MenuItem<Self>> = Vec::new();
@@ -61,7 +63,36 @@ impl ksni::Tray for ClipcatTray {
 
         items.push(MenuItem::Separator);
         items.push(MenuItem::Standard(StandardItem {
-            label: String::from("Exit"),
+            label: String::from("Open Clip Manager"),
+            activate: Box::new(|tray: &mut Self| {
+                drop(
+                    tray.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::Clips }),
+                );
+            }),
+            ..StandardItem::default()
+        }));
+        items.push(MenuItem::Standard(StandardItem {
+            label: String::from("System Status..."),
+            activate: Box::new(|tray: &mut Self| {
+                drop(
+                    tray.event_tx
+                        .send(Event::OpenManager { page: crate::cli::ManagerPage::Status }),
+                );
+            }),
+            ..StandardItem::default()
+        }));
+        items.push(MenuItem::Standard(StandardItem {
+            label: String::from("About..."),
+            activate: Box::new(|tray: &mut Self| {
+                drop(
+                    tray.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::About }),
+                );
+            }),
+            ..StandardItem::default()
+        }));
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::Standard(StandardItem {
+            label: String::from("Quit"),
             activate: Box::new(|tray: &mut Self| {
                 drop(tray.event_tx.send(Event::Quit));
             }),
