@@ -171,8 +171,10 @@ fn build_thread(
                             0
                         } else if format.starts_with("image") {
                             1
-                        } else if format.starts_with("text") {
+                        } else if format == "text/uri-list" {
                             2
+                        } else if format.starts_with("text") {
+                            3
                         } else {
                             u8::MAX
                         }

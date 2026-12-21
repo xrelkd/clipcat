@@ -20,6 +20,7 @@ mod local;
 mod platform;
 mod pubsub;
 mod traits;
+mod uri_list;
 
 pub use clipcat_base::ClipboardKind;
 

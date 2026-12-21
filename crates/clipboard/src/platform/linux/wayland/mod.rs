@@ -10,7 +10,7 @@ use wl_clipboard_rs::{
 };
 
 pub use self::error::Error;
-use crate::ClipboardKind;
+use crate::{ClipboardKind, uri_list};
 
 /// Loads clipboard content from the Wayland backend.
 ///
@@ -24,7 +24,8 @@ pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardCo
             load(kind, Some(mime::TEXT_PLAIN_UTF_8)).or_else(|_| load(kind, Some(mime::IMAGE_PNG)))
         }
         Some(mime) if mime.type_() == mime::TEXT => {
-            read_text(kind).map(ClipboardContent::Plaintext)
+            let text = read_text(kind)?;
+            Ok(uri_list::resolve_text_content(&mime, &text))
         }
         Some(mime) if mime.type_() == mime::IMAGE => {
             let (width, height, bytes) = read_image(kind)?;

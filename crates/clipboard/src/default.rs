@@ -29,6 +29,8 @@ use crate::listener::{WaylandListener, X11Listener};
     ))
 ))]
 use crate::platform::linux;
+#[cfg(target_os = "macos")]
+use crate::uri_list;
 use crate::{
     ClipboardKind, ClipboardLoad, ClipboardStore, ClipboardSubscribe, Error, Subscriber,
     traits::EventObserver,
@@ -222,8 +224,38 @@ impl Clipboard {
     /// # Errors
     ///
     /// Returns an [`Error`] when the clipboard backend cannot be queried.
-    pub fn list_mime_types(&self) -> Result<Vec<String>, Error> {
-        #[cfg(all(
+    #[cfg(target_os = "macos")]
+    pub const fn list_mime_types(&self) -> Result<Vec<String>, Error> {
+        // macOS pasteboard sensitive markers are not represented as XDG
+        // MIME types in this backend; no sensitive MIME metadata is
+        // available.
+        Ok(Vec::new())
+    }
+
+    /// Lists MIME types currently available in the clipboard selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the clipboard backend cannot be queried.
+    #[cfg(all(
+        unix,
+        not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android",
+            target_os = "emscripten"
+        ))
+    ))]
+    pub fn list_mime_types(&self) -> Result<Vec<String>, Error> { self.list_mime_types_linux() }
+
+    /// Lists MIME types currently available in the clipboard selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the clipboard backend cannot be queried.
+    #[cfg(not(any(
+        target_os = "macos",
+        all(
             unix,
             not(any(
                 target_os = "macos",
@@ -231,35 +263,9 @@ impl Clipboard {
                 target_os = "android",
                 target_os = "emscripten"
             ))
-        ))]
-        {
-            self.list_mime_types_linux()
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            // macOS pasteboard sensitive markers are not represented as XDG
-            // MIME types in this backend; no sensitive MIME metadata is
-            // available.
-            Ok(Vec::new())
-        }
-
-        #[cfg(not(any(
-            all(
-                unix,
-                not(any(
-                    target_os = "macos",
-                    target_os = "ios",
-                    target_os = "android",
-                    target_os = "emscripten"
-                ))
-            ),
-            target_os = "macos"
-        )))]
-        {
-            Ok(Vec::new())
-        }
-    }
+        )
+    )))]
+    pub const fn list_mime_types(&self) -> Result<Vec<String>, Error> { Ok(Vec::new()) }
 }
 
 impl ClipboardSubscribe for Clipboard {
@@ -298,7 +304,7 @@ impl ClipboardLoad for Clipboard {
                             Error::from(err)
                         }
                     })?;
-                    Ok(ClipboardContent::Plaintext(text))
+                    Ok(uri_list::resolve_text_content(&mime, &text))
                 }
                 Some(mime) if mime.type_() == mime::IMAGE => {
                     let image = arboard.get().image().map_err(|err| {
