@@ -96,8 +96,19 @@ pub enum Error {
         /// Underlying configuration error.
         source: config::Error,
     },
+
+    /// Another GUI instance is already running.
+    #[snafu(display("{source}"))]
+    SingleInstance {
+        /// Underlying singleton lock error.
+        source: crate::single_instance::Error,
+    },
 }
 
 impl From<config::Error> for Error {
     fn from(source: config::Error) -> Self { Self::Config { source } }
+}
+
+impl From<crate::single_instance::Error> for Error {
+    fn from(source: crate::single_instance::Error) -> Self { Self::SingleInstance { source } }
 }

@@ -42,6 +42,7 @@ eframe                    = { workspace = true }
 egui_system_font_provider = { workspace = true }
 image                     = { workspace = true }
 ksni                      = { workspace = true }
+libc                      = { workspace = true }
 linicon                   = { workspace = true }
 rfd                       = { workspace = true }
 

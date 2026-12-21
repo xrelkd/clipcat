@@ -952,6 +952,7 @@ dependencies = [
  "humansize",
  "image",
  "ksni",
+ "libc",
  "linicon",
  "mime",
  "rfd",
