@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo/clipcat.png" alt="Clipcat logo" width="160" />
+</p>
+
 <h1 align="center">Clipcat</h1>
 
 <p align="center">
@@ -525,11 +529,6 @@ identifier = "instance-0"
 # Enable desktop notifications.
 enable = true
 
-# Path for an icon; the given icon will be displayed in the desktop notification,
-# if your desktop notification server supports showing an icon.
-# If this value is not provided, the default value `accessories-clipboard` will be used.
-icon = "/path/to/the/icon"
-
 # Timeout duration in milliseconds.
 # This sets the time from when the notification is displayed until it is closed by the notification server.
 timeout_ms = 2000
@@ -728,9 +727,6 @@ grpc_max_message_size = 16777216
 preview_length = 80
 
 [tray]
-# `StatusNotifier` icon name used by the tray item.
-icon_name = "edit-paste"
-
 # Maximum number of recent clips shown in the tray menu.
 menu_length = 20
 
