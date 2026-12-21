@@ -121,6 +121,23 @@ impl Worker {
             .map(|(kind, &enable)| (ClipboardKind::from(kind), enable))
         {
             if enable {
+                match platform_clipboard.list_mime_types(kind).await {
+                    Ok(mime_types) if clip_filter.filter_sensitive_mime_type(mime_types.iter()) => {
+                        tracing::info!(
+                            "Sensitive content detected while loading initial {kind} clipboard, \
+                             ignore it"
+                        );
+                        continue;
+                    }
+                    Ok(_mime_types) => {}
+                    Err(error) => {
+                        tracing::debug!(
+                            "Failed to list MIME types for initial {kind} clipboard, fallback to \
+                             content loading: {error}"
+                        );
+                    }
+                }
+
                 match platform_clipboard.load(kind, None).await {
                     Ok(data) => {
                         if !clip_filter.filter_clipboard_content(data.as_ref()) {

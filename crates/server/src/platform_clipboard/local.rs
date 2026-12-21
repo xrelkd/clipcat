@@ -61,5 +61,8 @@ impl traits::PlatformClipboard for Clipboard {
     }
 
     #[inline]
+    async fn list_mime_types(&self, _kind: ClipboardKind) -> Result<Vec<String>> { Ok(Vec::new()) }
+
+    #[inline]
     fn supported_clipboard_kinds(&self) -> Vec<ClipboardKind> { vec![ClipboardKind::Clipboard] }
 }
