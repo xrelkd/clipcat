@@ -7,7 +7,10 @@ use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardContent, ClipboardKind
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 
-use crate::{memory_store::ClipStoreEvent, platform_clipboard::PlatformClipboard};
+use crate::{
+    memory_store::{ClipStoreEvent, config},
+    platform_clipboard::PlatformClipboard,
+};
 
 const CLIP_EVENT_CHANNEL_CAPACITY: usize = 64;
 
@@ -15,6 +18,8 @@ pub(super) struct ClipStoreState {
     platform_clipboard: Arc<dyn PlatformClipboard>,
 
     primary_threshold: time::Duration,
+
+    max_incremental_change_chars: Option<usize>,
 
     capacity: usize,
 
@@ -32,13 +37,14 @@ pub(super) struct ClipStoreState {
 impl ClipStoreState {
     pub(super) fn new(
         platform_clipboard: Arc<dyn PlatformClipboard>,
-        capacity: usize,
-        primary_threshold: time::Duration,
+        config: config::Config,
     ) -> Self {
         let (clip_sender, _) = broadcast::channel(CLIP_EVENT_CHANNEL_CAPACITY);
+        let config::Config { capacity, primary_threshold, max_incremental_change_chars } = config;
         Self {
             platform_clipboard,
             primary_threshold,
+            max_incremental_change_chars,
             capacity,
             clips: HashMap::new(),
             current_clips: [None; ClipboardKind::MAX_LENGTH],
@@ -121,7 +127,11 @@ impl ClipStoreState {
             } else {
                 (current_text, text)
             };
-            let is_incremental_selection = long.starts_with(short) || long.ends_with(short);
+            let char_diff = long.chars().count().saturating_sub(short.chars().count());
+            let within_char_limit =
+                self.max_incremental_change_chars.is_none_or(|limit| char_diff <= limit);
+            let is_incremental_selection =
+                within_char_limit && (long.starts_with(short) || long.ends_with(short));
             if is_incremental_selection && let Some(clip) = self.clips.remove(&id) {
                 let removed_id = clip.id();
                 let _id = self.timestamp_to_id.remove(&clip.timestamp());
@@ -265,9 +275,6 @@ impl ClipStoreState {
 
     pub(super) fn is_snippet(&self, id: u64) -> bool { self.snippet_ids.contains(&id) }
 }
-
-#[cfg(test)]
-pub(super) const DEFAULT_CAPACITY: usize = 40;
 
 #[cfg(test)]
 pub(super) const fn channel_capacity() -> usize { CLIP_EVENT_CHANNEL_CAPACITY }

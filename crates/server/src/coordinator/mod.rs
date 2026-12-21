@@ -375,7 +375,8 @@ mod tests {
             clip_filter,
             notification.clone(),
         );
-        let store = MemoryStore::new(platform_clipboard.clone());
+        let store =
+            MemoryStore::new(platform_clipboard.clone(), crate::memory_store::Config::default());
         let persistence = Persistence::new(dir.path()).await.unwrap();
         let coordinator =
             Coordinator::new(store, persistence, watcher, notification, Duration::from_millis(100));

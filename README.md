@@ -445,10 +445,17 @@ history_file_path = "/home/<username>/.cache/clipcat/clipcatd-history"
 # If this value is omitted, `clipcatd` will place the PID file in `$XDG_RUNTIME_DIR/clipcatd.pid`.
 pid_file = "/run/user/<user-id>/clipcatd.pid"
 
-# Controls how often the program updates its stored value of the Linux primary selection.
-# In the Linux environment, the primary selection automatically updates to reflect the currently highlighted text or object,
-# typically updating with every mouse movement.
+# Time window (milliseconds) for collapsing incremental selection updates of the same clipboard kind.
+# Some applications (e.g. Chrome, VSCode, Meld) update the selection for every character while dragging,
+# which can flood history with near-duplicate entries. Within this window, a prefix/suffix grow-or-shrink
+# plaintext update replaces the previous current entry instead of creating a new one.
+# Applies to both primary and clipboard selections. Set to 0 to disable.
 primary_threshold_ms = 5000
+
+# Maximum character-count difference for incremental deduplication.
+# Omit (or set to null) for no limit (default). Set to a small number (e.g. 1)
+# to only collapse single-character incremental updates.
+# max_incremental_change_chars = 1
 
 [log]
 # Emit log messages to a log file.
