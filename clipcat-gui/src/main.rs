@@ -7,7 +7,7 @@ mod daemon;
 #[cfg(target_os = "linux")]
 mod error;
 #[cfg(target_os = "linux")]
-mod picker;
+mod manager;
 #[cfg(target_os = "linux")]
 mod tray;
 

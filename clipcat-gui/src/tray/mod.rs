@@ -65,8 +65,8 @@ async fn run_backend(config: Config) {
                     tracing::warn!("Failed to promote clip {id}: {err}");
                 }
             },
-            Event::OpenPicker => {
-                spawn_picker_process();
+            Event::OpenManager { page } => {
+                spawn_manager_process(page);
             }
             Event::Quit => {
                 tracing::info!("Quit requested from tray menu");
@@ -208,28 +208,39 @@ fn apply_clip_event(handle: &ksni::Handle<ClipcatTray>, event: clipcat_client::C
     });
 }
 
-fn spawn_picker_process() {
+fn spawn_manager_process(page: crate::cli::ManagerPage) {
     let Ok(exe) = std::env::current_exe() else {
-        tracing::warn!("Failed to resolve current executable for picker");
+        tracing::warn!("Failed to resolve current executable for manager");
         return;
     };
 
-    match tokio::process::Command::new(exe).arg(crate::cli::PICKER_SUBCOMMAND).spawn() {
+    let page = match page {
+        crate::cli::ManagerPage::Clips => "clips",
+        crate::cli::ManagerPage::Status => "status",
+        crate::cli::ManagerPage::About => "about",
+    };
+
+    match tokio::process::Command::new(exe)
+        .arg(crate::cli::MANAGER_SUBCOMMAND)
+        .arg("--page")
+        .arg(page)
+        .spawn()
+    {
         Ok(mut child) => {
             drop(tokio::spawn(async move {
                 match child.wait().await {
                     Ok(status) if !status.success() => {
-                        tracing::warn!("Picker process exited with status: {status}");
+                        tracing::warn!("Manager process exited with status: {status}");
                     }
                     Ok(_) => {}
                     Err(err) => {
-                        tracing::warn!("Failed to wait for picker process: {err}");
+                        tracing::warn!("Failed to wait for manager process: {err}");
                     }
                 }
             }));
         }
         Err(err) => {
-            tracing::warn!("Failed to spawn picker window: {err}");
+            tracing::warn!("Failed to spawn manager window: {err}");
         }
     }
 }

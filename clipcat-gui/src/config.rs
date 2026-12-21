@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 use snafu::{ResultExt, Snafu};
 
-/// Save-file dialog backend used by the picker "Save As" action.
+/// Save-file dialog backend used by the manager "Save As" action.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SaveDialogBackend {

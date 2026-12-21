@@ -1,7 +1,7 @@
 mod config;
 
-use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
-use clipcat_client::{Client as GrpcClient, ClipEvent, Clips};
+use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind, ClipboardWatcherState};
+use clipcat_client::{Client as GrpcClient, ClipEvent, Clips, System, Watcher};
 use futures::StreamExt;
 use snafu::ResultExt;
 use tokio::{
@@ -33,6 +33,18 @@ enum Command {
         data: Vec<u8>,
         mime: mime::Mime,
         reply: oneshot::Sender<Result<(bool, u64), Error>>,
+    },
+    GetVersion {
+        reply: oneshot::Sender<Result<String, Error>>,
+    },
+    GetWatcherState {
+        reply: oneshot::Sender<Result<ClipboardWatcherState, Error>>,
+    },
+    GetLength {
+        reply: oneshot::Sender<Result<usize, Error>>,
+    },
+    ToggleWatcher {
+        reply: oneshot::Sender<Result<ClipboardWatcherState, Error>>,
     },
 }
 
@@ -135,6 +147,30 @@ impl Client {
         rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
     }
 
+    pub fn get_version_blocking(&self) -> Result<String, Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::GetVersion { reply })?;
+        rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
+    pub fn get_watcher_state_blocking(&self) -> Result<ClipboardWatcherState, Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::GetWatcherState { reply })?;
+        rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
+    pub fn get_length_blocking(&self) -> Result<usize, Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::GetLength { reply })?;
+        rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
+    pub fn toggle_watcher_blocking(&self) -> Result<ClipboardWatcherState, Error> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::ToggleWatcher { reply })?;
+        rx.blocking_recv().unwrap_or_else(|_| Err(worker_lost_error()))
+    }
+
     fn send(&self, command: Command) -> Result<(), Error> {
         self.tx.send(command).map_err(|_| worker_lost_error())
     }
@@ -229,6 +265,22 @@ async fn run_worker(config: Config, mut rx: mpsc::UnboundedReceiver<Command>) {
                 let result = handle_update(&config, &mut client, id, data, mime).await;
                 drop(reply.send(result));
             }
+            Command::GetVersion { reply } => {
+                let result = handle_get_version(&config, &mut client).await;
+                drop(reply.send(result));
+            }
+            Command::GetWatcherState { reply } => {
+                let result = handle_get_watcher_state(&config, &mut client).await;
+                drop(reply.send(result));
+            }
+            Command::GetLength { reply } => {
+                let result = handle_get_length(&config, &mut client).await;
+                drop(reply.send(result));
+            }
+            Command::ToggleWatcher { reply } => {
+                let result = handle_toggle_watcher(&config, &mut client).await;
+                drop(reply.send(result));
+            }
         }
     }
 }
@@ -309,5 +361,49 @@ async fn handle_update(
     grpc.update(id, &data, mime).await.map_err(|err| {
         *client = None;
         Error::UpdateClip { error: err.to_string() }
+    })
+}
+
+async fn handle_get_version(
+    config: &Config,
+    client: &mut Option<GrpcClient>,
+) -> Result<String, Error> {
+    let grpc = ensure_client(config, client).await?;
+    grpc.get_version().await.map(|v| v.to_string()).map_err(|err| {
+        *client = None;
+        Error::ClipboardService { error: err.to_string() }
+    })
+}
+
+async fn handle_get_watcher_state(
+    config: &Config,
+    client: &mut Option<GrpcClient>,
+) -> Result<ClipboardWatcherState, Error> {
+    let grpc = ensure_client(config, client).await?;
+    grpc.get_watcher_state().await.map_err(|err| {
+        *client = None;
+        Error::ClipboardService { error: err.to_string() }
+    })
+}
+
+async fn handle_get_length(
+    config: &Config,
+    client: &mut Option<GrpcClient>,
+) -> Result<usize, Error> {
+    let grpc = ensure_client(config, client).await?;
+    grpc.length().await.map_err(|err| {
+        *client = None;
+        Error::ClipboardService { error: err.to_string() }
+    })
+}
+
+async fn handle_toggle_watcher(
+    config: &Config,
+    client: &mut Option<GrpcClient>,
+) -> Result<ClipboardWatcherState, Error> {
+    let grpc = ensure_client(config, client).await?;
+    grpc.toggle_watcher().await.map_err(|err| {
+        *client = None;
+        Error::ClipboardService { error: err.to_string() }
     })
 }

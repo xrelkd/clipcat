@@ -26,7 +26,7 @@ pub(super) fn configure_fonts(ctx: &egui::Context) {
 
     if fonts_to_load.is_empty() {
         tracing::warn!(
-            "No fallback fonts found for clipcat-gui picker; non-default scripts may not render \
+            "No fallback fonts found for clipcat-gui manager; non-default scripts may not render \
              correctly"
         );
         return;
@@ -41,7 +41,7 @@ pub(super) fn configure_fonts(ctx: &egui::Context) {
         }
         let name = format!("fallback-{idx}");
         idx += 1;
-        tracing::info!("Loaded fallback font for clipcat-gui picker: {}", path.display());
+        tracing::info!("Loaded fallback font for clipcat-gui manager: {}", path.display());
         drop(fonts.font_data.insert(name.clone(), Arc::new(egui::FontData::from_owned(data))));
 
         if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {

@@ -27,7 +27,7 @@ pub enum Error {
         source: toml::ser::Error,
     },
 
-    /// The native picker UI could not be created.
+    /// The native manager UI could not be created.
     #[snafu(display("Could not build UI, error: {error}"))]
     BuildUi {
         /// Human-readable error message.

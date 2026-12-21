@@ -7,11 +7,19 @@ use crate::{
     config::Config,
     daemon,
     error::{self, Error},
-    picker, shadow, tray,
+    manager, shadow, tray,
 };
 
 pub const TRAY_SUBCOMMAND: &str = "tray";
-pub const PICKER_SUBCOMMAND: &str = "picker";
+pub const MANAGER_SUBCOMMAND: &str = "manager";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
+pub enum ManagerPage {
+    #[default]
+    Clips,
+    Status,
+    About,
+}
 
 #[derive(Parser)]
 #[command(
@@ -55,8 +63,16 @@ enum Commands {
     #[clap(name = TRAY_SUBCOMMAND, alias = "systray", about = "Run system tray (default)")]
     Tray,
 
-    #[clap(name = PICKER_SUBCOMMAND, about = "Open clipboard picker window")]
-    Picker,
+    #[clap(name = MANAGER_SUBCOMMAND, about = "Open clipboard manager window")]
+    Manager {
+        #[arg(
+            long = "page",
+            value_enum,
+            default_value_t = ManagerPage::Clips,
+            help = "Open manager on a specific page"
+        )]
+        page: ManagerPage,
+    },
 }
 
 impl Default for Cli {
@@ -94,17 +110,22 @@ impl Cli {
                     .context(error::WriteStdoutSnafu)?;
                 return Ok(());
             }
-            Some(Commands::Picker) => {
-                let config = load_config(config_file, log_level);
+            Some(Commands::Manager { page }) => {
+                let config_file_path = config_file.unwrap_or_else(Config::search_config_file_path);
+                let config = load_config(Some(config_file_path.clone()), log_level);
                 config.log.registry();
                 let runtime =
                     tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
                 let _runtime_guard = runtime.enter();
                 let save_dialog_backends = config.save_dialog_backends.clone();
-                return picker::run(
+                let server_endpoint = config.server_endpoint.to_string();
+                return manager::run(
                     runtime.handle(),
                     daemon::Config::from(&config),
                     save_dialog_backends,
+                    page,
+                    server_endpoint,
+                    config_file_path.display().to_string(),
                 );
             }
             Some(Commands::Tray) | None => {}

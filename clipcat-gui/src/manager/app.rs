@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 
-use clipcat_base::{ClipEntryMetadata, ClipboardContent};
+use clipcat_base::{ClipEntryMetadata, ClipboardContent, ClipboardWatcherState};
 use clipcat_client::ClipEvent;
 use eframe::egui;
 use time::{UtcOffset, format_description::well_known::Rfc3339};
 use tokio::sync::mpsc;
 
 use crate::{
+    cli::ManagerPage,
     config::SaveDialogBackend,
     daemon,
-    picker::{
+    manager::{
         fonts,
         icons::ActionIcons,
         preview::{PreviewContent, PreviewData, PreviewImage, render_image_preview},
@@ -17,8 +18,24 @@ use crate::{
     },
 };
 
-/// Native picker window state.
-pub(super) struct PickerApp {
+#[derive(Clone, Debug)]
+struct DaemonStatus {
+    server_endpoint: String,
+    config_file: String,
+    daemon_version: Option<String>,
+    watcher_state: Option<ClipboardWatcherState>,
+    clip_count: Option<usize>,
+    last_error: Option<String>,
+}
+
+pub(super) struct ManagerLaunch {
+    pub page: ManagerPage,
+    pub server_endpoint: String,
+    pub config_file: String,
+}
+
+/// Native manager window state.
+pub(super) struct ManagerApp {
     client: daemon::Client,
     clips: Vec<ClipEntryMetadata>,
     filter: String,
@@ -32,6 +49,8 @@ pub(super) struct PickerApp {
     subscription: mpsc::UnboundedReceiver<ClipEvent>,
     show_help: bool,
     icons: ActionIcons,
+    page: ManagerPage,
+    daemon_status: DaemonStatus,
 }
 
 #[expect(
@@ -61,19 +80,28 @@ struct EditState {
     focus_requested: bool,
 }
 
-impl PickerApp {
-    /// Creates a new picker application.
+impl ManagerApp {
+    /// Creates a new manager application.
     pub(super) fn new(
         cc: &eframe::CreationContext<'_>,
         client: daemon::Client,
         clips: Vec<ClipEntryMetadata>,
         save_dialog_backends: Vec<SaveDialogBackend>,
         subscription: mpsc::UnboundedReceiver<ClipEvent>,
+        launch: ManagerLaunch,
     ) -> Self {
         fonts::configure_fonts(&cc.egui_ctx);
         fonts::configure_style(&cc.egui_ctx);
         let icons = ActionIcons::load(&cc.egui_ctx);
         let selected = clips.first().map(|clip| clip.id);
+        let daemon_status = DaemonStatus {
+            server_endpoint: launch.server_endpoint,
+            config_file: launch.config_file,
+            daemon_version: None,
+            watcher_state: None,
+            clip_count: Some(clips.len()),
+            last_error: None,
+        };
         Self {
             client,
             clips,
@@ -88,6 +116,8 @@ impl PickerApp {
             subscription,
             show_help: false,
             icons,
+            page: launch.page,
+            daemon_status,
         }
     }
 
@@ -189,6 +219,249 @@ impl PickerApp {
                 }
             }
         }
+    }
+
+    fn refresh_daemon_status(&mut self) {
+        self.daemon_status.clip_count = Some(self.clips.len());
+        match self.client.get_version_blocking() {
+            Ok(version) => {
+                self.daemon_status.daemon_version = Some(version);
+                self.daemon_status.last_error = None;
+            }
+            Err(err) => {
+                self.daemon_status.last_error = Some(err.to_string());
+            }
+        }
+        match self.client.get_watcher_state_blocking() {
+            Ok(state) => {
+                self.daemon_status.watcher_state = Some(state);
+            }
+            Err(err) => {
+                self.daemon_status.last_error = Some(err.to_string());
+            }
+        }
+        match self.client.get_length_blocking() {
+            Ok(length) => {
+                self.daemon_status.clip_count = Some(length);
+            }
+            Err(err) => {
+                self.daemon_status.last_error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn update_clips_page(&mut self, ctx: &egui::Context) -> bool {
+        let mut filtered = self.filtered_clips();
+        self.sync_selection(&filtered);
+        if self.handle_input(ctx, &filtered) {
+            return true;
+        }
+        if let Some(selected) = self.selected {
+            self.ensure_preview(ctx, selected);
+        }
+
+        let panel = egui::CentralPanel::default().show(ctx, |ui| {
+            let _layout = ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                self.render_actions(ctx, ui);
+
+                let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    self.render_header(ui, filtered.len());
+                    self.render_tabs(ui);
+                    self.render_toolbar(ui);
+
+                    let total_width = ui.available_width().max(1.0);
+                    let gap = 12.0;
+                    let left_width = (total_width * 0.42).clamp(300.0, 420.0);
+                    let right_width = (total_width - left_width - gap).max(260.0);
+                    let body_height = ui.available_height().max(120.0);
+
+                    drop(ui.horizontal(|ui| {
+                        drop(ui.allocate_ui_with_layout(
+                            egui::vec2(left_width, body_height),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                self.render_list(ui, &filtered);
+                            },
+                        ));
+                        ui.add_space(gap);
+                        drop(ui.allocate_ui_with_layout(
+                            egui::vec2(right_width, body_height),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                self.render_preview(ui);
+                            },
+                        ));
+                    }));
+                });
+            });
+        });
+        drop(panel);
+        self.render_help(ctx);
+
+        filtered = self.filtered_clips();
+        self.sync_selection(&filtered);
+        if self.pending_activate {
+            self.pending_activate = false;
+            if self.promote_selected() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return true;
+            }
+        }
+        self.ensure_selected_preview(ctx);
+        false
+    }
+
+    fn update_secondary_page(&mut self, ctx: &egui::Context) -> bool {
+        let mut close = false;
+        let mut force_close = false;
+        let mut toggle_help = false;
+        ctx.input(|input| {
+            for event in &input.events {
+                let egui::Event::Key { key, pressed: true, modifiers, .. } = event else {
+                    continue;
+                };
+                let ctrl_or_cmd = modifiers.ctrl || modifiers.command;
+                match key {
+                    egui::Key::Escape => close = true,
+                    egui::Key::W if ctrl_or_cmd => force_close = true,
+                    egui::Key::Q if !ctrl_or_cmd && !modifiers.alt => close = true,
+                    egui::Key::F1 => toggle_help = true,
+                    egui::Key::Slash if !ctrl_or_cmd && modifiers.shift => {
+                        toggle_help = true;
+                    }
+                    _ => {}
+                }
+            }
+        });
+        if toggle_help {
+            self.show_help = !self.show_help;
+        }
+        if force_close || (close && !self.show_help) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return true;
+        }
+        if close && self.show_help {
+            self.show_help = false;
+        }
+
+        if self.page == ManagerPage::Status
+            && self.daemon_status.daemon_version.is_none()
+            && self.daemon_status.last_error.is_none()
+        {
+            self.refresh_daemon_status();
+        }
+        let _panel = egui::CentralPanel::default().show(ctx, |ui| {
+            let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                self.render_header(ui, self.clips.len());
+                self.render_tabs(ui);
+                match self.page {
+                    ManagerPage::Status => self.render_status_page(ui),
+                    ManagerPage::About => Self::render_about_page(ui),
+                    ManagerPage::Clips => {}
+                }
+            });
+        });
+        self.render_help(ctx);
+        false
+    }
+
+    fn render_tabs(&mut self, ui: &mut egui::Ui) {
+        drop(ui.horizontal(|ui| {
+            drop(ui.selectable_value(&mut self.page, ManagerPage::Clips, "Clips"));
+            drop(ui.selectable_value(&mut self.page, ManagerPage::Status, "Status"));
+            drop(ui.selectable_value(&mut self.page, ManagerPage::About, "About"));
+        }));
+        ui.add_space(6.0);
+        drop(ui.separator());
+        ui.add_space(6.0);
+    }
+
+    fn render_status_page(&mut self, ui: &mut egui::Ui) {
+        let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(12));
+        let _frame = frame.show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            drop(ui.heading("Status"));
+            ui.add_space(8.0);
+            if ui.button("↻ Refresh status").clicked() {
+                self.refresh_daemon_status();
+            }
+            ui.add_space(8.0);
+
+            let watcher = self
+                .daemon_status
+                .watcher_state
+                .map_or_else(|| String::from("Unknown"), |s| format!("{s:?}"));
+            let version = self
+                .daemon_status
+                .daemon_version
+                .clone()
+                .unwrap_or_else(|| String::from("Unknown"));
+            let clips = self
+                .daemon_status
+                .clip_count
+                .map_or_else(|| String::from("Unknown"), |n| n.to_string());
+            let last_error =
+                self.daemon_status.last_error.clone().unwrap_or_else(|| String::from("-"));
+
+            let _grid = egui::Grid::new("daemon-status-grid")
+                .num_columns(2)
+                .spacing([16.0, 8.0])
+                .show(ui, |ui| {
+                    for (k, v) in [
+                        ("Daemon endpoint", self.daemon_status.server_endpoint.clone()),
+                        ("Daemon version", version),
+                        ("Watcher state", watcher),
+                        ("Clips (daemon)", clips),
+                        ("Config file", self.daemon_status.config_file.clone()),
+                        ("Last error", last_error),
+                    ] {
+                        drop(ui.label(egui::RichText::new(k).strong()));
+                        drop(ui.add(egui::Label::new(v).wrap()));
+                        ui.end_row();
+                    }
+                });
+
+            ui.add_space(12.0);
+            if ui.button("Toggle watcher").clicked() {
+                match self.client.toggle_watcher_blocking() {
+                    Ok(state) => {
+                        self.daemon_status.watcher_state = Some(state);
+                        self.daemon_status.last_error = None;
+                        self.status = format!("Watcher: {state:?}");
+                    }
+                    Err(err) => {
+                        self.daemon_status.last_error = Some(err.to_string());
+                        self.status = format!("Failed to toggle watcher: {err}");
+                    }
+                }
+            }
+        });
+    }
+
+    fn render_about_page(ui: &mut egui::Ui) {
+        let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(12));
+        let _frame = frame.show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            drop(ui.heading("About"));
+            ui.add_space(8.0);
+
+            let version = clipcat_base::PROJECT_VERSION;
+            let _grid =
+                egui::Grid::new("about-grid").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                    for (k, v) in [
+                        ("Application", clipcat_base::PROJECT_NAME_WITH_INITIAL_CAPITAL.to_owned()),
+                        ("GUI", format!("{} {version}", clipcat_base::GUI_PROGRAM_NAME)),
+                        ("Description", "Clipboard manager GUI (manager + tray)".to_owned()),
+                        ("License", "GPL-3.0-only".to_owned()),
+                        ("Repository", "https://github.com/xrelkd/clipcat".to_owned()),
+                        ("Build", crate::shadow::CLAP_LONG_VERSION.to_owned()),
+                    ] {
+                        drop(ui.label(egui::RichText::new(k).strong()));
+                        drop(ui.add(egui::Label::new(v).wrap()));
+                        ui.end_row();
+                    }
+                });
+        });
     }
 
     fn selected_metadata(&self) -> Option<&ClipEntryMetadata> {
@@ -1004,8 +1277,8 @@ impl PickerApp {
                         for (key, action) in [
                             ("Enter", "Promote selected clip"),
                             ("Ctrl+E / i", "Edit text clip / save & exit edit"),
-                            ("Esc", "Cancel edit, or close picker"),
-                            ("Ctrl+W / q", "Close picker"),
+                            ("Esc", "Cancel edit, or close manager"),
+                            ("Ctrl+W / q", "Close manager"),
                             ("Ctrl+S", "Save selected clip as file"),
                             ("Del / Ctrl+D / x", "Delete selected clip"),
                             ("Ctrl+R / F5", "Refresh clips"),
@@ -1037,68 +1310,15 @@ impl PickerApp {
     }
 }
 
-impl eframe::App for PickerApp {
+impl eframe::App for ManagerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_subscription_events(ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
 
-        let mut filtered = self.filtered_clips();
-        self.sync_selection(&filtered);
-        if self.handle_input(ctx, &filtered) {
-            return;
+        if self.page == ManagerPage::Clips {
+            let _closed = self.update_clips_page(ctx);
+        } else {
+            let _closed = self.update_secondary_page(ctx);
         }
-        if let Some(selected) = self.selected {
-            self.ensure_preview(ctx, selected);
-        }
-
-        let panel = egui::CentralPanel::default().show(ctx, |ui| {
-            let _layout = ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                self.render_actions(ctx, ui);
-
-                let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    self.render_header(ui, filtered.len());
-                    self.render_toolbar(ui);
-
-                    let total_width = ui.available_width().max(1.0);
-                    let gap = 12.0;
-                    let left_width = (total_width * 0.42).clamp(300.0, 420.0);
-                    let right_width = (total_width - left_width - gap).max(260.0);
-                    let body_height = ui.available_height().max(120.0);
-
-                    drop(ui.horizontal(|ui| {
-                        drop(ui.allocate_ui_with_layout(
-                            egui::vec2(left_width, body_height),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                self.render_list(ui, &filtered);
-                            },
-                        ));
-                        ui.add_space(gap);
-                        drop(ui.allocate_ui_with_layout(
-                            egui::vec2(right_width, body_height),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                self.render_preview(ui);
-                            },
-                        ));
-                    }));
-                });
-            });
-        });
-        drop(panel);
-        self.render_help(ctx);
-
-        // Selection may have changed during rendering (mouse click / double
-        // click).
-        filtered = self.filtered_clips();
-        self.sync_selection(&filtered);
-        if self.pending_activate {
-            self.pending_activate = false;
-            if self.promote_selected() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                return;
-            }
-        }
-        self.ensure_selected_preview(ctx);
     }
 }

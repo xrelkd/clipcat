@@ -7,8 +7,8 @@ pub enum Event {
     /// Refresh the cached clip list.
     Refresh,
 
-    /// Open the picker window.
-    OpenPicker,
+    /// Open the manager window.
+    OpenManager { page: crate::cli::ManagerPage },
 
     /// Exit requested by the tray menu.
     Quit,

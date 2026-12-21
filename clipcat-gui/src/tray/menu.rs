@@ -33,7 +33,9 @@ impl ksni::Tray for ClipcatTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) { drop(self.event_tx.send(Event::OpenPicker)); }
+    fn activate(&mut self, _x: i32, _y: i32) {
+        drop(self.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::Clips }));
+    }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut items: Vec<MenuItem<Self>> = Vec::new();
@@ -61,7 +63,36 @@ impl ksni::Tray for ClipcatTray {
 
         items.push(MenuItem::Separator);
         items.push(MenuItem::Standard(StandardItem {
-            label: String::from("Exit"),
+            label: String::from("Open Clip Manager"),
+            activate: Box::new(|tray: &mut Self| {
+                drop(
+                    tray.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::Clips }),
+                );
+            }),
+            ..StandardItem::default()
+        }));
+        items.push(MenuItem::Standard(StandardItem {
+            label: String::from("System Status..."),
+            activate: Box::new(|tray: &mut Self| {
+                drop(
+                    tray.event_tx
+                        .send(Event::OpenManager { page: crate::cli::ManagerPage::Status }),
+                );
+            }),
+            ..StandardItem::default()
+        }));
+        items.push(MenuItem::Standard(StandardItem {
+            label: String::from("About..."),
+            activate: Box::new(|tray: &mut Self| {
+                drop(
+                    tray.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::About }),
+                );
+            }),
+            ..StandardItem::default()
+        }));
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::Standard(StandardItem {
+            label: String::from("Quit"),
             activate: Box::new(|tray: &mut Self| {
                 drop(tray.event_tx.send(Event::Quit));
             }),
