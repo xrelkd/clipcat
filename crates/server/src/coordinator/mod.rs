@@ -213,6 +213,24 @@ impl Coordinator {
         }
     }
 
+    async fn sync_clip_across_clipboards(&self, id: u64, source_kind: ClipboardKind) {
+        let target_kind = match source_kind {
+            ClipboardKind::Clipboard => ClipboardKind::Primary,
+            ClipboardKind::Primary => ClipboardKind::Clipboard,
+            ClipboardKind::Secondary => return,
+        };
+
+        let should_sync =
+            self.get_current_clip(target_kind).await.is_none_or(|current| current.id() != id);
+        if !should_sync {
+            return;
+        }
+
+        if let Err(err) = self.mark(id, target_kind).await {
+            tracing::warn!("{err}");
+        }
+    }
+
     pub async fn run(
         &self,
         synchronize_selection_with_clipboard: bool,
@@ -300,11 +318,8 @@ impl Coordinator {
 
                     match self.insert(clip.clone()).await {
                         Ok(id) => {
-                            if synchronize_selection_with_clipboard
-                                && clip.kind() == ClipboardKind::Clipboard
-                                && let Err(err) = self.mark(id, ClipboardKind::Primary).await
-                            {
-                                tracing::warn!("{err}");
+                            if synchronize_selection_with_clipboard {
+                                self.sync_clip_across_clipboards(id, clip.kind()).await;
                             }
                         }
                         Err(err) => {
@@ -494,5 +509,31 @@ mod tests {
         assert!(coordinator.remove_snippet(snippet_id).await);
         assert!(coordinator.get(snippet_id).await.is_none());
         assert!(coordinator.get(regular_id).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn sync_clipboard_to_primary_when_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+        let clip = make_text("hello");
+        let id = coordinator.insert(clip).await.unwrap();
+
+        coordinator.sync_clip_across_clipboards(id, ClipboardKind::Clipboard).await;
+
+        let current = coordinator.get_current_clip(ClipboardKind::Primary).await.unwrap();
+        assert_eq!(current.id(), id);
+    }
+
+    #[tokio::test]
+    async fn sync_primary_to_clipboard_when_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+        let clip = ClipEntry::from_string("from-primary", ClipboardKind::Primary);
+        let id = coordinator.insert(clip).await.unwrap();
+
+        coordinator.sync_clip_across_clipboards(id, ClipboardKind::Primary).await;
+
+        let current = coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
+        assert_eq!(current.id(), id);
     }
 }

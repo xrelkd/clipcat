@@ -255,6 +255,7 @@ impl ClipStoreState {
     ) -> Option<ClipEntry> {
         let clip = self.clips.get_mut(&id)?;
         clip.mark(clipboard_kind);
+        self.current_clips[usize::from(clipboard_kind)] = Some(id);
         Some(clip.clone())
     }
 
