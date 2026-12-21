@@ -3,7 +3,7 @@ mod desktop;
 mod dummy;
 mod traits;
 
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
 use clipcat_base::ClipboardKind;
 
@@ -23,16 +23,11 @@ pub enum NotificationWorker {
 }
 
 impl Notification {
-    pub fn new_desktop<IconPath>(
-        icon: IconPath,
+    pub fn new_desktop(
         timeout: Duration,
         long_plaintext_length: usize,
-    ) -> (Self, NotificationWorker)
-    where
-        IconPath: AsRef<Path>,
-    {
-        let (notification, worker) =
-            desktop::Notification::new(icon, timeout, long_plaintext_length);
+    ) -> (Self, NotificationWorker) {
+        let (notification, worker) = desktop::Notification::new(timeout, long_plaintext_length);
         (Self::Desktop(notification), NotificationWorker::Desktop(worker))
     }
 

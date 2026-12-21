@@ -74,7 +74,6 @@ pub async fn serve_with_shutdown(
         Arc::new(watcher_opts.generate_clip_filter().context(error::GenerateClipFilterSnafu)?);
 
     let (notification, notification_worker) = notification::Notification::new_desktop(
-        desktop_notification_config.icon,
         desktop_notification_config.timeout,
         desktop_notification_config.long_plaintext_length,
     );
