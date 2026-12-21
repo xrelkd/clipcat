@@ -117,6 +117,11 @@ fn build_thread(
             let mut retry_iter = new_retry_interval();
 
             while is_running.load(Ordering::Relaxed) {
+                wait_for_wayland_socket(&is_running, clipboard_kind);
+                if !is_running.load(Ordering::Relaxed) {
+                    break;
+                }
+
                 let mut watcher = match Watcher::new(clipboard_type, Seat::Unspecified) {
                     Ok(watcher) => {
                         retry_iter = new_retry_interval();
@@ -124,11 +129,16 @@ fn build_thread(
                     }
                     Err(err) => {
                         let Some(interval) = retry_iter.next() else {
-                            tracing::error!("Could not connect to Wayland server: {err}");
+                            tracing::error!(
+                                "Could not connect to Wayland server (clipboard kind: \
+                                 {clipboard_kind}): {}",
+                                format_error_chain(&err)
+                            );
                             return Err(Error::WaylandWatcher { message: err.to_string() });
                         };
                         tracing::warn!(
-                            "Wayland watcher init failed: {err}, retry after {}ms",
+                            "Wayland watcher init failed (clipboard kind: {clipboard_kind}): {},                              retry after {}ms",
+                            format_error_chain(&err),
                             interval.as_millis()
                         );
                         sleep_with_cancel(&is_running, interval);
@@ -149,54 +159,34 @@ fn build_thread(
                         }
                         Err(err) => {
                             if is_running.load(Ordering::Relaxed) {
-                                tracing::warn!("Wayland watcher error: {err}");
+                                tracing::warn!(
+                                    "Wayland watcher error (clipboard kind: {clipboard_kind}): {}",
+                                    format_error_chain(&err)
+                                );
                             }
                             break;
                         }
                     };
 
-                    let mime_types = match event {
-                        ClipboardEvent::Changed { mime_types, .. } => mime_types,
-                        ClipboardEvent::Cleared { .. } => continue,
-                    };
-
-                    if clip_filter.filter_sensitive_mime_type(mime_types.iter()) {
-                        tracing::info!("Sensitive content detected, ignore it");
-                        continue;
-                    }
-
-                    let mut sorted = mime_types;
-                    sorted.sort_unstable_by_key(|format| {
-                        if format.starts_with("image/png") {
-                            0
-                        } else if format.starts_with("image") {
-                            1
-                        } else if format == "text/uri-list" {
-                            2
-                        } else if format.starts_with("text") {
-                            3
-                        } else {
-                            u8::MAX
-                        }
-                    });
-                    for mime_type in sorted {
-                        if let Ok(mime) = mime_type.parse() {
-                            notifier.notify_all(mime);
-                            break;
-                        }
-                    }
+                    handle_clipboard_event(event, &clip_filter, &notifier);
                 }
 
                 if !is_running.load(Ordering::Relaxed) {
                     break;
                 }
                 let Some(interval) = retry_iter.next() else {
-                    tracing::error!("Could not reconnect to Wayland server, retry limit reached");
+                    tracing::error!(
+                        "Could not reconnect to Wayland server (clipboard kind: \
+                         {clipboard_kind}), retry limit reached"
+                    );
                     return Err(Error::WaylandWatcher {
                         message: "retry limit reached".to_owned(),
                     });
                 };
-                tracing::warn!("Reconnecting Wayland watcher after {}ms", interval.as_millis());
+                tracing::warn!(
+                    "Reconnecting Wayland watcher (clipboard kind: {clipboard_kind}) after {}ms",
+                    interval.as_millis()
+                );
                 sleep_with_cancel(&is_running, interval);
             }
 
@@ -206,11 +196,103 @@ fn build_thread(
         .expect("build thread for listening Wayland clipboard")
 }
 
+fn handle_clipboard_event(
+    event: ClipboardEvent<'_>,
+    clip_filter: &ClipFilter,
+    notifier: &pubsub::Publisher,
+) {
+    let mime_types = match event {
+        ClipboardEvent::Changed { mime_types, .. } => mime_types,
+        ClipboardEvent::Cleared { .. } => return,
+    };
+
+    if clip_filter.filter_sensitive_mime_type(mime_types.iter()) {
+        tracing::info!("Sensitive content detected, ignore it");
+        return;
+    }
+
+    let mut sorted = mime_types;
+    sorted.sort_unstable_by_key(|format| {
+        if format.starts_with("image/png") {
+            0
+        } else if format.starts_with("image") {
+            1
+        } else if format == "text/uri-list" {
+            2
+        } else if format.starts_with("text") {
+            3
+        } else {
+            u8::MAX
+        }
+    });
+
+    for mime_type in &sorted {
+        if mime_type == "UTF8_STRING" {
+            notifier.notify_all(mime::TEXT_PLAIN_UTF_8);
+            return;
+        }
+        if let Ok(mime) = mime_type.parse() {
+            notifier.notify_all(mime);
+            return;
+        }
+    }
+
+    // Some clipboard providers offer only non-standard MIME/type names.
+    // Fall back so subscribers still observe the change.
+    if !sorted.is_empty() {
+        tracing::debug!("No parseable MIME type in clipboard event, using fallback");
+        notifier.notify_all(mime::APPLICATION_OCTET_STREAM);
+    }
+}
 fn new_retry_interval() -> RetryInterval {
     RetryInterval::new(MAX_RETRY_COUNT, Duration::from_secs(3))
         .add_phase(10, Duration::from_millis(100))
         .add_phase(50, Duration::from_millis(500))
         .add_phase(100, Duration::from_millis(2500))
+}
+
+fn wait_for_wayland_socket(is_running: &Arc<AtomicBool>, clipboard_kind: ClipboardKind) {
+    let Some(display) = std::env::var_os("WAYLAND_DISPLAY") else {
+        return;
+    };
+    let socket = std::path::PathBuf::from(&display);
+    let socket = if socket.is_absolute() {
+        socket
+    } else {
+        let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+            return;
+        };
+        std::path::PathBuf::from(runtime_dir).join(socket)
+    };
+
+    if socket.exists() {
+        return;
+    }
+
+    tracing::info!(
+        "Waiting for Wayland socket {} (clipboard kind: {clipboard_kind})",
+        socket.display()
+    );
+    while is_running.load(Ordering::Relaxed) && !socket.exists() {
+        thread::sleep(Duration::from_millis(200));
+    }
+    if is_running.load(Ordering::Relaxed) {
+        tracing::info!(
+            "Wayland socket {} is available (clipboard kind: {clipboard_kind})",
+            socket.display()
+        );
+    }
+}
+
+fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut message = err.to_string();
+    let mut source = err.source();
+    while let Some(current) = source {
+        message.push_str(": ");
+        message.push_str(&current.to_string());
+        source = current.source();
+    }
+    message
 }
 
 fn sleep_with_cancel(is_running: &Arc<AtomicBool>, duration: Duration) {
