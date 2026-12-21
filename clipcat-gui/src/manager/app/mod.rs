@@ -13,7 +13,7 @@ use crate::{
     cli::ManagerPage,
     config::{FontConfig, SaveDialogBackend},
     daemon,
-    manager::{fonts, icons::ActionIcons, preview::PreviewData},
+    manager::{control, fonts, icons::ActionIcons, preview::PreviewData},
 };
 
 /// Native manager window state.
@@ -29,6 +29,7 @@ pub(super) struct ManagerApp {
     pub(super) save_dialog_backends: Vec<SaveDialogBackend>,
     pub(super) edit_state: Option<EditState>,
     pub(super) subscription: mpsc::UnboundedReceiver<ClipEvent>,
+    pub(super) control_rx: mpsc::UnboundedReceiver<control::ControlCommand>,
     pub(super) show_help: bool,
     pub(super) icons: ActionIcons,
     pub(super) page: ManagerPage,
@@ -66,6 +67,7 @@ impl ManagerApp {
         clips: Vec<ClipEntryMetadata>,
         save_dialog_backends: Vec<SaveDialogBackend>,
         subscription: mpsc::UnboundedReceiver<ClipEvent>,
+        control_rx: mpsc::UnboundedReceiver<control::ControlCommand>,
         launch: ManagerLaunch,
     ) -> Self {
         fonts::configure_fonts(&cc.egui_ctx, &launch.font);
@@ -92,6 +94,7 @@ impl ManagerApp {
             save_dialog_backends,
             edit_state: None,
             subscription,
+            control_rx,
             show_help: false,
             icons,
             page: launch.page,
@@ -103,6 +106,7 @@ impl ManagerApp {
 impl eframe::App for ManagerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.apply_control_commands(&ctx);
         self.apply_subscription_events(&ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
 

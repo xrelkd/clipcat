@@ -1,4 +1,5 @@
 mod app;
+pub mod control;
 mod fonts;
 mod icons;
 mod preview;
@@ -39,6 +40,9 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
     let RunOptions { daemon, save_dialog_backends, font, page, server_endpoint, config_file } =
         options;
 
+    let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
+    control::spawn_listener(control_tx).map_err(|err| Error::BuildUi { error: err.to_string() })?;
+
     let subscription = daemon::spawn_subscription(handle, daemon.clone(), daemon.preview_length);
     let client = daemon::Client::new(handle, daemon);
     let clips = client.list_blocking().unwrap_or_default();
@@ -55,7 +59,7 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
 
     let native_options = eframe::NativeOptions { viewport, ..eframe::NativeOptions::default() };
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "clipcat-gui-manager",
         native_options,
         Box::new(move |cc| {
@@ -65,9 +69,12 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
                 clips,
                 save_dialog_backends,
                 subscription,
+                control_rx,
                 ManagerLaunch { page, server_endpoint, config_file, font },
             )))
         }),
     )
-    .map_err(|err| Error::BuildUi { error: err.to_string() })
+    .map_err(|err| Error::BuildUi { error: err.to_string() });
+    control::cleanup_socket();
+    result
 }

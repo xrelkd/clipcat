@@ -109,6 +109,10 @@ impl Cli {
                 return Ok(());
             }
             Some(Commands::Manager { page }) => {
+                if try_activate_running_manager(page)? {
+                    return Ok(());
+                }
+
                 let _instance = SingleInstance::try_acquire("manager")?;
                 let config_file_path = config_file.unwrap_or_else(Config::search_config_file_path);
                 let config = load_config(Some(config_file_path.clone()), log_level);
@@ -150,4 +154,19 @@ fn load_config(config_file: Option<PathBuf>, log_level: Option<tracing::Level>) 
         config.log.level = log_level;
     }
     config
+}
+
+fn try_activate_running_manager(page: ManagerPage) -> Result<bool, Error> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context(error::InitializeTokioRuntimeSnafu)?;
+    match runtime.block_on(manager::control::send_show_page(page)) {
+        Ok(()) => Ok(true),
+        Err(manager::control::Error::ConnectSocket { .. }) => Ok(false),
+        Err(err) => {
+            tracing::warn!("Failed to activate running manager instance: {err}");
+            Ok(false)
+        }
+    }
 }

@@ -400,4 +400,24 @@ impl ManagerApp {
             }
         }
     }
+
+    pub(super) fn apply_control_commands(&mut self, ctx: &egui::Context) {
+        let mut focus = false;
+        while let Ok(command) = self.control_rx.try_recv() {
+            match command {
+                crate::manager::control::ControlCommand::Show { page } => {
+                    self.page = page;
+                    self.show_help = false;
+                    focus = true;
+                }
+            }
+        }
+
+        if focus {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint();
+        }
+    }
 }
