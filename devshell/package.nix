@@ -4,6 +4,7 @@
   lib,
   stdenv,
   rustPlatform,
+  makeBinaryWrapper,
   pkg-config,
   protobuf,
   installShellFiles,
@@ -31,8 +32,10 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [
     pkg-config
     protobuf
-
     installShellFiles
+  ]
+  ++ lib.optionals stdenv.hostPlatform.isLinux [
+    makeBinaryWrapper
   ];
 
   buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
@@ -71,6 +74,21 @@ rustPlatform.buildRustPackage {
 
     install -Dm644 assets/icons/hicolor/scalable/apps/clipcat-tray.svg \
       $out/share/icons/hicolor/scalable/apps/clipcat-tray.svg
+  '';
+
+  postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
+    wrapProgram $out/bin/clipcat-gui \
+      --prefix LD_LIBRARY_PATH : "${
+        lib.makeLibraryPath [
+          libGL
+          libxkbcommon
+          wayland
+          libx11
+          libxcursor
+          libxi
+          libxrandr
+        ]
+      }"
   '';
 
   meta = with lib; {

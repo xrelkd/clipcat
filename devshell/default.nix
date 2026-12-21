@@ -79,7 +79,6 @@ pkgs.mkShell {
           pkgs.libxcursor
           pkgs.libxi
           pkgs.libxrandr
-          pkgs.libxcb
         ]
       }''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     ''}
