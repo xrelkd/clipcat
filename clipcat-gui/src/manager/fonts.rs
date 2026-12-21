@@ -21,8 +21,24 @@ pub(super) fn configure_style(ctx: &egui::Context) {
 }
 
 pub(super) fn configure_fonts(ctx: &egui::Context) {
-    let mut fonts_to_load = load_fallback_fonts();
-    fonts_to_load.extend(load_symbol_fonts());
+    let mut fonts_to_load = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+
+    // Prioritize broad Unicode coverage first, then emoji/symbol fonts.
+    // We prefer fc-match (one best match per query) over fc-list (full scan).
+    for query in unicode_coverage_queries() {
+        push_font_match(&mut fonts_to_load, &mut seen, &query);
+    }
+    for query in emoji_symbol_queries() {
+        push_font_match(&mut fonts_to_load, &mut seen, &query);
+    }
+
+    if fonts_to_load.is_empty()
+        && let Some(found) = load_fallback_font_from_font_dirs()
+    {
+        let _ = seen.insert(found.0.clone());
+        fonts_to_load.push(found);
+    }
 
     if fonts_to_load.is_empty() {
         tracing::warn!(
@@ -33,14 +49,8 @@ pub(super) fn configure_fonts(ctx: &egui::Context) {
     }
 
     let mut fonts = egui::FontDefinitions::default();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-    let mut idx = 0usize;
-    for (path, data) in fonts_to_load {
-        if !seen.insert(path.clone()) {
-            continue;
-        }
+    for (idx, (path, data)) in fonts_to_load.into_iter().enumerate() {
         let name = format!("fallback-{idx}");
-        idx += 1;
         tracing::info!("Loaded fallback font for clipcat-gui manager: {}", path.display());
         drop(fonts.font_data.insert(name.clone(), Arc::new(egui::FontData::from_owned(data))));
 
@@ -55,136 +65,74 @@ pub(super) fn configure_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-fn load_fallback_fonts() -> Vec<(PathBuf, Vec<u8>)> {
-    let mut loaded: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-
-    // Common scripts that may be missing from egui's default font.
-    for lang in ["zh", "ja", "ko", "ru", "uk", "bg", "ar", "fa", "he", "hi", "th", "bn"] {
-        if loaded.len() >= 6 {
-            break;
-        }
-        if let Some((path, data)) = load_font_from_fontconfig_lang(lang)
-            && seen.insert(path.clone())
-        {
-            loaded.push((path, data));
-        }
-    }
-
-    if loaded.is_empty()
-        && let Some(found) = load_fallback_font_from_font_dirs()
-    {
-        loaded.push(found);
-    }
-
-    loaded
+fn unicode_coverage_queries() -> Vec<String> {
+    // Languages/scripts commonly missing from egui defaults. Keep this broad to
+    // avoid tofu for CJK and non-Latin clipboard content.
+    const LANGS: &[&str] = &[
+        "zh", "ja", "ko", // CJK
+        "ru", "uk", "bg", "sr", "mk", "be", // Cyrillic
+        "el", // Greek
+        "ar", "fa", "ur", // Arabic/Persian/Urdu
+        "he", "yi", // Hebrew/Yiddish
+        "hi", "mr", "ne", "bn", "pa", "gu", "ta", "te", "kn", "ml", "si", // Indic
+        "th", "lo", "km", "my", // SE Asian
+        "ka", "hy", "am", "ti", // other scripts
+        "vi", "tr", "pl", "cs", "ro",
+        "hu", // Latin-ext heavy locales (usually covered, low cost)
+    ];
+    LANGS.iter().map(|lang| format!(":lang={lang}")).collect()
 }
 
-fn load_symbol_fonts() -> Vec<(PathBuf, Vec<u8>)> {
-    let mut loaded: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-
-    for family in [
+fn emoji_symbol_queries() -> Vec<String> {
+    // Prefer common emoji/symbol families; fc-match resolves the best installed
+    // one.
+    [
         "Noto Color Emoji",
         "Noto Emoji",
         "Apple Color Emoji",
         "Segoe UI Emoji",
         "Twitter Color Emoji",
-        "JoyPixels",
+        "JoyPixels Emoji",
         "Noto Sans Symbols2",
         "Noto Sans Symbols",
         "Symbola",
-        "DejaVu Sans",
-    ] {
-        if let Some((path, data)) = load_font_from_fontconfig_family(family)
-            && seen.insert(path.clone())
-        {
-            loaded.push((path, data));
-        }
-    }
-
-    loaded
+        "Unifont Upper",
+        "Unifont",
+    ]
+    .into_iter()
+    .map(|family| format!(":family={family}"))
+    .collect()
 }
 
-fn load_font_from_fontconfig_family(family: &str) -> Option<(PathBuf, Vec<u8>)> {
-    let pattern = format!(":family={family}");
-    let output = std::process::Command::new("fc-list")
-        .args([pattern.as_str(), "file", "style"])
-        .output()
-        .ok()?;
+fn push_font_match(fonts: &mut Vec<(PathBuf, Vec<u8>)>, seen: &mut HashSet<PathBuf>, query: &str) {
+    let Some(path) = fc_match_file(query) else {
+        return;
+    };
+    if !seen.insert(path.clone()) {
+        return;
+    }
+    match std::fs::read(&path) {
+        Ok(data) => fonts.push((path, data)),
+        Err(err) => {
+            tracing::debug!("Failed to read fallback font {}: {err}", path.display());
+        }
+    }
+}
+
+fn fc_match_file(query: &str) -> Option<PathBuf> {
+    // `fc-match` is more efficient than scanning all fonts with `fc-list` for
+    // each query.
+    let output =
+        std::process::Command::new("fc-match").args(["--format=%{file}", query]).output().ok()?;
     if !output.status.success() {
         return None;
     }
-
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut candidates: Vec<(u8, PathBuf)> = Vec::new();
-    for line in stdout.lines() {
-        let Some((path_part, style_part)) = line.split_once(':') else {
-            continue;
-        };
-        let path = PathBuf::from(path_part.trim());
-        if !is_supported_font_file(&path) {
-            continue;
-        }
-        let style = style_part.to_ascii_lowercase();
-        let rank = if style.contains("regular") {
-            0
-        } else if style.contains("book") || style.contains("normal") || style.contains("medium") {
-            1
-        } else {
-            2
-        };
-        candidates.push((rank, path));
-    }
-
-    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    for (_, path) in candidates {
-        if let Ok(data) = std::fs::read(&path) {
-            return Some((path, data));
-        }
-    }
-    None
-}
-
-fn load_font_from_fontconfig_lang(lang: &str) -> Option<(PathBuf, Vec<u8>)> {
-    let pattern = format!(":lang={lang}");
-    let output = std::process::Command::new("fc-list")
-        .args([pattern.as_str(), "file", "style"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
+    let path = PathBuf::from(stdout.trim());
+    if stdout.trim().is_empty() || !is_supported_font_file(&path) || !path.exists() {
         return None;
     }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut candidates: Vec<(u8, PathBuf)> = Vec::new();
-    for line in stdout.lines() {
-        let Some((path_part, style_part)) = line.split_once(':') else {
-            continue;
-        };
-        let path = PathBuf::from(path_part.trim());
-        if !is_supported_font_file(&path) {
-            continue;
-        }
-        let style = style_part.to_ascii_lowercase();
-        let rank = if style.contains("regular") {
-            0
-        } else if style.contains("book") || style.contains("normal") || style.contains("medium") {
-            1
-        } else {
-            2
-        };
-        candidates.push((rank, path));
-    }
-
-    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    for (_, path) in candidates {
-        if let Ok(data) = std::fs::read(&path) {
-            return Some((path, data));
-        }
-    }
-
-    None
+    Some(path)
 }
 
 fn load_fallback_font_from_font_dirs() -> Option<(PathBuf, Vec<u8>)> {
@@ -253,7 +201,8 @@ fn find_font_in_dir(dir: &Path) -> Option<(PathBuf, Vec<u8>)> {
             || lower.contains("arial")
             || lower.contains("wenquanyi")
             || lower.contains("wqy")
-            || lower.contains("sarasa");
+            || lower.contains("sarasa")
+            || lower.contains("unifont");
         if !is_candidate {
             continue;
         }
@@ -266,6 +215,10 @@ fn find_font_in_dir(dir: &Path) -> Option<(PathBuf, Vec<u8>)> {
 }
 
 fn is_supported_font_file(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf"))
+    path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("ttf")
+            || ext.eq_ignore_ascii_case("otf")
+            || ext.eq_ignore_ascii_case("ttc")
+            || ext.eq_ignore_ascii_case("otc")
+    })
 }
