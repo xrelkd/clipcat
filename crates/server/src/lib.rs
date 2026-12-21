@@ -58,6 +58,7 @@ pub async fn serve_with_shutdown(
         grpc_local_socket,
         grpc_access_token,
         primary_threshold,
+        max_incremental_change_chars,
         max_history,
         clear_history_on_start,
         history_file_path,
@@ -139,8 +140,14 @@ pub async fn serve_with_shutdown(
         );
         let coordinator = {
             tracing::info!("Initialize MemoryStore with capacity {max_history}");
-            let memory_store =
-                MemoryStore::with_capacity(platform_clipboard, max_history, primary_threshold);
+            let memory_store = MemoryStore::new(
+                platform_clipboard,
+                memory_store::Config {
+                    capacity: max_history,
+                    primary_threshold,
+                    max_incremental_change_chars,
+                },
+            );
             let coordinator = Coordinator::new(
                 memory_store,
                 history_persistence,

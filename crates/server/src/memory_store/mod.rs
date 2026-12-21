@@ -1,3 +1,4 @@
+pub mod config;
 mod error;
 mod state;
 
@@ -7,8 +8,8 @@ use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use snafu::ResultExt;
 use tokio::sync::{Mutex, broadcast};
 
-pub use self::error::Error;
 use self::state::ClipStoreState;
+pub use self::{config::Config, error::Error};
 use crate::platform_clipboard::PlatformClipboard;
 
 #[derive(Clone, Debug)]
@@ -27,31 +28,12 @@ pub struct MemoryStore {
 }
 
 impl MemoryStore {
-    pub fn with_capacity(
-        platform_clipboard: Arc<dyn PlatformClipboard>,
-        capacity: usize,
-        primary_threshold: time::Duration,
-    ) -> Self {
-        Self {
-            state: Arc::new(Mutex::new(ClipStoreState::new(
-                platform_clipboard,
-                capacity,
-                primary_threshold,
-            ))),
-        }
+    pub fn new(platform_clipboard: Arc<dyn PlatformClipboard>, config: Config) -> Self {
+        Self { state: Arc::new(Mutex::new(ClipStoreState::new(platform_clipboard, config))) }
     }
 
     pub async fn subscribe(&self) -> broadcast::Receiver<ClipStoreEvent> {
         self.state.lock().await.subscribe()
-    }
-
-    #[cfg(test)]
-    pub fn new(platform_clipboard: Arc<dyn PlatformClipboard>) -> Self {
-        Self::with_capacity(
-            platform_clipboard,
-            state::DEFAULT_CAPACITY,
-            time::Duration::milliseconds(0),
-        )
     }
 
     pub async fn capacity(&self) -> usize { self.state.lock().await.capacity() }
@@ -132,6 +114,7 @@ mod tests {
     use clipcat_base::{ClipEntry, ClipboardKind};
     use tokio::sync::broadcast::error::TryRecvError;
 
+    use super::Config;
     use crate::{
         memory_store::{ClipStoreEvent, MemoryStore},
         platform_clipboard::LocalPlatformClipboard,
@@ -149,17 +132,23 @@ mod tests {
     #[tokio::test]
     async fn test_construction() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::new(platform_clipboard);
+        let store = MemoryStore::new(platform_clipboard, Config::default());
         assert!(store.is_empty().await);
         assert_eq!(store.len().await, 0);
-        assert_eq!(store.capacity().await, super::state::DEFAULT_CAPACITY);
+        assert_eq!(store.capacity().await, super::config::DEFAULT_CAPACITY);
         assert!(store.get_current_clip(ClipboardKind::Clipboard).await.is_none());
         assert!(store.get_current_clip(ClipboardKind::Primary).await.is_none());
 
         let cap = 20;
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store =
-            MemoryStore::with_capacity(platform_clipboard, cap, time::Duration::milliseconds(0));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: cap,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
         assert!(store.is_empty().await);
         assert_eq!(store.len().await, 0);
         assert_eq!(store.capacity().await, cap);
@@ -171,8 +160,14 @@ mod tests {
     async fn test_capacity() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
         let cap = 10;
-        let store =
-            MemoryStore::with_capacity(platform_clipboard, cap, time::Duration::milliseconds(0));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: cap,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
         assert_eq!(store.len().await, 0);
         assert_eq!(store.capacity().await, cap);
 
@@ -205,7 +200,7 @@ mod tests {
         let n = 20;
         let clips = create_clips(n);
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::new(platform_clipboard);
+        let store = MemoryStore::new(platform_clipboard, Config::default());
         for clip in &clips {
             let _ = store.insert(clip.clone()).await;
         }
@@ -225,8 +220,14 @@ mod tests {
         let n = 10;
         let mut clips = create_clips(n);
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store =
-            MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::milliseconds(0));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
 
         store.import(&clips).await;
         assert_eq!(store.len().await, n);
@@ -250,7 +251,7 @@ mod tests {
         let data2 = "АБВГД";
         let clip = ClipEntry::new(data1.as_bytes(), &MIME, ClipboardKind::Clipboard, None).unwrap();
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::new(platform_clipboard);
+        let store = MemoryStore::new(platform_clipboard, Config::default());
         let old_id = store.insert(clip).await;
         assert_eq!(store.len().await, 1);
 
@@ -267,7 +268,7 @@ mod tests {
     #[tokio::test]
     async fn test_remove() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::new(platform_clipboard);
+        let store = MemoryStore::new(platform_clipboard, Config::default());
         assert_eq!(store.len().await, 0);
         assert!(!store.remove(43).await);
 
@@ -292,7 +293,7 @@ mod tests {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
         let n = 20;
         let clips = create_clips(n);
-        let store = MemoryStore::new(platform_clipboard);
+        let store = MemoryStore::new(platform_clipboard, Config::default());
 
         store.import(&clips).await;
         assert!(!store.is_empty().await);
@@ -307,8 +308,14 @@ mod tests {
     async fn test_capacity_zero_disables_history() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
         let cap = 0;
-        let store =
-            MemoryStore::with_capacity(platform_clipboard, cap, time::Duration::milliseconds(0));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: cap,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
         assert_eq!(store.capacity().await, cap);
 
         let clips = create_clips(5);
@@ -323,7 +330,7 @@ mod tests {
     #[tokio::test]
     async fn test_subscribe_receives_inserted_clips() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::new(platform_clipboard);
+        let store = MemoryStore::new(platform_clipboard, Config::default());
         let mut rx = store.subscribe().await;
 
         let clips = create_clips(3);
@@ -345,7 +352,7 @@ mod tests {
     #[tokio::test]
     async fn test_subscribe_no_subscriber_does_not_panic() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::new(platform_clipboard);
+        let store = MemoryStore::new(platform_clipboard, Config::default());
 
         for clip in create_clips(5) {
             let _ = store.insert(clip).await;
@@ -358,7 +365,7 @@ mod tests {
         const MIME: mime::Mime = mime::TEXT_PLAIN_UTF_8;
 
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::new(platform_clipboard);
+        let store = MemoryStore::new(platform_clipboard, Config::default());
         let old_id = store
             .insert(ClipEntry::new(b"original", &MIME, ClipboardKind::Clipboard, None).unwrap())
             .await;
@@ -382,10 +389,13 @@ mod tests {
     #[tokio::test]
     async fn test_subscribe_lagged_when_overrun() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(
+        let store = MemoryStore::new(
             platform_clipboard,
-            super::state::channel_capacity() * 2,
-            time::Duration::milliseconds(0),
+            Config {
+                capacity: super::state::channel_capacity() * 2,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
         );
         let mut rx = store.subscribe().await;
 
@@ -402,7 +412,14 @@ mod tests {
     #[tokio::test]
     async fn test_insert_dedup_primary_threshold_prefix() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: None,
+            },
+        );
 
         let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
         let t = first.timestamp();
@@ -421,7 +438,14 @@ mod tests {
     #[tokio::test]
     async fn test_insert_dedup_primary_threshold_suffix_shrink() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: None,
+            },
+        );
 
         let first = ClipEntry::from_string(
             "clipcat-notify : A tool for watching clipboard event",
@@ -452,7 +476,14 @@ mod tests {
     #[tokio::test]
     async fn test_insert_dedup_primary_threshold_suffix_grow() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: None,
+            },
+        );
 
         let first = ClipEntry::from_string("clipboard event", ClipboardKind::Clipboard);
         let t = first.timestamp();
@@ -471,7 +502,14 @@ mod tests {
     #[tokio::test]
     async fn test_insert_no_dedup_unrelated_within_threshold() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: None,
+            },
+        );
 
         let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
         let t = first.timestamp();
@@ -487,7 +525,14 @@ mod tests {
     #[tokio::test]
     async fn test_insert_no_dedup_over_threshold() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(1));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(1),
+                max_incremental_change_chars: None,
+            },
+        );
 
         let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
         let t = first.timestamp();
@@ -503,7 +548,14 @@ mod tests {
     #[tokio::test]
     async fn test_insert_no_dedup_different_kind() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: None,
+            },
+        );
 
         let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
         let t = first.timestamp();
@@ -519,7 +571,14 @@ mod tests {
     #[tokio::test]
     async fn test_insert_dedup_primary_threshold_cjk_suffix_shrink() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: None,
+            },
+        );
 
         let first = ClipEntry::from_string("你好世界，剪貼簿測試", ClipboardKind::Clipboard);
         let t = first.timestamp();
@@ -541,7 +600,14 @@ mod tests {
     #[tokio::test]
     async fn test_insert_dedup_primary_threshold_cjk_prefix_shrink() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: None,
+            },
+        );
 
         let first = ClipEntry::from_string("你好世界，剪貼簿測試", ClipboardKind::Clipboard);
         let t = first.timestamp();
@@ -559,7 +625,14 @@ mod tests {
     #[tokio::test]
     async fn test_insert_dedup_primary_threshold_unicode_mixed() {
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let store = MemoryStore::with_capacity(platform_clipboard, 20, time::Duration::seconds(5));
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: None,
+            },
+        );
 
         let first = ClipEntry::from_string("Hello 🌏 世界 / Привет", ClipboardKind::Clipboard);
         let t = first.timestamp();
@@ -576,5 +649,89 @@ mod tests {
         assert_eq!(store.len().await, 1);
         let current = store.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
         assert_eq!(current.as_utf8_string(), "ello 🌏 世界 / Приве");
+    }
+
+    #[tokio::test]
+    async fn test_insert_dedup_respects_max_incremental_change_chars() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: Some(1),
+            },
+        );
+
+        let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        // 1-char shrink within limit: collapsed.
+        let mut second = ClipEntry::from_string("hello worl", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _ = store.insert(second).await;
+        assert_eq!(store.len().await, 1);
+        assert_eq!(
+            store.get_current_clip(ClipboardKind::Clipboard).await.unwrap().as_utf8_string(),
+            "hello worl"
+        );
+
+        // 2-char jump exceeds limit: not collapsed.
+        let mut third = ClipEntry::from_string("hello wo", ClipboardKind::Clipboard);
+        third.set_timestamp(t + time::Duration::milliseconds(20));
+        let _ = store.insert(third).await;
+        assert_eq!(store.len().await, 2);
+    }
+
+    #[tokio::test]
+    async fn test_insert_dedup_max_incremental_change_chars_counts_unicode_chars() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: Some(1),
+            },
+        );
+
+        let first = ClipEntry::from_string("你好世界", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string("你好世", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _ = store.insert(second).await;
+        assert_eq!(store.len().await, 1);
+
+        let mut third = ClipEntry::from_string("你", ClipboardKind::Clipboard);
+        third.set_timestamp(t + time::Duration::milliseconds(20));
+        let _ = store.insert(third).await;
+        assert_eq!(store.len().await, 2);
+    }
+
+    #[tokio::test]
+    async fn test_insert_dedup_max_incremental_change_chars_zero_disables_incremental_collapse() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::seconds(5),
+                max_incremental_change_chars: Some(0),
+            },
+        );
+
+        let first = ClipEntry::from_string("hello world", ClipboardKind::Clipboard);
+        let t = first.timestamp();
+        let _ = store.insert(first).await;
+
+        let mut second = ClipEntry::from_string("hello worl", ClipboardKind::Clipboard);
+        second.set_timestamp(t + time::Duration::milliseconds(10));
+        let _ = store.insert(second).await;
+
+        // diff is 1 char, so Some(0) does not collapse it.
+        assert_eq!(store.len().await, 2);
     }
 }
