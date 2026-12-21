@@ -122,6 +122,15 @@ impl traits::PlatformClipboard for DefaultClipboard {
     }
 
     #[inline]
+    async fn list_mime_types(&self, kind: ClipboardKind) -> Result<Vec<String>> {
+        let clipboard = self.select_clipboard(kind)?;
+        task::spawn_blocking(move || clipboard.list_mime_types())
+            .await
+            .context(error::SpawnBlockingTaskSnafu)?
+            .context(error::ListClipboardMimeTypesSnafu)
+    }
+
+    #[inline]
     fn supported_clipboard_kinds(&self) -> Vec<ClipboardKind> {
         self.supported_clipboard_kinds.clone()
     }

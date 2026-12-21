@@ -258,6 +258,70 @@ pub fn clear(kind: ClipboardKind) -> Result<(), Error> {
     Ok(())
 }
 
+/// Lists available MIME/target type names currently offered by the X11
+/// selection.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the X11 clipboard cannot be queried.
+pub fn list_mime_types(kind: ClipboardKind) -> Result<Vec<String>, Error> {
+    let (conn, _screen, window, atoms) = open(None)?;
+    let selection = atoms.selection(kind);
+
+    drop(
+        conn.convert_selection(window, selection, atoms.targets, atoms.property, CURRENT_TIME)
+            .context(error::ConnectionSnafu)?,
+    );
+    conn.flush().context(error::ConnectionSnafu)?;
+
+    let deadline = Instant::now() + LONG_TIMEOUT;
+    while Instant::now() < deadline {
+        let Some(event) = conn.poll_for_event().context(error::ConnectionSnafu)? else {
+            thread::sleep(SHORT_SLEEP);
+            continue;
+        };
+
+        let Event::SelectionNotify(event) = event else {
+            continue;
+        };
+        if event.requestor != window || event.selection != selection {
+            continue;
+        }
+        if event.property == Atom::from(AtomEnum::NONE) {
+            drop(conn.destroy_window(window));
+            drop(conn.flush());
+            return Ok(Vec::new());
+        }
+
+        let reply = conn
+            .get_property(false, window, event.property, AtomEnum::NONE, 0, 1024 * 64)
+            .context(error::ConnectionSnafu)?
+            .reply()
+            .context(error::ReplySnafu)?;
+
+        let mut formats = Vec::new();
+        if let Some(values) = reply.value32() {
+            for atom in values {
+                let name = conn
+                    .get_atom_name(atom)
+                    .context(error::ConnectionSnafu)?
+                    .reply()
+                    .context(error::ReplySnafu)?
+                    .name;
+                formats.push(String::from_utf8_lossy(&name).into_owned());
+            }
+        }
+
+        drop(conn.destroy_window(window));
+        drop(conn.flush());
+        return Ok(formats);
+    }
+
+    drop(conn.destroy_window(window));
+    drop(conn.flush());
+    Ok(Vec::new())
+}
+
 fn intern_atom(conn: &RustConnection, name: &[u8]) -> Result<Atom, Error> {
     conn.intern_atom(false, name)
         .map_err(|source| Error::Connection { source })?
