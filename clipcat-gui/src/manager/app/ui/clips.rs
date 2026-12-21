@@ -2,8 +2,10 @@ use clipcat_base::ClipEntryMetadata;
 use eframe::egui;
 use time::{UtcOffset, format_description::well_known::Rfc3339};
 
-use super::super::ManagerApp;
-use crate::manager::preview::{PreviewContent, PreviewData, render_image_preview};
+use crate::manager::{
+    app::ManagerApp,
+    preview::{PreviewContent, PreviewData, render_image_preview},
+};
 
 impl ManagerApp {
     pub(in crate::manager::app) fn update_clips_page(&mut self, ui: &mut egui::Ui) -> bool {

@@ -1,7 +1,7 @@
 use clipcat_base::ClipEntryMetadata;
 use eframe::egui;
 
-use super::ManagerApp;
+use crate::manager::app::ManagerApp;
 
 #[expect(
     clippy::struct_excessive_bools,

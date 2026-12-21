@@ -2,8 +2,8 @@ use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use clipcat_client::ClipEvent;
 use eframe::egui;
 
-use super::{EditState, ManagerApp};
 use crate::manager::{
+    app::{EditState, ManagerApp},
     preview::{PreviewContent, PreviewData, PreviewImage},
     save_dialog,
 };

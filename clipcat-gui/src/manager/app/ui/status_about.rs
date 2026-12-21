@@ -1,7 +1,6 @@
 use eframe::egui;
 
-use super::super::ManagerApp;
-use crate::cli::ManagerPage;
+use crate::{cli::ManagerPage, manager::app::ManagerApp};
 
 impl ManagerApp {
     pub(in crate::manager::app) fn update_secondary_page(&mut self, ui: &mut egui::Ui) -> bool {
