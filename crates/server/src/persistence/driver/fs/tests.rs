@@ -20,6 +20,23 @@ fn make_image(rgba: [u8; 4]) -> ClipEntry {
     )
 }
 
+fn make_sentinel_png_image(rgba: [u8; 4]) -> ClipEntry {
+    // Wayland/X11 image loads can produce PNG bytes with unknown (0x0)
+    // dimensions.
+    let real = make_image(rgba);
+    let png = real.encoded().expect("encode png");
+    let image = clipcat_base::ClipboardContent::Image {
+        width: 0,
+        height: 0,
+        bytes: bytes::Bytes::from(png),
+    };
+    ClipEntry::from_clipboard_content(
+        image,
+        ClipboardKind::Clipboard,
+        Some(time::OffsetDateTime::now_utc()),
+    )
+}
+
 #[tokio::test]
 async fn put_and_load_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
@@ -119,6 +136,25 @@ async fn image_put_gc_on_compaction() {
     driver.save_and_shrink_to(std::slice::from_ref(&img2), 10).await.unwrap();
     assert!(!p1.exists());
     assert!(p2.exists());
+}
+
+#[tokio::test]
+async fn sentinel_png_images_do_not_collide_on_persist() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+    let img1 = make_sentinel_png_image([255_u8, 0, 0, 255]);
+    let img2 = make_sentinel_png_image([0_u8, 255, 0, 255]);
+
+    assert_ne!(img1.sha256_digest(), img2.sha256_digest());
+
+    driver.put(&img1).await.unwrap();
+    driver.put(&img2).await.unwrap();
+
+    let mut loaded = driver.load().await.unwrap();
+    loaded.sort_unstable();
+
+    assert_eq!(loaded.len(), 2);
+    assert_ne!(loaded[0].as_bytes(), loaded[1].as_bytes());
 }
 
 #[tokio::test]
