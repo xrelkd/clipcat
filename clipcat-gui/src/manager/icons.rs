@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use eframe::egui;
 
@@ -102,17 +102,17 @@ fn load_png_texture(
     Some(ctx.load_texture(texture_id.to_owned(), color, egui::TextureOptions::LINEAR))
 }
 
-pub(super) fn load_window_icon() -> Option<std::sync::Arc<egui::IconData>> {
+pub(super) fn load_window_icon() -> Option<Arc<egui::IconData>> {
     load_embedded_window_icon().or_else(load_theme_window_icon)
 }
 
-fn load_embedded_window_icon() -> Option<std::sync::Arc<egui::IconData>> {
+fn load_embedded_window_icon() -> Option<Arc<egui::IconData>> {
     let image = image::load_from_memory(EMBEDDED_WINDOW_ICON_PNG).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
-    Some(std::sync::Arc::new(egui::IconData { rgba: image.into_raw(), width, height }))
+    Some(Arc::new(egui::IconData { rgba: image.into_raw(), width, height }))
 }
 
-fn load_theme_window_icon() -> Option<std::sync::Arc<egui::IconData>> {
+fn load_theme_window_icon() -> Option<Arc<egui::IconData>> {
     for name in ["clipcat", "edit-paste"] {
         for icon in linicon::lookup_icon(name).with_size(48).chain(linicon::lookup_icon(name)) {
             let Ok(icon) = icon else {
@@ -126,11 +126,7 @@ fn load_theme_window_icon() -> Option<std::sync::Arc<egui::IconData>> {
             };
             let image = image.into_rgba8();
             let (width, height) = image.dimensions();
-            return Some(std::sync::Arc::new(egui::IconData {
-                rgba: image.into_raw(),
-                width,
-                height,
-            }));
+            return Some(Arc::new(egui::IconData { rgba: image.into_raw(), width, height }));
         }
     }
     None
