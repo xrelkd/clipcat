@@ -218,14 +218,14 @@ fn install_icon() -> PathBuf {
 }
 
 fn write_icon_to(dir: &Path) -> PathBuf {
-    let path = dir.join("clipcat-notification-icon.png");
+    let path = dir.join("notification-icon.png");
 
     if let Err(err) = std::fs::create_dir_all(dir) {
         tracing::warn!("Failed to create icon directory {}: {err}", dir.display());
         return path;
     }
 
-    let tmp_path = dir.join("clipcat-notification-icon.png.tmp");
+    let tmp_path = dir.join("notification-icon.png.tmp");
     let write_result = std::fs::write(&tmp_path, EMBEDDED_ICON_PNG)
         .and_then(|()| std::fs::rename(&tmp_path, &path));
     if let Err(err) = write_result {
@@ -252,7 +252,7 @@ mod tests {
             std::env::temp_dir().join(format!("clipcat-test-icon-{}-{nanos}", std::process::id()));
         let path = write_icon_to(&dir);
 
-        assert_eq!(path, dir.join("clipcat-notification-icon.png"));
+        assert_eq!(path, dir.join("notification-icon.png"));
         let bytes = std::fs::read(&path).expect("icon file should be readable");
         assert_eq!(bytes, EMBEDDED_ICON_PNG);
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
