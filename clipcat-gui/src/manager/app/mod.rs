@@ -41,11 +41,38 @@ pub(super) enum SortDirection {
     Ascending,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum ClipTypeFilter {
+    #[default]
+    All,
+    Text,
+    Image,
+}
+
+impl ClipTypeFilter {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Text => "Text",
+            Self::Image => "Image",
+        }
+    }
+
+    pub(super) fn matches(self, metadata: &ClipEntryMetadata) -> bool {
+        match self {
+            Self::All => true,
+            Self::Text => metadata.mime.type_() == mime::TEXT,
+            Self::Image => metadata.mime.type_() == mime::IMAGE,
+        }
+    }
+}
+
 /// Native manager window state.
 pub(super) struct ManagerApp {
     pub(super) client: daemon::Client,
     pub(super) clips: Vec<ClipEntryMetadata>,
     pub(super) filter: String,
+    pub(super) type_filter: ClipTypeFilter,
     pub(super) sort_key: ClipSortKey,
     pub(super) sort_direction: SortDirection,
     pub(super) status: String,
@@ -116,6 +143,7 @@ impl ManagerApp {
             client,
             clips,
             filter: String::new(),
+            type_filter: ClipTypeFilter::default(),
             sort_key,
             sort_direction,
             status: String::new(),
