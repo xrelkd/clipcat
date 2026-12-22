@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use snafu::Snafu;
 
-use crate::{config, daemon};
+use crate::{config, daemon, manager, tray};
 
 /// Top-level application errors for `clipcat-gui`.
 #[derive(Debug, Snafu)]
@@ -38,20 +38,6 @@ pub enum Error {
         filename: PathBuf,
     },
 
-    /// The native manager UI could not be created.
-    #[snafu(display("Could not build UI, error: {message}"))]
-    BuildUi {
-        /// Human-readable error message.
-        message: String,
-    },
-
-    /// Clipboard subscription failed.
-    #[snafu(display("Clipboard subscription error: {message}"))]
-    SubscribeClips {
-        /// Human-readable error message.
-        message: String,
-    },
-
     /// Configuration loading failed.
     #[snafu(display("{source}"))]
     Config {
@@ -75,13 +61,6 @@ pub enum Error {
         source: crate::single_instance::Error,
     },
 
-    /// The system tray could not be spawned.
-    #[snafu(display("Could not spawn system tray, error: {source}"))]
-    SpawnTray {
-        /// Underlying ksni error.
-        source: ksni::Error,
-    },
-
     /// Daemon gRPC client operation failed.
     #[snafu(display("{source}"))]
     DaemonClient {
@@ -94,6 +73,20 @@ pub enum Error {
     DaemonMonitor {
         /// Underlying monitor error.
         source: daemon::monitor::Error,
+    },
+
+    /// Manager window operation failed.
+    #[snafu(display("{source}"))]
+    Manager {
+        /// Underlying manager error.
+        source: manager::Error,
+    },
+
+    /// Tray mode operation failed.
+    #[snafu(display("{source}"))]
+    Tray {
+        /// Underlying tray error.
+        source: tray::Error,
     },
 }
 
@@ -111,4 +104,12 @@ impl From<daemon::client::Error> for Error {
 
 impl From<daemon::monitor::Error> for Error {
     fn from(source: daemon::monitor::Error) -> Self { Self::DaemonMonitor { source } }
+}
+
+impl From<manager::Error> for Error {
+    fn from(source: manager::Error) -> Self { Self::Manager { source } }
+}
+
+impl From<tray::Error> for Error {
+    fn from(source: tray::Error) -> Self { Self::Tray { source } }
 }

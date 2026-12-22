@@ -11,7 +11,7 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use self::{command::Command, error::ConnectSnafu};
+use self::command::Command;
 pub use self::{config::ClientConfig, error::Error};
 
 /// Channel-based clipboard client proxy.
@@ -247,7 +247,7 @@ async fn ensure_client<'a>(
             .max_decoding_message_size(config.grpc_max_message_size)
             .build()
             .await
-            .context(ConnectSnafu)?;
+            .context(error::ConnectSnafu)?;
         *client = Some(grpc);
     }
 

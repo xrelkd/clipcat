@@ -1,5 +1,6 @@
 mod app;
 pub mod control;
+pub mod error;
 mod fonts;
 mod icons;
 mod preview;
@@ -9,6 +10,7 @@ mod state;
 use eframe::egui;
 use tokio::runtime::Handle;
 
+pub use self::error::{Error, Result};
 use self::{
     app::{ManagerApp, ManagerLaunch},
     state::ManagerUiState,
@@ -16,7 +18,6 @@ use self::{
 use crate::{
     config::{FontConfig, SaveDialogBackend},
     daemon,
-    error::Error,
 };
 
 /// Options for launching the manager window.
@@ -40,13 +41,12 @@ pub struct RunOptions {
 /// # Errors
 ///
 /// Returns an error if the manager window cannot be created.
-pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
+pub fn run(handle: &Handle, options: RunOptions) -> Result<()> {
     let RunOptions { daemon, save_dialog_backends, font, page, server_endpoint, config_file } =
         options;
 
     let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
-    control::spawn_listener(control_tx)
-        .map_err(|err| Error::BuildUi { message: err.to_string() })?;
+    control::spawn_listener(control_tx)?;
 
     let subscription = daemon::spawn_subscription(handle, daemon.clone(), daemon.preview_length);
     let client = daemon::Client::new(handle, daemon);

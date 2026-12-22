@@ -8,7 +8,6 @@ use clipcat_client::{Client, System};
 use snafu::ResultExt;
 use tokio::{process::Command, time};
 
-use self::error::{SpawnDaemonProgramSnafu, WaitDaemonProcessSnafu};
 pub use self::{
     config::MonitorConfig,
     error::{Error, Result},
@@ -63,7 +62,7 @@ impl DaemonMonitor {
         );
         let mut child = spawn_daemon(config)?;
 
-        if let Some(status) = child.try_wait().context(WaitDaemonProcessSnafu)? {
+        if let Some(status) = child.try_wait().context(error::WaitDaemonProcessSnafu)? {
             tracing::warn!(
                 "Spawned clipcatd exited early with status {status}; it may have failed to start"
             );
@@ -144,7 +143,7 @@ async fn wait_for_ready(config: &MonitorConfig, child: &mut tokio::process::Chil
             return Ok(());
         }
 
-        if let Some(status) = child.try_wait().context(WaitDaemonProcessSnafu)? {
+        if let Some(status) = child.try_wait().context(error::WaitDaemonProcessSnafu)? {
             tracing::warn!("clipcatd exited before becoming ready: {status}");
             return Err(Error::SpawnedDaemonExited { status: status.to_string() });
         }
@@ -167,7 +166,9 @@ fn spawn_daemon(config: &MonitorConfig) -> Result<tokio::process::Child> {
 
     apply_endpoint_args(&mut command, &config.endpoint);
 
-    command.spawn().with_context(|_| SpawnDaemonProgramSnafu { program: config.program.clone() })
+    command
+        .spawn()
+        .with_context(|_| error::SpawnDaemonProgramSnafu { program: config.program.clone() })
 }
 
 fn apply_endpoint_args(command: &mut Command, endpoint: &http::Uri) {

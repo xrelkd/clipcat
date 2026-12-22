@@ -1,7 +1,7 @@
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardWatcherState};
 use tokio::sync::oneshot;
 
-use super::error::Error;
+use crate::daemon::client::error::Error;
 
 pub enum Command {
     List {

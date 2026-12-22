@@ -1,4 +1,5 @@
 mod config;
+pub mod error;
 mod event;
 mod menu;
 
@@ -8,7 +9,10 @@ use ksni::TrayMethods as _;
 use snafu::ResultExt;
 use tokio::sync::mpsc as tokio_mpsc;
 
-pub use self::config::Config;
+pub use self::{
+    config::Config,
+    error::{Error, Result},
+};
 use self::{event::Event, menu::ClipcatTray};
 use crate::{
     cli::ManagerPage,
@@ -16,7 +20,6 @@ use crate::{
         self, Client,
         monitor::{DaemonMonitor, MonitorConfig},
     },
-    error::{self, Error},
 };
 
 /// Runs the tray mode event loop.
@@ -24,7 +27,7 @@ use crate::{
 /// # Errors
 ///
 /// Returns an error if the tray cannot be initialized.
-pub async fn run(config: Config) -> Result<(), Error> {
+pub async fn run(config: Config) -> Result<()> {
     let monitor_config = MonitorConfig::from_tray_config(&config);
     let mut daemon_monitor = DaemonMonitor::ensure_running(&monitor_config).await?;
     tracing::info!("clipcatd ownership: {}", daemon_monitor.ownership().as_str());
@@ -156,7 +159,7 @@ fn spawn_subscription_producer(
 async fn subscribe_once(
     config: &daemon::ClientConfig,
     event_tx: &tokio_mpsc::UnboundedSender<Event>,
-) -> Result<(), Error> {
+) -> Result<()> {
     use clipcat_client::{Client, Clips};
     use futures::StreamExt;
 

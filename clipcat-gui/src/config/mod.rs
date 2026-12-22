@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 
-use self::error::{ExpandPathSnafu, OpenConfigSnafu, ParseConfigSnafu};
 pub use self::{
     daemon::{DaemonAutostart, DaemonConfig},
     error::Error,
@@ -82,8 +81,8 @@ impl Config {
         let mut config: Self = {
             let path = expand_path(&path)?;
             let data = std::fs::read_to_string(&path)
-                .with_context(|_| OpenConfigSnafu { filename: path.clone() })?;
-            toml::from_str(&data).with_context(|_| ParseConfigSnafu { filename: path })?
+                .with_context(|_| error::OpenConfigSnafu { filename: path.clone() })?;
+            toml::from_str(&data).with_context(|_| error::ParseConfigSnafu { filename: path })?
         };
 
         config.log.file_path = config.log.file_path.as_ref().map(expand_path).transpose()?;
@@ -106,5 +105,5 @@ impl Config {
 fn expand_path<P: AsRef<Path>>(path: P) -> Result<PathBuf, Error> {
     shellexpand::full(&path.as_ref().display().to_string())
         .map(|expanded| PathBuf::from(expanded.into_owned()))
-        .context(ExpandPathSnafu)
+        .context(error::ExpandPathSnafu)
 }

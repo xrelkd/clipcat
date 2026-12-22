@@ -212,7 +212,7 @@ impl Cli {
             let runtime =
                 tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
             let _runtime_guard = runtime.enter();
-            return manager::run(
+            manager::run(
                 runtime.handle(),
                 manager::RunOptions {
                     daemon: daemon::ClientConfig::from(&config),
@@ -222,7 +222,8 @@ impl Cli {
                     server_endpoint: config.daemon.endpoint.to_string(),
                     config_file: config_file_path.display().to_string(),
                 },
-            );
+            )?;
+            return Ok(());
         }
 
         let tray_autostart_override = match commands {
@@ -233,12 +234,7 @@ impl Cli {
         let _instance = SingleInstance::try_acquire("tray")?;
         let config = load_config(config_file, log_level)?;
         config.log.registry();
-        let mut tray_config = tray::Config::from(&config);
-        if let Some(autostart) = tray_autostart_override {
-            tray_config.autostart_daemon = autostart;
-        }
-        let runtime = tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
-        runtime.block_on(tray::run(tray_config))
+        run_tray_mode(&config, tray_autostart_override)
     }
 }
 
@@ -302,6 +298,19 @@ fn load_config(
 }
 
 fn parse_daemon_autostart(s: &str) -> Result<DaemonAutostart, String> { s.parse() }
+
+fn run_tray_mode(
+    config: &Config,
+    autostart_override: Option<DaemonAutostart>,
+) -> Result<(), Error> {
+    let mut tray_config = tray::Config::from(config);
+    if let Some(autostart) = autostart_override {
+        tray_config.autostart_daemon = autostart;
+    }
+    let runtime = tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
+    runtime.block_on(tray::run(tray_config))?;
+    Ok(())
+}
 
 fn try_activate_running_manager(page: ManagerPage) -> Result<bool, Error> {
     let runtime = tokio::runtime::Builder::new_current_thread()
