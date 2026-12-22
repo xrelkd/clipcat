@@ -101,20 +101,7 @@ impl Config {
     }
 
     #[inline]
-    pub fn load_or_default<P: AsRef<Path>>(path: P) -> Self {
-        match Self::load(&path) {
-            Ok(config) => config,
-            Err(err) => {
-                tracing::warn!(
-                    "Failed to read config file ({:?}), error: {:?}",
-                    &path.as_ref(),
-                    err
-                );
-                Self::default()
-            }
-        }
-    }
-
+    #[must_use]
     pub fn access_token(&self) -> Option<String> { self.access_token.clone() }
 }
 

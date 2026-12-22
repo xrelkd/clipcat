@@ -1,6 +1,6 @@
 # Default configuration for clipcat-menu.
 #
-# This file is embedded in the binary and shown by `clipcat-menu default-config`.
+# This file is embedded in the binary and shown by `clipcat-menu config show`.
 # Most fields can be omitted; omitted fields use their built-in defaults.
 #
 # Environment-dependent defaults (such as the local gRPC socket path derived
@@ -29,8 +29,9 @@
 # Number of characters shown per clip preview line.
 preview_length = 80
 
-# Maximum gRPC message size (bytes) accepted from the server (8 MiB).
-grpc_max_message_size = 8388608
+# Maximum gRPC message size (bytes) accepted from the server.
+# Default: 8388608 (8 MiB)
+#grpc_max_message_size = 8388608
 
 [log]
 # Write logs to journald.
