@@ -368,41 +368,32 @@ mod tests {
 
     #[test]
     fn init_config_file_creates_file() {
-        let dir = std::env::temp_dir().join("clipcatd-test-init-creates");
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("clipcatd.toml");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("clipcatd.toml");
         init_config_file(&path, false).unwrap();
         let content = std::fs::read(&path).unwrap();
         assert_eq!(content, crate::config::DEFAULT_CONFIG_TOML);
-        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
     fn init_config_file_refuses_overwrite_without_force() {
-        let dir = std::env::temp_dir().join("clipcatd-test-init-noforce");
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("clipcatd.toml");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("clipcatd.toml");
         std::fs::write(&path, b"old").unwrap();
         let err = init_config_file(&path, false).unwrap_err();
         assert!(err.to_string().contains("already exists"));
-        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
     fn init_config_file_replaces_symlink() {
-        let dir = std::env::temp_dir().join("clipcatd-test-init-symlink");
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-        let target = dir.join("target.toml");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("target.toml");
         std::fs::write(&target, b"old").unwrap();
-        let link = dir.join("clipcatd.toml");
+        let link = dir.path().join("clipcatd.toml");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         init_config_file(&link, true).unwrap();
         assert!(!std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         let content = std::fs::read(&link).unwrap();
         assert_eq!(content, crate::config::DEFAULT_CONFIG_TOML);
-        drop(std::fs::remove_dir_all(&dir));
     }
 }

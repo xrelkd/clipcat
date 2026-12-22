@@ -71,24 +71,38 @@ fn test_embedded_default_config_is_deserializable() {
 
 #[test]
 fn test_validate_embedded_default_config_has_no_errors() {
-    let dir = std::env::temp_dir().join("clipcatd-validate-default");
-    drop(std::fs::remove_dir_all(&dir));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("clipcatd.toml");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcatd.toml");
     std::fs::write(&path, DEFAULT_CONFIG_TOML).unwrap();
     let report = crate::config::validate_file(&path).unwrap();
     assert!(!report.has_errors(), "errors: {:?}", report.lines());
-    drop(std::fs::remove_dir_all(&dir));
 }
 
 #[test]
 fn test_validate_reports_unknown_key() {
-    let dir = std::env::temp_dir().join("clipcatd-validate-unknown");
-    drop(std::fs::remove_dir_all(&dir));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("clipcatd.toml");
-    std::fs::write(&path, b"max_hisotry = 10\n").unwrap();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcatd.toml");
+    std::fs::write(&path, b"max_history12345 = 10\n").unwrap();
     let report = crate::config::validate_file(&path).unwrap();
     assert!(report.lines().iter().any(|l| l.contains("unknown top-level key")));
-    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn test_validate_reports_invalid_regex() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcatd.toml");
+    std::fs::write(&path, b"[watcher]\ndenied_text_regex_patterns = [\"(\"]\n").unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(report.has_errors(), "errors: {:?}", report.lines());
+    assert!(report.lines().iter().any(|l| l.contains("invalid regex pattern")));
+}
+
+#[test]
+fn test_validate_reports_no_grpc_listener() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcatd.toml");
+    std::fs::write(&path, b"[grpc]\nenable_http = false\nenable_local_socket = false\n").unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(report.has_errors(), "errors: {:?}", report.lines());
+    assert!(report.lines().iter().any(|l| l.contains("no gRPC endpoint")));
 }
