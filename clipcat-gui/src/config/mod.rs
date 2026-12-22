@@ -2,6 +2,7 @@ mod daemon;
 mod error;
 mod manager;
 mod tray;
+mod validate;
 
 #[cfg(test)]
 mod tests;
@@ -98,6 +99,8 @@ impl Config {
         Ok(config)
     }
 }
+
+pub use self::validate::validate_file;
 
 fn expand_path<P: AsRef<Path>>(path: P) -> Result<PathBuf, Error> {
     shellexpand::full(&path.as_ref().display().to_string())

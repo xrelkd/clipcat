@@ -106,6 +106,15 @@ pub enum Error {
         source: config::Error,
     },
 
+    /// Configuration validation failed.
+    #[snafu(display("Configuration file {} has {errors} validation error(s)", filename.display()))]
+    ConfigValidation {
+        /// Config path.
+        filename: std::path::PathBuf,
+        /// Number of validation errors.
+        errors: usize,
+    },
+
     /// Another GUI instance is already running.
     #[snafu(display("{source}"))]
     SingleInstance {
