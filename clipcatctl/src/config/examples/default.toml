@@ -1,6 +1,6 @@
 # Default configuration for clipcatctl.
 #
-# This file is embedded in the binary and shown by `clipcatctl default-config`.
+# This file is embedded in the binary and shown by `clipcatctl config show`.
 # Most fields can be omitted; omitted fields use their built-in defaults.
 #
 # Environment-dependent defaults (such as the local gRPC socket path derived
@@ -27,8 +27,9 @@ preview_length = 100
 # Show source labels like [Clipboard]/[Primary]/[Secondary] in preview text.
 show_source_prefix = false
 
-# Maximum gRPC message size (bytes) accepted from the server (8 MiB).
-grpc_max_message_size = 8388608
+# Maximum gRPC message size (bytes) accepted from the server.
+# Default: 8388608 (8 MiB)
+#grpc_max_message_size = 8388608
 
 [log]
 # Write logs to journald.

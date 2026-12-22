@@ -105,10 +105,6 @@ impl Config {
         Ok(config)
     }
 
-    #[inline]
-    #[must_use]
-    pub fn load_or_default<P: AsRef<Path>>(path: P) -> Self { Self::load(path).unwrap_or_default() }
-
     #[must_use]
     pub fn access_token(&self) -> Option<String> { self.access_token.clone() }
 }

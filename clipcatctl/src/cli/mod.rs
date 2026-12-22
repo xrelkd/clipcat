@@ -13,7 +13,7 @@ use tokio::{
 };
 
 use crate::{
-    config::Config,
+    config::{self, Config},
     error::{self, Error},
     shadow,
 };
@@ -61,8 +61,11 @@ pub enum Commands {
     #[clap(about = "Output shell completion code for the specified shell (bash, zsh, fish)")]
     Completions { shell: clap_complete::Shell },
 
-    #[clap(about = "Output default configuration")]
-    DefaultConfig,
+    #[clap(about = "Manage configuration file")]
+    Config {
+        #[clap(subcommand)]
+        command: ConfigCommand,
+    },
 
     #[clap(about = "Insert new clip into clipboard")]
     Insert {
@@ -210,15 +213,49 @@ pub enum Commands {
     GetWatcherState,
 }
 
+#[derive(Clone, Subcommand)]
+pub enum ConfigCommand {
+    #[clap(about = "Print the built-in default configuration template")]
+    Show,
+
+    #[clap(about = "Print the resolved configuration file path")]
+    Path,
+
+    #[clap(about = "Write the default configuration file")]
+    Init {
+        #[clap(long, help = "Overwrite existing file")]
+        force: bool,
+    },
+}
+
 impl Default for Cli {
     fn default() -> Self { Self::parse() }
 }
 
 impl Cli {
-    fn load_config(&self) -> Config {
-        let mut config = Config::load_or_default(
-            self.config_file.clone().unwrap_or_else(Config::search_config_file_path),
+    fn load_config(&self) -> Result<Config, Error> {
+        let (config_file, explicit) = self.config_file.as_ref().map_or_else(
+            || (Config::search_config_file_path(), false),
+            |path| (path.clone(), true),
         );
+
+        let mut config = match Config::load(&config_file) {
+            Ok(config) => config,
+            Err(err) => {
+                if !explicit && err.is_not_found() {
+                    eprintln!(
+                        "Warning: config file {} not found, using built-in defaults. Run `{} \
+                         config init` to create one.",
+                        config_file.display(),
+                        clipcat_base::CTL_PROGRAM_NAME
+                    );
+                    Config::default()
+                } else {
+                    return Err(Error::Config { source: err });
+                }
+            }
+        };
+
         if let Some(endpoint) = &self.server_endpoint {
             config.server_endpoint = endpoint.clone();
         }
@@ -227,7 +264,7 @@ impl Cli {
             config.log.level = log_level;
         }
 
-        config
+        Ok(config)
     }
 
     #[expect(
@@ -236,33 +273,59 @@ impl Cli {
     )]
     pub fn run(self) -> Result<i32, Error> {
         let client_version = Self::command().get_version().unwrap_or_default().to_string();
-        match self.commands {
-            Some(Commands::Version { client }) if client => {
+
+        match &self.commands {
+            Some(Commands::Version { client }) if *client => {
                 std::io::stdout()
                     .write_all(Self::command().render_long_version().as_bytes())
                     .context(error::WriteStdoutSnafu)?;
                 std::io::stdout()
                     .write_all(format!("Client Version: {client_version}\n").as_bytes())
                     .context(error::WriteStdoutSnafu)?;
-
                 return Ok(0);
             }
             Some(Commands::Completions { shell }) => {
                 let mut app = Self::command();
                 let bin_name = app.get_name().to_string();
-                clap_complete::generate(shell, &mut app, bin_name, &mut std::io::stdout());
+                clap_complete::generate(*shell, &mut app, bin_name, &mut std::io::stdout());
                 return Ok(0);
             }
-            Some(Commands::DefaultConfig) => {
-                std::io::stdout()
-                    .write_all(crate::config::DEFAULT_CONFIG_TOML)
-                    .context(error::WriteStdoutSnafu)?;
+            Some(Commands::Config { command }) => {
+                match command {
+                    ConfigCommand::Show => {
+                        std::io::stdout()
+                            .write_all(config::DEFAULT_CONFIG_TOML)
+                            .context(error::WriteStdoutSnafu)?;
+                    }
+                    ConfigCommand::Path => {
+                        let path = self
+                            .config_file
+                            .as_ref()
+                            .map_or_else(Config::search_config_file_path, Clone::clone);
+                        std::io::stdout()
+                            .write_all(format!("{}\n", path.display()).as_bytes())
+                            .context(error::WriteStdoutSnafu)?;
+                    }
+                    ConfigCommand::Init { force } => {
+                        let path = self
+                            .config_file
+                            .as_ref()
+                            .map_or_else(Config::default_path, Clone::clone);
+                        init_config_file(&path, *force)?;
+                        std::io::stdout()
+                            .write_all(
+                                format!("Configuration file written to {}\n", path.display())
+                                    .as_bytes(),
+                            )
+                            .context(error::WriteStdoutSnafu)?;
+                    }
+                }
                 return Ok(0);
             }
             _ => {}
         }
 
-        let config = self.load_config();
+        let config = self.load_config()?;
         config.log.registry();
 
         let fut = async move {
@@ -522,5 +585,73 @@ async fn print_list(
     Ok(())
 }
 
-#[inline]
+fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
+    if path.exists() && !force {
+        return Err(Error::ConfigFileExists { filename: path.to_path_buf() });
+    }
+
+    if let Ok(metadata) = std::fs::symlink_metadata(path)
+        && metadata.file_type().is_symlink()
+    {
+        eprintln!(
+            "Warning: removing existing symlink {} before writing config file.",
+            path.display()
+        );
+        std::fs::remove_file(path)
+            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+    }
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+    }
+    std::fs::write(path, config::DEFAULT_CONFIG_TOML)
+        .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+    Ok(())
+}
+
 const fn parse_hex(src: &str) -> Result<u64, ParseIntError> { u64::from_str_radix(src, 16) }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Cli, Commands, ConfigCommand, init_config_file};
+
+    #[test]
+    fn parse_config_show() {
+        let cli = Cli::try_parse_from(["clipcatctl", "config", "show"]).unwrap();
+        assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Show })));
+    }
+
+    #[test]
+    fn parse_config_path() {
+        let cli = Cli::try_parse_from(["clipcatctl", "config", "path"]).unwrap();
+        assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Path })));
+    }
+
+    #[test]
+    fn parse_config_init_force() {
+        let cli = Cli::try_parse_from(["clipcatctl", "config", "init", "--force"]).unwrap();
+        assert!(matches!(
+            cli.commands,
+            Some(Commands::Config { command: ConfigCommand::Init { force: true } })
+        ));
+    }
+
+    #[test]
+    fn init_config_file_replaces_symlink() {
+        let dir = std::env::temp_dir().join("clipcatctl-test-init-symlink");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.toml");
+        std::fs::write(&target, b"old").unwrap();
+        let link = dir.join("clipcatctl.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        init_config_file(&link, true).unwrap();
+        assert!(!std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        let content = std::fs::read(&link).unwrap();
+        assert_eq!(content, crate::config::DEFAULT_CONFIG_TOML);
+        drop(std::fs::remove_dir_all(&dir));
+    }
+}

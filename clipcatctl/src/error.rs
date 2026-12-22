@@ -15,6 +15,15 @@ pub enum Error {
     #[snafu(display("Could not write to stdout, error: {source}"))]
     WriteStdout { source: std::io::Error },
 
+    #[snafu(display("Could not initialize configuration file {}, error: {source}", filename.display()))]
+    InitConfig { filename: PathBuf, source: std::io::Error },
+
+    #[snafu(display("Configuration file {} already exists (use --force to overwrite)", filename.display()))]
+    ConfigFileExists { filename: PathBuf },
+
+    #[snafu(display("{source}"))]
+    Config { source: crate::config::Error },
+
     #[snafu(display("Could not create tokio runtime, error: {source}"))]
     InitializeTokioRuntime { source: std::io::Error },
 
