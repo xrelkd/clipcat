@@ -3,14 +3,16 @@ use clipcat_client::ClipEvent;
 use eframe::egui;
 
 use crate::manager::{
-    app::{EditState, ManagerApp},
+    app::{ClipSortKey, EditState, ManagerApp, SortDirection},
     preview::{PreviewContent, PreviewData, PreviewImage},
     save_dialog,
 };
 
 impl ManagerApp {
     pub(super) fn refresh(&mut self) {
-        self.clips = self.client.list_blocking().unwrap_or_default();
+        let mut clips = self.client.list_blocking().unwrap_or_default();
+        Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
+        self.clips = clips;
         if let Some(selected) = self.selected {
             if !self.clips.iter().any(|clip| clip.id == selected) {
                 self.selected = self.clips.first().map(|clip| clip.id);
@@ -301,7 +303,8 @@ impl ManagerApp {
 
     pub(super) fn filtered_clips(&self) -> Vec<ClipEntryMetadata> {
         let filter = self.filter.to_lowercase();
-        self.clips
+        let mut clips: Vec<ClipEntryMetadata> = self
+            .clips
             .iter()
             .filter(|clip| {
                 if filter.is_empty() {
@@ -312,7 +315,46 @@ impl ManagerApp {
                     || clip.mime.to_string().to_lowercase().contains(&filter)
             })
             .cloned()
-            .collect()
+            .collect();
+        self.sort_clips(&mut clips);
+        clips
+    }
+
+    pub(super) fn sort_clips(&self, clips: &mut [ClipEntryMetadata]) {
+        Self::sort_clips_with(clips, self.sort_key, self.sort_direction);
+    }
+
+    pub(super) fn sort_clips_with(
+        clips: &mut [ClipEntryMetadata],
+        sort_key: ClipSortKey,
+        sort_direction: SortDirection,
+    ) {
+        clips.sort_by(|a, b| {
+            let ordering = match sort_key {
+                ClipSortKey::Timestamp => a.timestamp.cmp(&b.timestamp),
+                ClipSortKey::Type => a
+                    .mime
+                    .essence_str()
+                    .to_lowercase()
+                    .cmp(&b.mime.essence_str().to_lowercase())
+                    .then_with(|| {
+                        a.preview.trim().to_lowercase().cmp(&b.preview.trim().to_lowercase())
+                    })
+                    .then_with(|| a.timestamp.cmp(&b.timestamp)),
+
+                ClipSortKey::Content => a
+                    .preview
+                    .trim()
+                    .to_lowercase()
+                    .cmp(&b.preview.trim().to_lowercase())
+                    .then_with(|| a.mime.essence_str().cmp(b.mime.essence_str()))
+                    .then_with(|| a.timestamp.cmp(&b.timestamp)),
+            };
+            match sort_direction {
+                SortDirection::Ascending => ordering,
+                SortDirection::Descending => ordering.reverse(),
+            }
+        });
     }
 
     pub(super) fn move_selection(&mut self, clips: &[ClipEntryMetadata], delta: isize) {
@@ -398,7 +440,9 @@ impl ManagerApp {
         }
 
         if changed {
-            self.clips.sort_by_key(|clip| std::cmp::Reverse(clip.timestamp));
+            let mut clips = std::mem::take(&mut self.clips);
+            Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
+            self.clips = clips;
             if let Some(selected) = self.selected {
                 if !self.clips.iter().any(|clip| clip.id == selected) {
                     self.selected = self.clips.first().map(|clip| clip.id);
