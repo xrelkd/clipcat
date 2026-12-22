@@ -136,28 +136,30 @@ Clipcat can watch any combination of these selections using `enable_clipboard` a
 
 ## Usage
 
-0. Setup configurations for `clipcat`. Read [configuration](#configuration) section for more details.
+0. (Optional) Configure `clipcat`.
+
+`clipcatd`, `clipcatctl`, `clipcat-menu`, and `clipcat-gui` can run without configuration files using built-in defaults. Create a config file only when you want to pin or customize settings.
 
 > [!IMPORTANT]
-> Each program has its own separate configuration file. Use the correct `default-config` command for each program:
->
-> - `clipcatd default-config` → `clipcatd.toml` (server config)
-> - `clipcatctl default-config` → `clipcatctl.toml` (client config)
-> - `clipcat-menu default-config` → `clipcat-menu.toml` (client config)
-> - `clipcat-gui default-config` → `clipcat-gui.toml` (GUI client config, Linux-only)
->
-> Using the wrong config file (e.g., using `clipcatctl` config for `clipcatd`) will result in parse errors.
+> Each program has its own separate configuration file.
+> Do not use a `clipcatctl`/`clipcat-menu` config for `clipcatd` (or vice versa).
 
 ```bash
-# Create the config directory first
-mkdir -p "$XDG_CONFIG_HOME/clipcat"
+# Show the resolved config path
+clipcatd config path
 
-# Generate default configs for each program
-clipcatd default-config      > "$XDG_CONFIG_HOME/clipcat/clipcatd.toml"
-clipcatctl default-config    > "$XDG_CONFIG_HOME/clipcat/clipcatctl.toml"
-clipcat-menu default-config  > "$XDG_CONFIG_HOME/clipcat/clipcat-menu.toml"
-clipcat-gui default-config   > "$XDG_CONFIG_HOME/clipcat/clipcat-gui.toml"
+# Show the built-in default template
+clipcatd config show
+
+# Write the default config file (does not overwrite unless --force)
+clipcatd config init
+clipcatctl config init
+clipcat-menu config init
+clipcat-gui config init
 ```
+
+> [!NOTE]
+> `config init` is explicit. Clipcat does not auto-create config files on startup, which avoids failures in packaging/non-writable environments (e.g. Nix builds).
 
 1. Start `clipcatd` for watching clipboard events.
 
@@ -230,7 +232,6 @@ Usage: clipcatd [OPTIONS] [COMMAND]
 Commands:
   version         Print version information
   completions     Output shell completion code for the specified shell (bash, zsh, fish)
-  default-config  Output default configuration
   help            Print this message or the help of the given subcommand(s)
 
 Options:
@@ -268,7 +269,6 @@ Usage: clipcatctl [OPTIONS] [COMMAND]
 Commands:
   version            Print the client and server version information
   completions        Output shell completion code for the specified shell (bash, zsh, fish)
-  default-config     Output default configuration
   insert             Insert new clip into clipboard
   load               Loads file into clipboard
   save               Paste content of current clipboard into file
@@ -314,7 +314,6 @@ Usage: clipcat-menu [OPTIONS] [COMMAND]
 Commands:
   version         Print the client and server version information
   completions     Output shell completion code for the specified shell (bash, zsh, fish)
-  default-config  Output default configuration
   list-finder     Print available text finders
   insert          Insert selected clip into clipboard
   remove          Remove selected clip
@@ -400,7 +399,6 @@ Usage: clipcat-gui [OPTIONS] [COMMAND]
 Commands:
   version         Print version information
   completions     Output shell completion code for the specified shell (bash, zsh, fish)
-  default-config  Output default configuration
   tray            Run system tray (default)
   manager         Open clipboard manager window
   help            Print this message or the help of the given subcommand(s)
@@ -415,6 +413,18 @@ Options:
 </details>
 
 ## Configuration
+
+Configuration files are optional. If no config file is found, Clipcat uses built-in defaults and prints a hint.
+
+Use these commands to inspect/create config files:
+
+```bash
+clipcatd config path
+clipcatd config show
+clipcatd config init      # add --force to overwrite
+```
+
+(Replace `clipcatd` with `clipcatctl`, `clipcat-menu`, or `clipcat-gui`.)
 
 | Program        | Default Configuration File Path              |
 | -------------- | -------------------------------------------- |

@@ -4,7 +4,11 @@ mod error;
 mod grpc;
 mod metrics;
 mod snippet;
+mod validate;
 mod watcher;
+
+#[cfg(test)]
+mod tests;
 
 use std::{
     path::{Path, PathBuf},
@@ -20,6 +24,8 @@ use self::{
     dbus::DBusConfig, desktop_notification::DesktopNotificationConfig, grpc::GrpcConfig,
     metrics::MetricsConfig, snippet::SnippetConfig, watcher::WatcherConfig,
 };
+
+pub const DEFAULT_CONFIG_TOML: &[u8] = include_bytes!("examples/default.toml");
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -55,7 +61,6 @@ pub struct Config {
 
     pub log: clipcat_cli::config::LogConfig,
 
-    #[serde(alias = "monitor")]
     pub watcher: WatcherConfig,
 
     pub grpc: GrpcConfig,
@@ -273,6 +278,8 @@ impl From<Config> for clipcat_server::Config {
     }
 }
 
+pub use self::validate::validate_file;
+
 fn expand_path<P>(path: P) -> Result<PathBuf, Error>
 where
     P: AsRef<Path>,
@@ -280,46 +287,4 @@ where
     shellexpand::path::full(path.as_ref())
         .map(|p| PathBuf::from(p.as_ref()))
         .with_context(|_| error::ResolveFilePathSnafu { file_path: path.as_ref().to_path_buf() })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Config;
-
-    #[test]
-    fn test_max_history_zero_disables_history() {
-        let toml_str = "daemonize = false\nmax_history = 0\n";
-        let config: Config = toml::from_str(toml_str).unwrap();
-        assert_eq!(config.max_history, 0);
-    }
-
-    #[test]
-    fn test_serialization_roundtrip() {
-        let config = Config::default();
-        let serialized = toml::to_string_pretty(&config).expect("Config should serialize");
-        let deserialized: Config = toml::from_str(&serialized).expect("Config should deserialize");
-        assert_eq!(config.daemonize, deserialized.daemonize);
-        assert_eq!(config.max_history, deserialized.max_history);
-        assert_eq!(config.primary_threshold_ms, deserialized.primary_threshold_ms);
-        assert_eq!(config.max_incremental_change_chars, deserialized.max_incremental_change_chars);
-        assert_eq!(config.clear_history_on_start, deserialized.clear_history_on_start);
-        assert_eq!(
-            config.synchronize_selection_with_clipboard,
-            deserialized.synchronize_selection_with_clipboard
-        );
-        assert_eq!(config.snippets.len(), deserialized.snippets.len());
-    }
-
-    #[test]
-    fn test_partial_config_uses_defaults() {
-        let toml_str = r"max_history = 100";
-        let config: Config = toml::from_str(toml_str).expect("Should parse partial config");
-        assert_eq!(config.max_history, 100);
-        assert!(config.daemonize);
-        assert_eq!(config.primary_threshold_ms, 5000);
-        assert_eq!(config.max_incremental_change_chars, None);
-        assert!(!config.clear_history_on_start);
-        assert!(config.synchronize_selection_with_clipboard);
-        assert!(config.snippets.is_empty(), "expected default config to have no snippets");
-    }
 }

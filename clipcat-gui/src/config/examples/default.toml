@@ -1,0 +1,62 @@
+# Default configuration for clipcat-gui.
+#
+# This file is embedded in the binary and shown by `clipcat-gui config show`.
+# Most fields can be omitted; omitted fields use their built-in defaults.
+#
+# Environment-dependent defaults (such as the local gRPC socket path derived
+# from your runtime directory) are intentionally not pinned here so this file is
+# portable across machines and users. Uncomment and set them only when you need
+# a fixed value.
+
+[daemon]
+# gRPC endpoint of clipcatd.
+# Default: the local Unix socket path for the current user
+# (e.g. "unix:///run/user/<uid>/clipcat/grpc.sock"), with a localhost fallback.
+# Uncomment to pin a fixed endpoint:
+#endpoint = "unix:///run/user/<uid>/clipcat/grpc.sock"
+#endpoint = "http://127.0.0.1:45045"
+
+# Optional access token for authenticating with clipcatd.
+#access_token = ""
+
+# Optional path to a file containing the access token.
+#access_token_file_path = "/path/to/access-token"
+
+# Maximum gRPC message size (bytes) accepted from the server.
+# Default: 16777216 (16 MiB)
+#grpc_max_message_size = 16777216
+
+# Number of characters shown in clip previews.
+preview_length = 80
+
+[tray]
+# Maximum number of recent clips shown in the tray menu.
+menu_length = 20
+
+[manager]
+# Ordered save-file dialog backends to try for "Save As".
+# Supported values: "rfd", "zenity", "kdialog", "yad".
+save_dialog_backends = ["rfd", "zenity", "kdialog", "yad"]
+
+[manager.font]
+# Font family names to try first for fallback/proportional rendering.
+families = []
+
+# Extra font file paths to load (absolute or `~`/env-expanded).
+paths = []
+
+[log]
+# Write logs to journald.
+emit_journald = true
+
+# Write logs to stdout.
+emit_stdout = false
+
+# Write logs to stderr.
+emit_stderr = false
+
+# Log level: "TRACE", "DEBUG", "INFO", "WARN", or "ERROR".
+level = "INFO"
+
+# Optional log file path. Omit to disable file logging.
+#file_path = "/path/to/clipcat-gui.log"

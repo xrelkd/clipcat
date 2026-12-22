@@ -51,25 +51,26 @@ cargo nextest run
 
 ## Project Structure
 
-| Component          | Type   | Description                 |
-| ------------------ | ------ | --------------------------- |
-| `clipcatd`         | Binary | Daemon (server)             |
-| `clipcatctl`       | Binary | CLI client                  |
-| `clipcat-menu`     | Binary | Menu client with finders    |
-| `clipcat-notify`   | Binary | Clipboard monitor tool      |
-| `crates/server`    | Lib    | gRPC server                 |
-| `crates/client`    | Lib    | gRPC client                 |
-| `crates/clipboard` | Lib    | Clipboard operations        |
-| `crates/proto`     | Lib    | Protocol buffer definitions |
-| `crates/base`      | Lib    | Common types                |
-| `crates/cli`       | Lib    | CLI utilities               |
+| Component          | Type   | Description                                                       |
+| ------------------ | ------ | ----------------------------------------------------------------- |
+| `clipcatd`         | Binary | Daemon (server)                                                   |
+| `clipcatctl`       | Binary | CLI client                                                        |
+| `clipcat-menu`     | Binary | Menu client with finders                                          |
+| `clipcat-notify`   | Binary | Clipboard monitor tool                                            |
+| `clipcat-gui`      | Binary | GUI client (Linux-only): system tray and clipboard manager window |
+| `crates/server`    | Lib    | gRPC server                                                       |
+| `crates/client`    | Lib    | gRPC client                                                       |
+| `crates/clipboard` | Lib    | Clipboard operations                                              |
+| `crates/proto`     | Lib    | Protocol buffer definitions                                       |
+| `crates/base`      | Lib    | Common types                                                      |
+| `crates/cli`       | Lib    | CLI utilities                                                     |
 
 ## Branch & Commit Convention
 
 - **Base branch**: `develop` (not `main` for features)
 - **Branch prefixes**: `feat/*`, `fix/*`, `release/*`, `ci/*`
 - **Commits**: One scope per commit. Format: `<type>(<scope>): <description>`
-- **Scopes**: `clipcatd`, `clipcatctl`, `clipcat-menu`, `clipcat-notify`, `crates/base`, `crates/cli`, `crates/client`, `crates/clipboard`, `crates/proto`, `crates/server`, `actions`, `nix`
+- **Scopes**: `clipcatd`, `clipcatctl`, `clipcat-menu`, `clipcat-notify`, `clipcat-gui`, `crates/base`, `crates/cli`, `crates/client`, `crates/clipboard`, `crates/proto`, `crates/server`, `actions`, `nix`
 
 ## Required Tools (Non-Nix)
 

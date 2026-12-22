@@ -1,4 +1,4 @@
-use super::{Config, SaveDialogBackend};
+use super::{Config, DEFAULT_CONFIG_TOML, SaveDialogBackend};
 
 #[test]
 fn default_save_dialog_backends_prefer_rfd() {
@@ -44,4 +44,65 @@ fn deserialize_manager_font_config() {
         vec!["Monaco Nerd Font Mono".to_string(), "Noto Sans CJK TC".to_string()]
     );
     assert_eq!(config.manager.font.paths.len(), 1);
+}
+
+#[test]
+fn embedded_default_config_is_deserializable() {
+    let config: Config =
+        toml::from_slice(DEFAULT_CONFIG_TOML).expect("embedded default config must parse");
+    let default = Config::default();
+    assert_eq!(config.daemon.grpc_max_message_size, default.daemon.grpc_max_message_size);
+    assert_eq!(config.daemon.preview_length, default.daemon.preview_length);
+    assert_eq!(config.tray.menu_length, default.tray.menu_length);
+    assert_eq!(config.manager.save_dialog_backends, default.manager.save_dialog_backends);
+    assert_eq!(config.log.level, default.log.level);
+
+    drop(toml::to_string_pretty(&config).expect("parsed default config should serialize"));
+}
+
+#[test]
+fn test_validate_embedded_default_config_has_no_errors_or_endpoint_warnings() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-gui.toml");
+    std::fs::write(&path, DEFAULT_CONFIG_TOML).unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        !report.lines().iter().any(|l| l.contains("endpoint")),
+        "unexpected endpoint warning: {:?}",
+        report.lines()
+    );
+}
+
+#[test]
+fn test_validate_accepts_known_gui_keys() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-gui.toml");
+    std::fs::write(
+        &path,
+        br"
+[daemon]
+preview_length = 80
+
+[tray]
+menu_length = 20
+",
+    )
+    .unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        !report.lines().iter().any(|l| l.contains("unknown key")),
+        "unexpected unknown-key warning: {:?}",
+        report.lines()
+    );
+}
+
+#[test]
+fn test_validate_reports_unknown_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-gui.toml");
+    std::fs::write(&path, b"[daemon]\nendpoint1 = \"unix:///tmp/x.sock\"\n").unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(report.lines().iter().any(|l| l.contains("unknown key daemon.endpoint1")));
 }

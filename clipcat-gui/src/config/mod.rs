@@ -2,6 +2,7 @@ mod daemon;
 mod error;
 mod manager;
 mod tray;
+mod validate;
 
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,8 @@ pub use self::{
     manager::{FontConfig, ManagerConfig, SaveDialogBackend},
     tray::TrayConfig,
 };
+
+pub const DEFAULT_CONFIG_TOML: &[u8] = include_bytes!("examples/default.toml");
 
 /// Runtime configuration for `clipcat-gui`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -95,22 +98,9 @@ impl Config {
 
         Ok(config)
     }
-
-    /// Loads configuration from `path`, returning defaults on failure.
-    #[must_use]
-    pub fn load_or_default<P: AsRef<Path>>(path: P) -> Self {
-        match Self::load(&path) {
-            Ok(config) => config,
-            Err(err) => {
-                tracing::warn!(
-                    "Failed to read config file ({}), error: {err}",
-                    path.as_ref().display()
-                );
-                Self::default()
-            }
-        }
-    }
 }
+
+pub use self::validate::validate_file;
 
 fn expand_path<P: AsRef<Path>>(path: P) -> Result<PathBuf, Error> {
     shellexpand::full(&path.as_ref().display().to_string())
