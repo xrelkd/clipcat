@@ -114,3 +114,37 @@ impl ClipTypeFilter {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ManagerUiState;
+    use crate::cli::ManagerPage;
+
+    #[test]
+    fn window_size_round_trip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("state.toml");
+
+        let state = ManagerUiState {
+            window_width: Some(1234.5),
+            window_height: Some(789.0),
+            page: ManagerPage::Status,
+            ..ManagerUiState::default()
+        };
+        state.save_to(&path).expect("save should succeed");
+
+        let loaded = ManagerUiState::load_from(&path).expect("load should succeed");
+        assert_eq!(loaded.window_width, Some(1234.5));
+        assert_eq!(loaded.window_height, Some(789.0));
+        assert_eq!(loaded.page, ManagerPage::Status);
+    }
+
+    #[test]
+    fn missing_state_file_uses_default() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("missing.toml");
+
+        let loaded = ManagerUiState::load_from(&path).expect("load should succeed");
+        assert_eq!(loaded, ManagerUiState::default());
+    }
+}

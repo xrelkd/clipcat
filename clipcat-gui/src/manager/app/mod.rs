@@ -109,8 +109,8 @@ impl ManagerApp {
     }
 
     fn capture_window_size(&mut self, ctx: &egui::Context) {
-        let size = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()));
-        let Some(size) = size else {
+        let Some(size) = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()))
+        else {
             return;
         };
         if size.x >= 680.0 && size.y >= 420.0 {
