@@ -4,7 +4,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use snafu::ResultExt;
 
 use crate::{
-    config::Config,
+    config::{self, Config},
     daemon,
     error::{self, Error},
     manager, shadow,
@@ -51,9 +51,6 @@ enum Commands {
     #[clap(about = "Output shell completion code for the specified shell (bash, zsh, fish)")]
     Completions { shell: clap_complete::Shell },
 
-    #[clap(about = "Output default configuration")]
-    DefaultConfig,
-
     #[clap(name = TRAY_SUBCOMMAND, alias = "systray", about = "Run system tray (default)")]
     Tray,
 
@@ -66,6 +63,27 @@ enum Commands {
             help = "Open manager on a specific page"
         )]
         page: ManagerPage,
+    },
+
+    #[clap(about = "Manage configuration file")]
+    Config {
+        #[clap(subcommand)]
+        command: ConfigCommand,
+    },
+}
+
+#[derive(Clone, Subcommand)]
+pub enum ConfigCommand {
+    #[clap(about = "Print the built-in default configuration template")]
+    Show,
+
+    #[clap(about = "Print the resolved configuration file path")]
+    Path,
+
+    #[clap(about = "Write the default configuration file")]
+    Init {
+        #[clap(long, help = "Overwrite existing file")]
+        force: bool,
     },
 }
 
@@ -98,7 +116,7 @@ impl Cli {
     pub fn run(self) -> Result<(), Error> {
         let Self { commands, config_file, log_level } = self;
 
-        match commands {
+        match &commands {
             Some(Commands::Version { .. }) => {
                 std::io::stdout()
                     .write_all(Self::command().render_long_version().as_bytes())
@@ -108,44 +126,68 @@ impl Cli {
             Some(Commands::Completions { shell }) => {
                 let mut app = Self::command();
                 let bin_name = app.get_name().to_string();
-                clap_complete::generate(shell, &mut app, bin_name, &mut std::io::stdout());
+                clap_complete::generate(*shell, &mut app, bin_name, &mut std::io::stdout());
                 return Ok(());
             }
-            Some(Commands::DefaultConfig) => {
-                std::io::stdout()
-                    .write_all(crate::config::DEFAULT_CONFIG_TOML)
-                    .context(error::WriteStdoutSnafu)?;
-                return Ok(());
-            }
-            Some(Commands::Manager { page }) => {
-                if try_activate_running_manager(page)? {
-                    return Ok(());
+            Some(Commands::Config { command }) => {
+                match command {
+                    ConfigCommand::Show => {
+                        std::io::stdout()
+                            .write_all(config::DEFAULT_CONFIG_TOML)
+                            .context(error::WriteStdoutSnafu)?;
+                    }
+                    ConfigCommand::Path => {
+                        let path = config_file
+                            .as_ref()
+                            .map_or_else(Config::search_config_file_path, Clone::clone);
+                        std::io::stdout()
+                            .write_all(format!("{}\n", path.display()).as_bytes())
+                            .context(error::WriteStdoutSnafu)?;
+                    }
+                    ConfigCommand::Init { force } => {
+                        let path =
+                            config_file.as_ref().map_or_else(Config::default_path, Clone::clone);
+                        init_config_file(&path, *force)?;
+                        std::io::stdout()
+                            .write_all(
+                                format!("Configuration file written to {}\n", path.display())
+                                    .as_bytes(),
+                            )
+                            .context(error::WriteStdoutSnafu)?;
+                    }
                 }
-
-                let _instance = SingleInstance::try_acquire("manager")?;
-                let config_file_path = config_file.unwrap_or_else(Config::search_config_file_path);
-                let config = load_config(Some(config_file_path.clone()), log_level);
-                config.log.registry();
-                let runtime =
-                    tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
-                let _runtime_guard = runtime.enter();
-                return manager::run(
-                    runtime.handle(),
-                    manager::RunOptions {
-                        daemon: daemon::Config::from(&config),
-                        save_dialog_backends: config.manager.save_dialog_backends.clone(),
-                        font: config.manager.font.clone(),
-                        page,
-                        server_endpoint: config.daemon.endpoint.to_string(),
-                        config_file: config_file_path.display().to_string(),
-                    },
-                );
+                return Ok(());
             }
-            Some(Commands::Tray) | None => {}
+            _ => {}
+        }
+
+        if let Some(Commands::Manager { page }) = commands {
+            if try_activate_running_manager(page)? {
+                return Ok(());
+            }
+
+            let _instance = SingleInstance::try_acquire("manager")?;
+            let config_file_path = config_file.unwrap_or_else(Config::search_config_file_path);
+            let config = load_config(Some(config_file_path.clone()), log_level)?;
+            config.log.registry();
+            let runtime =
+                tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
+            let _runtime_guard = runtime.enter();
+            return manager::run(
+                runtime.handle(),
+                manager::RunOptions {
+                    daemon: daemon::Config::from(&config),
+                    save_dialog_backends: config.manager.save_dialog_backends.clone(),
+                    font: config.manager.font.clone(),
+                    page,
+                    server_endpoint: config.daemon.endpoint.to_string(),
+                    config_file: config_file_path.display().to_string(),
+                },
+            );
         }
 
         let _instance = SingleInstance::try_acquire("tray")?;
-        let config = load_config(config_file, log_level);
+        let config = load_config(config_file, log_level)?;
         config.log.registry();
         let runtime = tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
         runtime.block_on(tray::run(tray::Config::from(&config)))
@@ -156,13 +198,59 @@ impl Default for Cli {
     fn default() -> Self { Self::parse() }
 }
 
-fn load_config(config_file: Option<PathBuf>, log_level: Option<tracing::Level>) -> Config {
-    let mut config =
-        Config::load_or_default(config_file.unwrap_or_else(Config::search_config_file_path));
+fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
+    if path.exists() && !force {
+        return Err(Error::ConfigFileExists { filename: path.to_path_buf() });
+    }
+
+    if let Ok(metadata) = std::fs::symlink_metadata(path)
+        && metadata.file_type().is_symlink()
+    {
+        eprintln!(
+            "Warning: removing existing symlink {} before writing config file.",
+            path.display()
+        );
+        std::fs::remove_file(path)
+            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+    }
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+    }
+    std::fs::write(path, config::DEFAULT_CONFIG_TOML)
+        .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+    Ok(())
+}
+
+fn load_config(
+    config_file: Option<PathBuf>,
+    log_level: Option<tracing::Level>,
+) -> Result<Config, Error> {
+    let (config_path, explicit) =
+        config_file.map_or_else(|| (Config::search_config_file_path(), false), |path| (path, true));
+
+    let mut config = match Config::load(&config_path) {
+        Ok(config) => config,
+        Err(err) => {
+            if !explicit && err.is_not_found() {
+                eprintln!(
+                    "Warning: config file {} not found, using built-in defaults. Run `clipcat-gui \
+                     config init` to create one.",
+                    config_path.display()
+                );
+                Config::default()
+            } else {
+                return Err(Error::Config { source: err });
+            }
+        }
+    };
+
     if let Some(log_level) = log_level {
         config.log.level = log_level;
     }
-    config
+
+    Ok(config)
 }
 
 fn try_activate_running_manager(page: ManagerPage) -> Result<bool, Error> {
@@ -177,5 +265,49 @@ fn try_activate_running_manager(page: ManagerPage) -> Result<bool, Error> {
             tracing::warn!("Failed to activate running manager instance: {err}");
             Ok(false)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Cli, Commands, ConfigCommand, init_config_file};
+
+    #[test]
+    fn parse_config_show() {
+        let cli = Cli::try_parse_from(["clipcat-gui", "config", "show"]).unwrap();
+        assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Show })));
+    }
+
+    #[test]
+    fn parse_config_path() {
+        let cli = Cli::try_parse_from(["clipcat-gui", "config", "path"]).unwrap();
+        assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Path })));
+    }
+
+    #[test]
+    fn parse_config_init_force() {
+        let cli = Cli::try_parse_from(["clipcat-gui", "config", "init", "--force"]).unwrap();
+        assert!(matches!(
+            cli.commands,
+            Some(Commands::Config { command: ConfigCommand::Init { force: true } })
+        ));
+    }
+
+    #[test]
+    fn init_config_file_replaces_symlink() {
+        let dir = std::env::temp_dir().join("clipcat-gui-test-init-symlink");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.toml");
+        std::fs::write(&target, b"old").unwrap();
+        let link = dir.join("clipcat-gui.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        init_config_file(&link, true).unwrap();
+        assert!(!std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        let content = std::fs::read(&link).unwrap();
+        assert_eq!(content, crate::config::DEFAULT_CONFIG_TOML);
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

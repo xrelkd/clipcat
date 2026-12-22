@@ -1,6 +1,6 @@
 # Default configuration for clipcat-gui.
 #
-# This file is embedded in the binary and shown by `clipcat-gui default-config`.
+# This file is embedded in the binary and shown by `clipcat-gui config show`.
 # Most fields can be omitted; omitted fields use their built-in defaults.
 #
 # Environment-dependent defaults (such as the local gRPC socket path derived
@@ -22,8 +22,9 @@
 # Optional path to a file containing the access token.
 #access_token_file_path = "/path/to/access-token"
 
-# Maximum gRPC message size (bytes) accepted from the server (16 MiB).
-grpc_max_message_size = 16777216
+# Maximum gRPC message size (bytes) accepted from the server.
+# Default: 16777216 (16 MiB)
+#grpc_max_message_size = 16777216
 
 # Number of characters shown in clip previews.
 preview_length = 80

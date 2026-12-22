@@ -97,21 +97,6 @@ impl Config {
 
         Ok(config)
     }
-
-    /// Loads configuration from `path`, returning defaults on failure.
-    #[must_use]
-    pub fn load_or_default<P: AsRef<Path>>(path: P) -> Self {
-        match Self::load(&path) {
-            Ok(config) => config,
-            Err(err) => {
-                tracing::warn!(
-                    "Failed to read config file ({}), error: {err}",
-                    path.as_ref().display()
-                );
-                Self::default()
-            }
-        }
-    }
 }
 
 fn expand_path<P: AsRef<Path>>(path: P) -> Result<PathBuf, Error> {

@@ -20,6 +20,22 @@ pub enum Error {
         source: std::io::Error,
     },
 
+    /// Initializing configuration file failed.
+    #[snafu(display("Could not initialize configuration file {}, error: {source}", filename.display()))]
+    InitConfig {
+        /// Target file path.
+        filename: std::path::PathBuf,
+        /// Underlying I/O error.
+        source: std::io::Error,
+    },
+
+    /// Configuration file already exists.
+    #[snafu(display("Configuration file {} already exists (use --force to overwrite)", filename.display()))]
+    ConfigFileExists {
+        /// Existing file path.
+        filename: std::path::PathBuf,
+    },
+
     /// The native manager UI could not be created.
     #[snafu(display("Could not build UI, error: {error}"))]
     BuildUi {
