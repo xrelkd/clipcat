@@ -18,7 +18,10 @@ use bytes::Bytes;
 use directories::ProjectDirs;
 
 pub use self::{
-    entry::{Entry as ClipEntry, Error as ClipEntryError, Metadata as ClipEntryMetadata},
+    entry::{
+        Entry as ClipEntry, Error as ClipEntryError, Metadata as ClipEntryMetadata,
+        encode_raw_rgba_as_png,
+    },
     filter::Filter as ClipFilter,
     kind::Kind as ClipboardKind,
     watcher_state::WatcherState as ClipboardWatcherState,
@@ -94,7 +97,14 @@ pub fn fallback_project_config_directories() -> Vec<PathBuf> {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ClipboardContent {
     Plaintext(String),
-    Image { width: usize, height: usize, bytes: Bytes },
+    /// Image content stored as encoded bytes (e.g. PNG/JPEG) in the original
+    /// format when available.
+    Image {
+        width: usize,
+        height: usize,
+        bytes: Bytes,
+        mime: mime::Mime,
+    },
 }
 
 impl Default for ClipboardContent {
@@ -125,10 +135,10 @@ impl ClipboardContent {
     pub const fn is_image(&self) -> bool { matches!(&self, Self::Image { .. }) }
 
     #[inline]
-    pub const fn mime(&self) -> mime::Mime {
+    pub fn mime(&self) -> mime::Mime {
         match self {
             Self::Plaintext(_) => mime::TEXT_PLAIN_UTF_8,
-            Self::Image { .. } => mime::IMAGE_PNG,
+            Self::Image { mime, .. } => mime.clone(),
         }
     }
 

@@ -4,6 +4,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
+use bytes::Bytes;
 use image::ImageEncoder as _;
 use sha2::{Digest, Sha256};
 use snafu::{ResultExt, Snafu};
@@ -34,29 +35,17 @@ impl Entry {
         let content = if mime.type_() == mime::TEXT {
             ClipboardContent::Plaintext(String::from_utf8_lossy(data).to_string())
         } else if mime.type_() == mime::IMAGE {
-            let image_format = match mime.subtype() {
-                mime::PNG => image::ImageFormat::Png,
-                mime::JPEG => image::ImageFormat::Jpeg,
-                mime::GIF => image::ImageFormat::Gif,
-                mime::BMP => image::ImageFormat::Bmp,
-                _ => return Err(Error::FormatNotAvailable),
-            };
-
+            let image_format = image_format_from_mime(mime).ok_or(Error::FormatNotAvailable)?;
             let cursor = std::io::Cursor::new(&data);
             let mut reader = image::ImageReader::new(cursor);
             reader.set_format(image_format);
-            reader
-                .decode()
-                .map(|img| {
-                    let image = img.into_rgba8();
-                    let (w, h) = image.dimensions();
-                    ClipboardContent::Image {
-                        width: w as usize,
-                        height: h as usize,
-                        bytes: bytes::Bytes::from(image.into_raw()),
-                    }
-                })
-                .context(ConvertImageSnafu {})?
+            let (width, height) = reader.into_dimensions().context(ConvertImageSnafu {})?;
+            ClipboardContent::Image {
+                width: width as usize,
+                height: height as usize,
+                bytes: Bytes::copy_from_slice(data),
+                mime: mime.clone(),
+            }
         } else {
             return Err(Error::FormatNotAvailable);
         };
@@ -197,15 +186,13 @@ impl Entry {
     pub fn encoded(&self) -> Result<Vec<u8>, Error> {
         match &self.content {
             ClipboardContent::Plaintext(text) => Ok(text.as_bytes().to_vec()),
-            ClipboardContent::Image { width, height, bytes } => {
-                encode_as_png(*width, *height, bytes).or_else(|_| Ok(bytes.to_vec()))
-            }
+            ClipboardContent::Image { bytes, .. } => Ok(bytes.to_vec()),
         }
     }
 
     #[inline]
     #[must_use]
-    pub const fn mime(&self) -> mime::Mime { self.content.mime() }
+    pub fn mime(&self) -> mime::Mime { self.content.mime() }
 
     #[inline]
     pub fn metadata(&self, preview_length: Option<usize>) -> Metadata {
@@ -285,7 +272,23 @@ impl Ord for Metadata {
     }
 }
 
-fn encode_as_png(width: usize, height: usize, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+fn image_format_from_mime(mime: &mime::Mime) -> Option<image::ImageFormat> {
+    match mime.subtype() {
+        mime::PNG => Some(image::ImageFormat::Png),
+        mime::JPEG => Some(image::ImageFormat::Jpeg),
+        mime::GIF => Some(image::ImageFormat::Gif),
+        mime::BMP => Some(image::ImageFormat::Bmp),
+        _ => None,
+    }
+}
+
+/// Encodes raw RGBA pixels as PNG bytes.
+///
+/// # Errors
+///
+/// Returns an error when image dimensions/bytes are invalid or PNG encoding
+/// fails.
+pub fn encode_raw_rgba_as_png(width: usize, height: usize, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let (width, height) =
         (u32::try_from(width).unwrap_or_default(), u32::try_from(height).unwrap_or_default());
     if bytes.is_empty() || width == 0 || height == 0 {
@@ -304,18 +307,10 @@ fn compute_sha256_digest(content: &ClipboardContent) -> Vec<u8> {
     let mut hasher = Sha256::new();
     match content {
         ClipboardContent::Plaintext(text) => hasher.update(text.as_bytes()),
-        ClipboardContent::Image { width, height, bytes } => {
-            if let Ok(png) = encode_as_png(*width, *height, bytes) {
-                // Hash canonical PNG encoding for normal RGBA image
-                // representations.
-                hasher.update(png);
-            } else {
-                // Fallback for sentinel/invalid-encodable representations (e.g.
-                // Wayland/X11 provide PNG bytes with width/height 0). Hash the
-                // raw bytes instead of an empty placeholder to avoid digest
-                // collisions.
-                hasher.update(bytes);
-            }
+        ClipboardContent::Image { bytes, .. } => {
+            // Image bytes are stored as encoded image bytes (original format
+            // when available).
+            hasher.update(bytes);
         }
     }
     hasher.finalize().to_vec()
@@ -358,6 +353,7 @@ mod tests {
                 width: 0,
                 height: 0,
                 bytes: Bytes::from(png_bytes([255, 0, 0, 255])),
+                mime: mime::IMAGE_PNG,
             },
             ClipboardKind::Clipboard,
             None,
@@ -367,6 +363,7 @@ mod tests {
                 width: 0,
                 height: 0,
                 bytes: Bytes::from(png_bytes([0, 255, 0, 255])),
+                mime: mime::IMAGE_PNG,
             },
             ClipboardKind::Clipboard,
             None,
@@ -374,5 +371,20 @@ mod tests {
 
         assert_ne!(a.sha256_digest(), b.sha256_digest());
         assert_ne!(a.id(), b.id());
+    }
+
+    #[test]
+    fn jpeg_bytes_are_preserved_without_png_reencoding() {
+        let mut jpeg = Vec::new();
+        let img = image::RgbImage::from_pixel(2, 1, image::Rgb([10, 20, 30]));
+        img.write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .expect("encode jpeg");
+
+        let entry = Entry::new(&jpeg, &mime::IMAGE_JPEG, ClipboardKind::Clipboard, None)
+            .expect("create jpeg entry");
+
+        assert_eq!(entry.mime(), mime::IMAGE_JPEG);
+        assert_eq!(entry.encoded().expect("encoded bytes"), jpeg);
+        assert_eq!(entry.content().len(), jpeg.len());
     }
 }
