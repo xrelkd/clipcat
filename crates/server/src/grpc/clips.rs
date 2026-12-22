@@ -1,11 +1,12 @@
 use std::{pin::Pin, str::FromStr};
 
 use clipcat_proto as proto;
-use futures::Stream;
+use futures::{Stream, StreamExt as FuturesStreamExt};
 use tokio_stream::{
-    StreamExt,
+    StreamExt as TokioStreamExt,
     wrappers::{BroadcastStream, errors::BroadcastStreamRecvError},
 };
+use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use crate::{coordinator::Coordinator, memory_store::ClipStoreEvent};
@@ -49,10 +50,13 @@ fn store_event_to_proto(event: ClipStoreEvent, preview_length: usize) -> proto::
 
 pub struct ClipsService {
     service: Coordinator,
+    shutdown: CancellationToken,
 }
 
 impl ClipsService {
-    pub const fn new(service: Coordinator) -> Self { Self { service } }
+    pub const fn new(service: Coordinator, shutdown: CancellationToken) -> Self {
+        Self { service, shutdown }
+    }
 }
 
 #[tonic::async_trait]
@@ -183,12 +187,21 @@ impl proto::Clips for ClipsService {
         let proto::SubscribeRequest { preview_length } = request.into_inner();
         let preview_length = usize::try_from(preview_length).unwrap_or(30);
         let receiver = self.service.subscribe().await;
-        let stream = BroadcastStream::new(receiver).filter_map(move |result| match result {
-            Ok(event) => Some(Ok(store_event_to_proto(event, preview_length))),
-            Err(BroadcastStreamRecvError::Lagged(skipped)) => {
-                tracing::warn!("Subscriber lagged, skipped {skipped} clip events");
-                None
-            }
+        let stream =
+            TokioStreamExt::filter_map(
+                BroadcastStream::new(receiver),
+                move |result| match result {
+                    Ok(event) => Some(Ok(store_event_to_proto(event, preview_length))),
+                    Err(BroadcastStreamRecvError::Lagged(skipped)) => {
+                        tracing::warn!("Subscriber lagged, skipped {skipped} clip events");
+                        None
+                    }
+                },
+            );
+
+        let shutdown = self.shutdown.clone();
+        let stream = FuturesStreamExt::take_until(stream, async move {
+            shutdown.cancelled().await;
         });
 
         Ok(Response::new(Box::pin(stream)))

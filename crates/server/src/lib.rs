@@ -280,6 +280,14 @@ fn create_grpc_local_socket_server_future(
             };
 
             let interceptor = grpc::Interceptor::new(grpc_access_token);
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            let shutdown_signal = {
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    signal.await;
+                    shutdown_token.cancel();
+                }
+            };
             let result = tonic::transport::Server::builder()
                 .add_service(SystemServer::with_interceptor(
                     grpc::SystemService::new(),
@@ -290,10 +298,10 @@ fn create_grpc_local_socket_server_future(
                     interceptor.clone(),
                 ))
                 .add_service(ClipsServer::with_interceptor(
-                    grpc::ClipsService::new(coordinator),
+                    grpc::ClipsService::new(coordinator, shutdown_token),
                     interceptor,
                 ))
-                .serve_with_incoming_shutdown(uds_stream, signal)
+                .serve_with_incoming_shutdown(uds_stream, shutdown_signal)
                 .await
                 .context(error::StartTonicServerSnafu);
 
@@ -387,6 +395,14 @@ fn create_grpc_http_server_future(
             tracing::info!("Listen Clipcat gRPC endpoint on {listen_address}");
 
             let interceptor = grpc::Interceptor::new(grpc_access_token);
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            let shutdown_signal = {
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    signal.await;
+                    shutdown_token.cancel();
+                }
+            };
             let result = tonic::transport::Server::builder()
                 .add_service(SystemServer::with_interceptor(
                     grpc::SystemService::new(),
@@ -397,10 +413,10 @@ fn create_grpc_http_server_future(
                     interceptor.clone(),
                 ))
                 .add_service(ClipsServer::with_interceptor(
-                    grpc::ClipsService::new(coordinator),
+                    grpc::ClipsService::new(coordinator, shutdown_token),
                     interceptor,
                 ))
-                .serve_with_shutdown(listen_address, signal)
+                .serve_with_shutdown(listen_address, shutdown_signal)
                 .await
                 .context(error::StartTonicServerSnafu);
 

@@ -58,6 +58,7 @@ tokio = { version = "1", features = [
   "process",
 ] }
 tokio-stream = { version = "0.1", features = ["net", "sync"] }
+tokio-util = "0.7"
 
 arboard = { version = "3", default-features = false, features = [
   "image-data",

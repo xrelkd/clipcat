@@ -25,6 +25,7 @@ futures      = { workspace = true }
 sigfinn      = { workspace = true }
 tokio        = { workspace = true }
 tokio-stream = { workspace = true }
+tokio-util   = { workspace = true }
 
 tonic = { workspace = true }
 
