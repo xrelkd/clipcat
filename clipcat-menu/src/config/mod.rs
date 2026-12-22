@@ -1,6 +1,7 @@
 mod error;
 #[cfg(test)]
 mod tests;
+mod validate;
 
 use std::path::{Path, PathBuf};
 
@@ -307,6 +308,8 @@ const fn default_grpc_max_message_size() -> usize {
     // 8MiB (doubled from 4MiB default)
     8 * 1024 * 1024
 }
+
+pub use self::validate::validate_file;
 
 fn expand_path<P: AsRef<Path>>(path: P) -> Result<PathBuf, Error> {
     shellexpand::path::full(path.as_ref())

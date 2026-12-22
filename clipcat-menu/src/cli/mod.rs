@@ -108,6 +108,9 @@ pub enum ConfigCommand {
     #[clap(about = "Print the resolved configuration file path")]
     Path,
 
+    #[clap(about = "Validate the configuration file")]
+    Check,
+
     #[clap(about = "Write the default configuration file")]
     Init {
         #[clap(long, help = "Overwrite existing file")]
@@ -161,6 +164,24 @@ impl Cli {
                         std::io::stdout()
                             .write_all(format!("{}\n", path.display()).as_bytes())
                             .context(error::WriteStdoutSnafu)?;
+                    }
+                    ConfigCommand::Check => {
+                        let path = config_file
+                            .as_ref()
+                            .map_or_else(Config::search_config_file_path, Clone::clone);
+                        let report = crate::config::validate_file(&path)
+                            .map_err(|source| Error::Config { source })?;
+                        let mut out = std::io::stdout();
+                        for line in report.lines() {
+                            out.write_all(line.as_bytes()).context(error::WriteStdoutSnafu)?;
+                            out.write_all(b"\n").context(error::WriteStdoutSnafu)?;
+                        }
+                        if report.has_errors() {
+                            return Err(Error::ConfigValidation {
+                                filename: path,
+                                errors: report.error_count(),
+                            });
+                        }
                     }
                     ConfigCommand::Init { force } => {
                         let path =
@@ -500,6 +521,12 @@ mod tests {
             cli.commands,
             Some(Commands::Config { command: ConfigCommand::Init { force: true } })
         ));
+    }
+
+    #[test]
+    fn parse_config_check() {
+        let cli = Cli::try_parse_from(["clipcat-menu", "config", "check"]).unwrap();
+        assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Check })));
     }
 
     #[test]
