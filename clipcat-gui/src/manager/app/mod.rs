@@ -16,11 +16,38 @@ use crate::{
     manager::{control, fonts, icons::ActionIcons, preview::PreviewData},
 };
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum ClipSortKey {
+    #[default]
+    Timestamp,
+    Type,
+    Content,
+}
+
+impl ClipSortKey {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Timestamp => "Timestamp",
+            Self::Type => "Type",
+            Self::Content => "Content",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum SortDirection {
+    #[default]
+    Descending,
+    Ascending,
+}
+
 /// Native manager window state.
 pub(super) struct ManagerApp {
     pub(super) client: daemon::Client,
     pub(super) clips: Vec<ClipEntryMetadata>,
     pub(super) filter: String,
+    pub(super) sort_key: ClipSortKey,
+    pub(super) sort_direction: SortDirection,
     pub(super) status: String,
     pub(super) selected: Option<u64>,
     pub(super) previews: HashMap<u64, PreviewData>,
@@ -64,7 +91,7 @@ impl ManagerApp {
     pub(super) fn new(
         cc: &eframe::CreationContext<'_>,
         client: daemon::Client,
-        clips: Vec<ClipEntryMetadata>,
+        mut clips: Vec<ClipEntryMetadata>,
         save_dialog_backends: Vec<SaveDialogBackend>,
         subscription: mpsc::UnboundedReceiver<ClipEvent>,
         control_rx: mpsc::UnboundedReceiver<control::ControlCommand>,
@@ -73,6 +100,9 @@ impl ManagerApp {
         fonts::configure_fonts(&cc.egui_ctx, &launch.font);
         fonts::configure_style(&cc.egui_ctx);
         let icons = ActionIcons::load(&cc.egui_ctx);
+        let sort_key = ClipSortKey::default();
+        let sort_direction = SortDirection::default();
+        Self::sort_clips_with(clips.as_mut_slice(), sort_key, sort_direction);
         let selected = clips.first().map(|clip| clip.id);
         let daemon_status = DaemonStatus {
             server_endpoint: launch.server_endpoint,
@@ -86,6 +116,8 @@ impl ManagerApp {
             client,
             clips,
             filter: String::new(),
+            sort_key,
+            sort_direction,
             status: String::new(),
             selected,
             previews: HashMap::new(),

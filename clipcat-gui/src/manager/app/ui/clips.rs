@@ -3,7 +3,7 @@ use eframe::egui;
 use time::{UtcOffset, format_description::well_known::Rfc3339};
 
 use crate::manager::{
-    app::ManagerApp,
+    app::{ClipSortKey, ManagerApp, SortDirection},
     preview::{PreviewContent, PreviewData, render_image_preview},
 };
 
@@ -73,6 +73,7 @@ impl ManagerApp {
     pub(in crate::manager::app) fn render_toolbar(&mut self, ui: &mut egui::Ui) {
         let mut refresh_clicked = false;
         let mut toggle_help_clicked = false;
+        let mut sort_changed = false;
         drop(ui.horizontal(|ui| {
             drop(ui.label("Search"));
             drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -92,6 +93,42 @@ impl ManagerApp {
                     Self::action_button(ui, self.icons.refresh.as_ref(), "Refresh", true, false)
                         .on_hover_text("Refresh clips (Ctrl+R / F5)")
                         .clicked();
+
+                let direction_label = match self.sort_direction {
+                    SortDirection::Ascending => "↑",
+                    SortDirection::Descending => "↓",
+                };
+                let direction_tooltip = match self.sort_direction {
+                    SortDirection::Ascending => "Sort ascending (click to toggle)",
+                    SortDirection::Descending => "Sort descending (click to toggle)",
+                };
+                if ui.small_button(direction_label).on_hover_text(direction_tooltip).clicked() {
+                    self.sort_direction = match self.sort_direction {
+                        SortDirection::Ascending => SortDirection::Descending,
+                        SortDirection::Descending => SortDirection::Ascending,
+                    };
+                    sort_changed = true;
+                }
+
+                let previous_sort_key = self.sort_key;
+                drop(
+                    egui::ComboBox::from_id_salt("clip-sort-key")
+                        .selected_text(self.sort_key.label())
+                        .width(96.0)
+                        .show_ui(ui, |ui| {
+                            for key in
+                                [ClipSortKey::Timestamp, ClipSortKey::Type, ClipSortKey::Content]
+                            {
+                                drop(ui.selectable_value(&mut self.sort_key, key, key.label()));
+                            }
+                        }),
+                );
+                if self.sort_key != previous_sort_key {
+                    sort_changed = true;
+                }
+
+                drop(ui.label("Sort"));
+
                 drop(
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
@@ -104,6 +141,12 @@ impl ManagerApp {
         }));
         if toggle_help_clicked {
             self.show_help = !self.show_help;
+        }
+        if sort_changed {
+            let mut clips = std::mem::take(&mut self.clips);
+            Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
+            self.clips = clips;
+            self.scroll_to_selected = true;
         }
         if refresh_clicked {
             if self.is_editing() {
