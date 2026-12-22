@@ -172,32 +172,27 @@ fn spawn_daemon(config: &MonitorConfig) -> Result<tokio::process::Child> {
 }
 
 fn apply_endpoint_args(command: &mut Command, endpoint: &http::Uri) {
-    match endpoint.scheme_str() {
-        Some("unix") => {
-            let path = endpoint.path();
-            if !path.is_empty() {
-                let _ = command.arg("--grpc-socket-path").arg(path);
-            }
+    if let Some("http" | "https") = endpoint.scheme_str() {
+        if let Some(host) = endpoint.host() {
+            let _ = command.arg("--grpc-host").arg(host);
         }
-        Some("http" | "https") => {
-            if let Some(host) = endpoint.host() {
-                let _ = command.arg("--grpc-host").arg(host);
-            }
-            if let Some(port) = endpoint.port_u16() {
-                let _ = command.arg("--grpc-port").arg(port.to_string());
-            }
+        if let Some(port) = endpoint.port_u16() {
+            let _ = command.arg("--grpc-port").arg(port.to_string());
         }
-        _ => {}
+    } else {
+        let path = endpoint.path();
+        if !path.is_empty() {
+            let _ = command.arg("--grpc-socket-path").arg(path);
+        }
     }
 }
 
 fn is_local_endpoint(uri: &http::Uri) -> bool {
     match uri.scheme_str() {
-        Some("unix") => true,
         Some("http" | "https") => {
             matches!(uri.host(), Some("localhost" | "127.0.0.1" | "::1" | "[::1]"))
         }
-        _ => false,
+        _ => !uri.path().is_empty(),
     }
 }
 
