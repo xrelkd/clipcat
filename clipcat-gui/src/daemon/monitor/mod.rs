@@ -1,4 +1,5 @@
 mod config;
+pub mod error;
 mod ownership;
 
 use std::{process::Stdio, time::Duration};
@@ -7,11 +8,13 @@ use clipcat_client::{Client, System};
 use snafu::ResultExt;
 use tokio::{process::Command, time};
 
-pub use self::{config::MonitorConfig, ownership::Ownership};
-use crate::{
-    config::DaemonAutostart,
-    error::{self, Error},
+use self::error::{SpawnDaemonProgramSnafu, WaitDaemonProcessSnafu};
+pub use self::{
+    config::MonitorConfig,
+    error::{Error, Result},
+    ownership::Ownership,
 };
+use crate::config::DaemonAutostart;
 
 /// Monitors and optionally manages a `clipcatd` child process.
 #[derive(Debug)]
@@ -31,7 +34,7 @@ impl DaemonMonitor {
     ///
     /// Returns an error when spawning the daemon or waiting for readiness
     /// fails.
-    pub async fn ensure_running(config: &MonitorConfig) -> Result<Self, Error> {
+    pub async fn ensure_running(config: &MonitorConfig) -> Result<Self> {
         if probe_daemon(config).await {
             tracing::info!("Connected to existing clipcatd at `{}`", config.endpoint);
             return Ok(Self { ownership: Ownership::External, child: None });
@@ -60,7 +63,7 @@ impl DaemonMonitor {
         );
         let mut child = spawn_daemon(config)?;
 
-        if let Some(status) = child.try_wait().context(error::WaitDaemonProcessSnafu)? {
+        if let Some(status) = child.try_wait().context(WaitDaemonProcessSnafu)? {
             tracing::warn!(
                 "Spawned clipcatd exited early with status {status}; it may have failed to start"
             );
@@ -134,17 +137,14 @@ async fn probe_daemon(config: &MonitorConfig) -> bool {
     time::timeout(Duration::from_secs(2), client.get_version()).await.is_ok_and(|r| r.is_ok())
 }
 
-async fn wait_for_ready(
-    config: &MonitorConfig,
-    child: &mut tokio::process::Child,
-) -> Result<(), Error> {
+async fn wait_for_ready(config: &MonitorConfig, child: &mut tokio::process::Child) -> Result<()> {
     let deadline = time::Instant::now() + Duration::from_secs(10);
     loop {
         if probe_daemon(config).await {
             return Ok(());
         }
 
-        if let Some(status) = child.try_wait().context(error::WaitDaemonProcessSnafu)? {
+        if let Some(status) = child.try_wait().context(WaitDaemonProcessSnafu)? {
             tracing::warn!("clipcatd exited before becoming ready: {status}");
             return Err(Error::SpawnedDaemonExited { status: status.to_string() });
         }
@@ -157,7 +157,7 @@ async fn wait_for_ready(
     }
 }
 
-fn spawn_daemon(config: &MonitorConfig) -> Result<tokio::process::Child, Error> {
+fn spawn_daemon(config: &MonitorConfig) -> Result<tokio::process::Child> {
     let mut command = Command::new(&config.program);
     let _ = command.arg("--no-daemon");
     let _ = command.stdin(Stdio::null());
@@ -167,9 +167,7 @@ fn spawn_daemon(config: &MonitorConfig) -> Result<tokio::process::Child, Error> 
 
     apply_endpoint_args(&mut command, &config.endpoint);
 
-    command
-        .spawn()
-        .with_context(|_| error::SpawnDaemonProgramSnafu { program: config.program.clone() })
+    command.spawn().with_context(|_| SpawnDaemonProgramSnafu { program: config.program.clone() })
 }
 
 fn apply_endpoint_args(command: &mut Command, endpoint: &http::Uri) {

@@ -259,15 +259,15 @@ fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
             path.display()
         );
         std::fs::remove_file(path)
-            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+            .context(error::InitializeConfigSnafu { filename: path.to_path_buf() })?;
     }
 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+            .context(error::InitializeConfigSnafu { filename: path.to_path_buf() })?;
     }
     std::fs::write(path, config::DEFAULT_CONFIG_TOML)
-        .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+        .context(error::InitializeConfigSnafu { filename: path.to_path_buf() })?;
     Ok(())
 }
 

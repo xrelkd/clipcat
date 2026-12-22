@@ -45,7 +45,8 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
         options;
 
     let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
-    control::spawn_listener(control_tx).map_err(|err| Error::BuildUi { error: err.to_string() })?;
+    control::spawn_listener(control_tx)
+        .map_err(|err| Error::BuildUi { message: err.to_string() })?;
 
     let subscription = daemon::spawn_subscription(handle, daemon.clone(), daemon.preview_length);
     let client = daemon::Client::new(handle, daemon);
@@ -93,7 +94,7 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
             )))
         }),
     )
-    .map_err(|err| Error::BuildUi { error: err.to_string() });
+    .map_err(|err| Error::BuildUi { message: err.to_string() });
     control::cleanup_socket();
     result
 }

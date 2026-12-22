@@ -1,5 +1,6 @@
 mod command;
 mod config;
+pub mod error;
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind, ClipboardWatcherState};
 use clipcat_client::{Client as GrpcClient, ClipEvent, Clips, System, Watcher};
@@ -10,9 +11,8 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use self::command::Command;
-pub use self::config::ClientConfig;
-use crate::error::{self, Error};
+use self::{command::Command, error::ConnectSnafu};
+pub use self::{config::ClientConfig, error::Error};
 
 /// Channel-based clipboard client proxy.
 ///
@@ -138,9 +138,7 @@ impl Client {
     }
 }
 
-fn worker_lost_error() -> Error {
-    Error::ClipboardService { error: String::from("clipboard client worker is not available") }
-}
+const fn worker_lost_error() -> Error { Error::WorkerUnavailable }
 
 /// Spawns a background subscription task and returns a receiver for clipboard
 /// events.
@@ -249,30 +247,28 @@ async fn ensure_client<'a>(
             .max_decoding_message_size(config.grpc_max_message_size)
             .build()
             .await
-            .context(error::ConnectDaemonSnafu)?;
+            .context(ConnectSnafu)?;
         *client = Some(grpc);
     }
 
-    client.as_ref().ok_or_else(|| Error::ClipboardService {
-        error: String::from("clipboard client is not initialized"),
-    })
+    client.as_ref().ok_or_else(|| Error::WorkerUnavailable)
 }
 
 fn disconnected<T, E: std::fmt::Display>(
     client: &mut Option<GrpcClient>,
+    operation: &'static str,
     err: E,
-    make_error: impl FnOnce(String) -> Error,
 ) -> Result<T, Error> {
     *client = None;
-    Err(make_error(err.to_string()))
+    Err(Error::Rpc { operation, message: err.to_string() })
 }
 
 macro_rules! rpc {
-    ($config:expr, $client:expr, $make_error:expr, | $grpc:ident | $call:expr) => {{
+    ($config:expr, $client:expr, $operation:expr, | $grpc:ident | $call:expr) => {{
         let $grpc = ensure_client($config, $client).await?;
         match $call.await {
             Ok(value) => Ok(value),
-            Err(err) => disconnected($client, err, $make_error),
+            Err(err) => disconnected($client, $operation, err),
         }
     }};
 }
@@ -282,7 +278,7 @@ async fn handle_list(
     client: &mut Option<GrpcClient>,
 ) -> Result<Vec<ClipEntryMetadata>, Error> {
     let preview_length = config.preview_length;
-    rpc!(config, client, |error| Error::ListClips { error }, |grpc| grpc.list(preview_length))
+    rpc!(config, client, "list clips", |grpc| grpc.list(preview_length))
 }
 
 async fn handle_get(
@@ -290,7 +286,7 @@ async fn handle_get(
     client: &mut Option<GrpcClient>,
     id: u64,
 ) -> Result<ClipEntry, Error> {
-    rpc!(config, client, |error| Error::GetClip { error }, |grpc| grpc.get(id))
+    rpc!(config, client, "get clip", |grpc| grpc.get(id))
 }
 
 async fn handle_promote(
@@ -298,7 +294,7 @@ async fn handle_promote(
     client: &mut Option<GrpcClient>,
     id: u64,
 ) -> Result<(), Error> {
-    rpc!(config, client, |error| Error::PromoteClip { error }, |grpc| async move {
+    rpc!(config, client, "promote clip", |grpc| async move {
         grpc.mark(id, ClipboardKind::Clipboard).await.map(|_ok| ())
     })
 }
@@ -308,9 +304,7 @@ async fn handle_remove(
     client: &mut Option<GrpcClient>,
     id: u64,
 ) -> Result<(), Error> {
-    rpc!(config, client, |error| Error::RemoveClip { error }, |grpc| async move {
-        grpc.remove(id).await.map(|_ok| ())
-    })
+    rpc!(config, client, "remove clip", |grpc| async move { grpc.remove(id).await.map(|_ok| ()) })
 }
 
 async fn handle_update(
@@ -320,14 +314,14 @@ async fn handle_update(
     data: Vec<u8>,
     mime: mime::Mime,
 ) -> Result<(bool, u64), Error> {
-    rpc!(config, client, |error| Error::UpdateClip { error }, |grpc| grpc.update(id, &data, mime))
+    rpc!(config, client, "update clip", |grpc| grpc.update(id, &data, mime))
 }
 
 async fn handle_get_version(
     config: &ClientConfig,
     client: &mut Option<GrpcClient>,
 ) -> Result<String, Error> {
-    rpc!(config, client, |error| Error::ClipboardService { error }, |grpc| async move {
+    rpc!(config, client, "get daemon version", |grpc| async move {
         grpc.get_version().await.map(|v| v.to_string())
     })
 }
@@ -336,19 +330,19 @@ async fn handle_get_watcher_state(
     config: &ClientConfig,
     client: &mut Option<GrpcClient>,
 ) -> Result<ClipboardWatcherState, Error> {
-    rpc!(config, client, |error| Error::ClipboardService { error }, |grpc| grpc.get_watcher_state())
+    rpc!(config, client, "get watcher state", |grpc| grpc.get_watcher_state())
 }
 
 async fn handle_get_length(
     config: &ClientConfig,
     client: &mut Option<GrpcClient>,
 ) -> Result<usize, Error> {
-    rpc!(config, client, |error| Error::ClipboardService { error }, |grpc| grpc.length())
+    rpc!(config, client, "get clip count", |grpc| grpc.length())
 }
 
 async fn handle_toggle_watcher(
     config: &ClientConfig,
     client: &mut Option<GrpcClient>,
 ) -> Result<ClipboardWatcherState, Error> {
-    rpc!(config, client, |error| Error::ClipboardService { error }, |grpc| grpc.toggle_watcher())
+    rpc!(config, client, "toggle watcher", |grpc| grpc.toggle_watcher())
 }

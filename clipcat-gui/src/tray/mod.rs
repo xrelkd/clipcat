@@ -166,12 +166,12 @@ async fn subscribe_once(
         .max_decoding_message_size(config.grpc_max_message_size)
         .build()
         .await
-        .context(error::ConnectDaemonSnafu)?;
+        .context(daemon::client::error::ConnectSnafu)?;
 
     let mut stream = client
         .subscribe(config.preview_length)
         .await
-        .map_err(|err| Error::SubscribeClips { error: err.to_string() })?;
+        .map_err(|err| Error::SubscribeClips { message: err.to_string() })?;
 
     // Resync after (re)connect to avoid missing events around subscription
     // setup.
@@ -180,13 +180,13 @@ async fn subscribe_once(
     }
 
     while let Some(item) = stream.next().await {
-        let event = item.map_err(|err| Error::SubscribeClips { error: err.to_string() })?;
+        let event = item.map_err(|err| Error::SubscribeClips { message: err.to_string() })?;
         if event_tx.send(Event::ClipSubscription(event)).is_err() {
             return Ok(());
         }
     }
 
-    Err(Error::SubscribeClips { error: String::from("subscription stream ended") })
+    Err(Error::SubscribeClips { message: String::from("subscription stream ended") })
 }
 
 async fn update_state(
