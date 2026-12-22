@@ -209,7 +209,8 @@ fn icon_path_uri(path: &Path) -> String {
 }
 
 fn install_icon() -> PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
         .unwrap_or_else(std::env::temp_dir);
