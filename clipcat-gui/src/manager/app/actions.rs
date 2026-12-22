@@ -77,8 +77,14 @@ impl ManagerApp {
             ClipboardContent::Plaintext(text) => {
                 (format!("clip-{id}.txt"), text.as_bytes().to_vec())
             }
-            ClipboardContent::Image { .. } => match entry.encoded() {
-                Ok(data) => (format!("clip-{id}.png"), data),
+            ClipboardContent::Image { mime, .. } => match entry.encoded() {
+                Ok(data) => {
+                    let ext = match mime.subtype().as_str() {
+                        "jpeg" => "jpg",
+                        ext => ext,
+                    };
+                    (format!("clip-{id}.{ext}"), data)
+                }
                 Err(err) => {
                     self.status = format!("Failed to encode image for save: {err}");
                     return;
@@ -251,21 +257,34 @@ impl ManagerApp {
                         size_bytes,
                         image_dimensions: None,
                     },
-                    ClipboardContent::Image { width, height, bytes } => {
-                        let dimensions = [*width, *height];
-                        let color = egui::ColorImage::from_rgba_unmultiplied(
-                            [*width, *height],
-                            bytes.as_ref(),
-                        );
-                        let texture = ctx.load_texture(
-                            format!("clip-{id}"),
-                            color,
-                            egui::TextureOptions::LINEAR,
-                        );
-                        PreviewData {
-                            content: PreviewContent::Image(PreviewImage { texture }),
-                            size_bytes,
-                            image_dimensions: Some(dimensions),
+                    ClipboardContent::Image { width, height, bytes, .. } => {
+                        match image::load_from_memory(bytes.as_ref()) {
+                            Ok(img) => {
+                                let rgba = img.to_rgba8();
+                                let (w, h) = rgba.dimensions();
+                                let dimensions = [w as usize, h as usize];
+                                let color = egui::ColorImage::from_rgba_unmultiplied(
+                                    [w as usize, h as usize],
+                                    rgba.as_raw(),
+                                );
+                                let texture = ctx.load_texture(
+                                    format!("clip-{id}"),
+                                    color,
+                                    egui::TextureOptions::LINEAR,
+                                );
+                                PreviewData {
+                                    content: PreviewContent::Image(PreviewImage { texture }),
+                                    size_bytes,
+                                    image_dimensions: Some(dimensions),
+                                }
+                            }
+                            Err(err) => PreviewData {
+                                content: PreviewContent::Text(format!(
+                                    "<failed to decode image: {err}>"
+                                )),
+                                size_bytes,
+                                image_dimensions: Some([*width, *height]),
+                            },
                         }
                     }
                 }
