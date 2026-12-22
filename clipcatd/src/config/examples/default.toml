@@ -1,6 +1,6 @@
 # Default configuration for clipcatd.
 #
-# This file is embedded in the binary and shown by `clipcatd default-config`.
+# This file is embedded in the binary and shown by `clipcatd config show`.
 # Most fields can be omitted; omitted fields use their built-in defaults.
 #
 # Environment-dependent defaults (such as paths under your home/runtime
@@ -32,7 +32,8 @@ primary_threshold_ms = 5000
 synchronize_selection_with_clipboard = true
 
 # How often (seconds) history is flushed to disk. Use 0 to disable periodic flush.
-history_flush_interval_seconds = 30
+# Default: 30
+#history_flush_interval_seconds = 30
 
 # Path to the PID file.
 # Default: $XDG_RUNTIME_DIR/clipcatd.pid (or the system temp directory).
@@ -72,13 +73,16 @@ enable_secondary = false
 capture_image = true
 
 # Ignore text shorter than this many characters.
-filter_text_min_length = 1
+# Default: 1
+#filter_text_min_length = 1
 
 # Ignore text longer than this many characters.
-filter_text_max_length = 20000000
+# Default: 20000000
+#filter_text_max_length = 20000000
 
-# Ignore images larger than this size in bytes (5 MiB by default).
-filter_image_max_size = 5242880
+# Ignore images larger than this size in bytes.
+# Default: 5242880 (5 MiB)
+#filter_image_max_size = 5242880
 
 # MIME types that mark clipboard content as sensitive (not stored).
 sensitive_mime_types = ["x-kde-passwordManagerHint"]
@@ -94,10 +98,12 @@ enable_http = true
 enable_local_socket = true
 
 # TCP host for the gRPC listener.
-host = "127.0.0.1"
+# Default: 127.0.0.1
+#host = "127.0.0.1"
 
 # TCP port for the gRPC listener.
-port = 45045
+# Default: 45045
+#port = 45045
 
 # Path to the local Unix socket.
 # Default: $XDG_RUNTIME_DIR/clipcat/grpc.sock (or the system temp directory).
@@ -121,20 +127,24 @@ enable = true
 enable = true
 
 # Notification timeout in milliseconds.
-timeout_ms = 2000
+# Default: 2000
+#timeout_ms = 2000
 
 # Plaintext length threshold above which content is treated as "long".
-long_plaintext_length = 2000
+# Default: 2000
+#long_plaintext_length = 2000
 
 [metrics]
 # Enable the Prometheus metrics endpoint.
 enable = true
 
 # Metrics HTTP host.
-host = "127.0.0.1"
+# Default: 127.0.0.1
+#host = "127.0.0.1"
 
 # Metrics HTTP port.
-port = 45047
+# Default: 45047
+#port = 45047
 
 # Snippets are pre-defined clips loaded on startup.
 # Supported forms:

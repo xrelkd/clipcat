@@ -4,7 +4,13 @@ use clap::{CommandFactory, Parser, Subcommand};
 use snafu::ResultExt;
 use tokio::runtime::Runtime;
 
-use crate::{config::Config, error, error::Error, pid_file::PidFile, shadow};
+use crate::{
+    config::{self, Config},
+    error,
+    error::Error,
+    pid_file::PidFile,
+    shadow,
+};
 
 #[derive(Parser)]
 #[command(
@@ -62,8 +68,26 @@ pub enum Commands {
     #[clap(about = "Output shell completion code for the specified shell (bash, zsh, fish)")]
     Completions { shell: clap_complete::Shell },
 
-    #[clap(about = "Output default configuration")]
-    DefaultConfig,
+    #[clap(about = "Manage configuration file")]
+    Config {
+        #[clap(subcommand)]
+        command: ConfigCommand,
+    },
+}
+
+#[derive(Clone, Subcommand)]
+pub enum ConfigCommand {
+    #[clap(about = "Print the built-in default configuration template")]
+    Show,
+
+    #[clap(about = "Print the resolved configuration file path")]
+    Path,
+
+    #[clap(about = "Write the default configuration file")]
+    Init {
+        #[clap(long, help = "Overwrite existing file")]
+        force: bool,
+    },
 }
 
 impl Default for Cli {
@@ -86,12 +110,36 @@ impl Cli {
                 clap_complete::generate(shell, &mut app, bin_name, &mut std::io::stdout());
                 Ok(())
             }
-            Some(Commands::DefaultConfig) => {
-                std::io::stdout()
-                    .write_all(crate::config::DEFAULT_CONFIG_TOML)
-                    .context(error::WriteStdoutSnafu)?;
-                Ok(())
-            }
+            Some(Commands::Config { command }) => match command {
+                ConfigCommand::Show => {
+                    std::io::stdout()
+                        .write_all(config::DEFAULT_CONFIG_TOML)
+                        .context(error::WriteStdoutSnafu)?;
+                    Ok(())
+                }
+                ConfigCommand::Path => {
+                    let path = self
+                        .config_file
+                        .as_ref()
+                        .map_or_else(Config::search_config_file_path, Clone::clone);
+                    std::io::stdout()
+                        .write_all(format!("{}\n", path.display()).as_bytes())
+                        .context(error::WriteStdoutSnafu)?;
+                    Ok(())
+                }
+                ConfigCommand::Init { force } => {
+                    let path =
+                        self.config_file.as_ref().map_or_else(Config::default_path, Clone::clone);
+                    init_config_file(&path, force)?;
+                    std::io::stdout()
+                        .write_all(
+                            format!("Configuration file written to {}\n", path.display())
+                                .as_bytes(),
+                        )
+                        .context(error::WriteStdoutSnafu)?;
+                    Ok(())
+                }
+            },
             None => {
                 let config = self.load_config()?;
                 run_clipcatd(config, self.replace)
@@ -100,8 +148,33 @@ impl Cli {
     }
 
     fn load_config(&self) -> Result<Config, Error> {
-        let config_file = &self.config_file.clone().unwrap_or_else(Config::search_config_file_path);
-        let mut config = Config::load(config_file)?;
+        let (config_file, explicit) = self.config_file.as_ref().map_or_else(
+            || (Config::search_config_file_path(), false),
+            |path| (path.clone(), true),
+        );
+
+        let mut config = match Config::load(&config_file) {
+            Ok(config) => config,
+            Err(err) => {
+                if !explicit && err.is_not_found() {
+                    let config = Config::default();
+                    config.log.registry();
+                    tracing::warn!(
+                        "Config file {} not found, using built-in defaults. Run `clipcatd config \
+                         init` to create one.",
+                        config_file.display()
+                    );
+                    eprintln!(
+                        "Warning: config file {} not found, using built-in defaults. Run \
+                         `clipcatd config init` to create one.",
+                        config_file.display()
+                    );
+                    config
+                } else {
+                    return Err(err.into());
+                }
+            }
+        };
 
         config.daemonize = !self.no_daemon;
 
@@ -136,10 +209,31 @@ impl Cli {
     }
 }
 
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "Main function contains many branches; refactoring would reduce readability"
-)]
+fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
+    if path.exists() && !force {
+        return Err(Error::ConfigFileExists { filename: path.to_path_buf() });
+    }
+
+    if let Ok(metadata) = std::fs::symlink_metadata(path)
+        && metadata.file_type().is_symlink()
+    {
+        eprintln!(
+            "Warning: removing existing symlink {} before writing config file.",
+            path.display()
+        );
+        std::fs::remove_file(path)
+            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+    }
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+    }
+    std::fs::write(path, config::DEFAULT_CONFIG_TOML)
+        .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+    Ok(())
+}
+
 fn run_clipcatd(config: Config, replace: bool) -> Result<(), Error> {
     let pid_file = PidFile::from(config.pid_file.clone());
     if pid_file.exists() {
@@ -215,4 +309,72 @@ fn kill_other(pid: libc::pid_t) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Cli, Commands, ConfigCommand, init_config_file};
+
+    #[test]
+    fn parse_config_show() {
+        let cli = Cli::try_parse_from(["clipcatd", "config", "show"]).unwrap();
+        assert!(matches!(cli.subcommand, Some(Commands::Config { command: ConfigCommand::Show })));
+    }
+
+    #[test]
+    fn parse_config_path() {
+        let cli = Cli::try_parse_from(["clipcatd", "config", "path"]).unwrap();
+        assert!(matches!(cli.subcommand, Some(Commands::Config { command: ConfigCommand::Path })));
+    }
+
+    #[test]
+    fn parse_config_init_force() {
+        let cli = Cli::try_parse_from(["clipcatd", "config", "init", "--force"]).unwrap();
+        assert!(matches!(
+            cli.subcommand,
+            Some(Commands::Config { command: ConfigCommand::Init { force: true } })
+        ));
+    }
+
+    #[test]
+    fn init_config_file_creates_file() {
+        let dir = std::env::temp_dir().join("clipcatd-test-init-creates");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clipcatd.toml");
+        init_config_file(&path, false).unwrap();
+        let content = std::fs::read(&path).unwrap();
+        assert_eq!(content, crate::config::DEFAULT_CONFIG_TOML);
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn init_config_file_refuses_overwrite_without_force() {
+        let dir = std::env::temp_dir().join("clipcatd-test-init-noforce");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clipcatd.toml");
+        std::fs::write(&path, b"old").unwrap();
+        let err = init_config_file(&path, false).unwrap_err();
+        assert!(err.to_string().contains("already exists"));
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn init_config_file_replaces_symlink() {
+        let dir = std::env::temp_dir().join("clipcatd-test-init-symlink");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.toml");
+        std::fs::write(&target, b"old").unwrap();
+        let link = dir.join("clipcatd.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        init_config_file(&link, true).unwrap();
+        assert!(!std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        let content = std::fs::read(&link).unwrap();
+        assert_eq!(content, crate::config::DEFAULT_CONFIG_TOML);
+        drop(std::fs::remove_dir_all(&dir));
+    }
 }

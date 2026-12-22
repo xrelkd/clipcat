@@ -11,6 +11,12 @@ pub enum Error {
     #[snafu(display("Could not write to stdout, error: {source}"))]
     WriteStdout { source: std::io::Error },
 
+    #[snafu(display("Could not initialize configuration file {}, error: {source}", filename.display()))]
+    InitConfig { filename: std::path::PathBuf, source: std::io::Error },
+
+    #[snafu(display("Configuration file {} already exists (use --force to overwrite)", filename.display()))]
+    ConfigFileExists { filename: std::path::PathBuf },
+
     #[snafu(display("{source}"))]
     Application { source: Box<clipcat_server::Error> },
 
@@ -56,6 +62,8 @@ impl CommandError for Error {
             Self::Config { .. } => exitcode::CONFIG,
             Self::InitializeTokioRuntime { .. }
             | Self::WriteStdout { .. }
+            | Self::InitConfig { .. }
+            | Self::ConfigFileExists { .. }
             | Self::Daemonize { .. }
             | Self::SendSignalTermination { .. }
             | Self::PidFile { .. } => exitcode::IOERR,
