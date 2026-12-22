@@ -87,11 +87,8 @@ impl Cli {
                 Ok(())
             }
             Some(Commands::DefaultConfig) => {
-                let config_text = toml::to_string_pretty(&Config::default())
-                    .map_err(|err| std::io::Error::other(err.to_string()))
-                    .context(error::WriteStdoutSnafu)?;
                 std::io::stdout()
-                    .write_all(config_text.as_bytes())
+                    .write_all(crate::config::DEFAULT_CONFIG_TOML)
                     .context(error::WriteStdoutSnafu)?;
                 Ok(())
             }

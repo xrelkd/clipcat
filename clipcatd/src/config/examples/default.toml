@@ -1,0 +1,151 @@
+# Default configuration for clipcatd.
+#
+# This file is embedded in the binary and shown by `clipcatd default-config`.
+# Most fields can be omitted; omitted fields use their built-in defaults.
+#
+# Environment-dependent defaults (such as paths under your home/runtime
+# directory) are intentionally not pinned here so this file is portable across
+# machines and users. Uncomment and set them only when you need a fixed value.
+
+# Run clipcatd as a background daemon.
+daemonize = true
+
+# Maximum number of clipboard entries to keep in history.
+max_history = 50
+
+# Remove all history entries when the daemon starts.
+clear_history_on_start = false
+
+# Time window (milliseconds) for collapsing incremental selection updates of the
+# same clipboard kind. Within this window, a prefix/suffix-growing-or-shrinking
+# plaintext update replaces the previous current entry instead of creating a new
+# history item. Set to 0 to disable time-based deduplication.
+primary_threshold_ms = 5000
+
+# Maximum character-count difference allowed when collapsing incremental selection
+# updates. Omit for no limit (default); only the time window and prefix/suffix
+# relation apply. Set to a small number (e.g. 1) to collapse only
+# single-character incremental updates.
+#max_incremental_change_chars = 1
+
+# When true, selecting a "primary" clip also updates the regular clipboard.
+synchronize_selection_with_clipboard = true
+
+# How often (seconds) history is flushed to disk. Use 0 to disable periodic flush.
+history_flush_interval_seconds = 30
+
+# Path to the PID file.
+# Default: $XDG_RUNTIME_DIR/clipcatd.pid (or the system temp directory).
+#pid_file = "/run/user/<uid>/clipcatd.pid"
+
+# Path to the clipboard history file.
+# Default: $XDG_CACHE_HOME/clipcat/clipcatd-history.
+#history_file_path = "/home/<user>/.cache/clipcat/clipcatd-history"
+
+[log]
+# Write logs to journald.
+emit_journald = true
+
+# Write logs to stdout.
+emit_stdout = false
+
+# Write logs to stderr.
+emit_stderr = false
+
+# Log level: "TRACE", "DEBUG", "INFO", "WARN", or "ERROR".
+level = "INFO"
+
+# Optional log file path. Omit to disable file logging.
+#file_path = "/path/to/clipcatd.log"
+
+[watcher]
+# Enable watching the clipboard selection.
+enable_clipboard = true
+
+# Enable watching the primary selection.
+enable_primary = true
+
+# Enable watching the secondary selection.
+enable_secondary = false
+
+# Capture image content from the clipboard.
+capture_image = true
+
+# Ignore text shorter than this many characters.
+filter_text_min_length = 1
+
+# Ignore text longer than this many characters.
+filter_text_max_length = 20000000
+
+# Ignore images larger than this size in bytes (5 MiB by default).
+filter_image_max_size = 5242880
+
+# MIME types that mark clipboard content as sensitive (not stored).
+sensitive_mime_types = ["x-kde-passwordManagerHint"]
+
+# Regex patterns; matching text clips are not stored.
+denied_text_regex_patterns = []
+
+[grpc]
+# Enable the HTTP/gRPC listener.
+enable_http = true
+
+# Enable the local Unix socket listener.
+enable_local_socket = true
+
+# TCP host for the gRPC listener.
+host = "127.0.0.1"
+
+# TCP port for the gRPC listener.
+port = 45045
+
+# Path to the local Unix socket.
+# Default: $XDG_RUNTIME_DIR/clipcat/grpc.sock (or the system temp directory).
+#local_socket = "/run/user/<uid>/clipcat/grpc.sock"
+
+# Optional access token for gRPC clients.
+#access_token = ""
+
+# Optional file containing the gRPC access token.
+#access_token_file_path = "/path/to/access-token"
+
+[dbus]
+# Enable the D-Bus interface.
+enable = true
+
+# Optional custom D-Bus identifier.
+#identifier = "instance-0"
+
+[desktop_notification]
+# Show desktop notifications for clipboard events.
+enable = true
+
+# Notification timeout in milliseconds.
+timeout_ms = 2000
+
+# Plaintext length threshold above which content is treated as "long".
+long_plaintext_length = 2000
+
+[metrics]
+# Enable the Prometheus metrics endpoint.
+enable = true
+
+# Metrics HTTP host.
+host = "127.0.0.1"
+
+# Metrics HTTP port.
+port = 45047
+
+# Snippets are pre-defined clips loaded on startup.
+# Supported forms:
+# [[snippets]]
+# name = "greeting"
+# content = "Hello, world!"
+#
+# [[snippets]]
+# name = "from-file"
+# path = "/path/to/snippet.txt"
+#
+# [[snippets]]
+# name = "from-directory"
+# path = "/path/to/snippets/"
