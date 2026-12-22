@@ -205,7 +205,7 @@ impl Coordinator {
 
     fn notify_inserted(&self, entry: &ClipEntry) {
         match entry.as_ref() {
-            clipcat_base::ClipboardContent::Image { width, height, bytes } => {
+            clipcat_base::ClipboardContent::Image { width, height, bytes, .. } => {
                 self.notification.on_image_fetched(bytes.len(), *width, *height);
             }
             clipcat_base::ClipboardContent::Plaintext(text) => {

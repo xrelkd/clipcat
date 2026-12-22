@@ -8,10 +8,12 @@ use crate::persistence::driver::Driver;
 fn make_text(text: &str) -> ClipEntry { ClipEntry::from_string(text, ClipboardKind::Clipboard) }
 
 fn make_image(rgba: [u8; 4]) -> ClipEntry {
+    let png = clipcat_base::encode_raw_rgba_as_png(1, 1, &rgba).expect("encode png");
     let image = clipcat_base::ClipboardContent::Image {
         width: 1,
         height: 1,
-        bytes: bytes::Bytes::copy_from_slice(&rgba),
+        bytes: bytes::Bytes::from(png),
+        mime: mime::IMAGE_PNG,
     };
     ClipEntry::from_clipboard_content(
         image,
@@ -29,6 +31,7 @@ fn make_sentinel_png_image(rgba: [u8; 4]) -> ClipEntry {
         width: 0,
         height: 0,
         bytes: bytes::Bytes::from(png),
+        mime: mime::IMAGE_PNG,
     };
     ClipEntry::from_clipboard_content(
         image,
