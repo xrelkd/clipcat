@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use eframe::egui;
 
@@ -93,7 +93,7 @@ fn load_named_icon(
 fn load_png_texture(
     ctx: &egui::Context,
     texture_id: &str,
-    path: &PathBuf,
+    path: &Path,
 ) -> Option<egui::TextureHandle> {
     let image = image::open(path).ok()?.into_rgba8();
     let (width, height) = image.dimensions();

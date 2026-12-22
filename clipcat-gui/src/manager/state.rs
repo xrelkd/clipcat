@@ -10,7 +10,7 @@ use crate::cli::ManagerPage;
 
 const MANAGER_STATE_FILE_NAME: &str = "clipcat-gui-manager-state.toml";
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ManagerUiState {
     pub type_filter: ClipTypeFilter,
@@ -64,7 +64,7 @@ impl ManagerUiState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 pub(super) enum ClipSortKey {
     #[default]
     Timestamp,
@@ -82,14 +82,14 @@ impl ClipSortKey {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 pub(super) enum SortDirection {
     #[default]
     Descending,
     Ascending,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 pub(super) enum ClipTypeFilter {
     #[default]
     All,

@@ -18,6 +18,7 @@ pub use self::{
     error::Error,
     manager::{FontConfig, ManagerConfig, SaveDialogBackend},
     tray::TrayConfig,
+    validate::validate_file,
 };
 
 pub const DEFAULT_CONFIG_TOML: &[u8] = include_bytes!("examples/default.toml");
@@ -99,8 +100,6 @@ impl Config {
         Ok(config)
     }
 }
-
-pub use self::validate::validate_file;
 
 fn expand_path<P: AsRef<Path>>(path: P) -> Result<PathBuf, Error> {
     shellexpand::full(&path.as_ref().display().to_string())

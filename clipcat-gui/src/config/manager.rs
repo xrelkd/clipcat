@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Manager window settings.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ManagerConfig {
     /// Ordered save-file dialog backends to try for "Save As".
@@ -28,7 +28,7 @@ impl Default for ManagerConfig {
 }
 
 /// Font settings for the manager window.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct FontConfig {
     /// Font family names to try first for fallback/proportional rendering.
@@ -39,7 +39,7 @@ pub struct FontConfig {
 }
 
 /// Save-file dialog backend used by the manager "Save As" action.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SaveDialogBackend {
     /// Use `rfd` (XDG desktop portal / native system dialog when available).

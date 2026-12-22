@@ -286,7 +286,10 @@ async fn ensure_client<'a>(
             .context(error::ConnectDaemonSnafu)?;
         *client = Some(grpc);
     }
-    Ok(client.as_ref().expect("client was just initialized"))
+
+    client.as_ref().ok_or_else(|| Error::ClipboardService {
+        error: String::from("clipboard client is not initialized"),
+    })
 }
 
 fn disconnected<T, E: std::fmt::Display>(

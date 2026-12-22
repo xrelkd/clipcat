@@ -3,11 +3,11 @@ use eframe::egui;
 
 use crate::manager::app::ManagerApp;
 
+#[derive(Default)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "keyboard action flags are independent and kept explicit"
 )]
-#[derive(Default)]
 pub(super) struct InputAction {
     close: bool,
     force_close: bool,
