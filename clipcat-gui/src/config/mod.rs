@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 
-use self::error::{ExpandPathSnafu, OpenConfigSnafu, ParseConfigSnafu};
 pub use self::{
-    daemon::DaemonConfig,
+    daemon::{DaemonAutostart, DaemonConfig},
     error::Error,
     manager::{FontConfig, ManagerConfig, SaveDialogBackend},
     tray::TrayConfig,
+    validate::validate_file,
 };
 
 pub const DEFAULT_CONFIG_TOML: &[u8] = include_bytes!("examples/default.toml");
@@ -81,13 +81,15 @@ impl Config {
         let mut config: Self = {
             let path = expand_path(&path)?;
             let data = std::fs::read_to_string(&path)
-                .with_context(|_| OpenConfigSnafu { filename: path.clone() })?;
-            toml::from_str(&data).with_context(|_| ParseConfigSnafu { filename: path })?
+                .with_context(|_| error::OpenConfigSnafu { filename: path.clone() })?;
+            toml::from_str(&data).with_context(|_| error::ParseConfigSnafu { filename: path })?
         };
 
         config.log.file_path = config.log.file_path.as_ref().map(expand_path).transpose()?;
         config.manager.font.paths =
             config.manager.font.paths.iter().map(expand_path).collect::<Result<Vec<_>, _>>()?;
+
+        config.daemon.program = expand_path(&config.daemon.program)?;
 
         if let Some(ref file_path) = config.daemon.access_token_file_path {
             let file_path = expand_path(file_path)?;
@@ -100,10 +102,8 @@ impl Config {
     }
 }
 
-pub use self::validate::validate_file;
-
 fn expand_path<P: AsRef<Path>>(path: P) -> Result<PathBuf, Error> {
     shellexpand::full(&path.as_ref().display().to_string())
         .map(|expanded| PathBuf::from(expanded.into_owned()))
-        .context(ExpandPathSnafu)
+        .context(error::ExpandPathSnafu)
 }

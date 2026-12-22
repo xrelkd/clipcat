@@ -10,58 +10,7 @@ use crate::cli::ManagerPage;
 
 const MANAGER_STATE_FILE_NAME: &str = "clipcat-gui-manager-state.toml";
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(super) enum ClipSortKey {
-    #[default]
-    Timestamp,
-    Type,
-    Content,
-}
-
-impl ClipSortKey {
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::Timestamp => "Timestamp",
-            Self::Type => "Type",
-            Self::Content => "Content",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(super) enum SortDirection {
-    #[default]
-    Descending,
-    Ascending,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(super) enum ClipTypeFilter {
-    #[default]
-    All,
-    Text,
-    Image,
-}
-
-impl ClipTypeFilter {
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Text => "Text",
-            Self::Image => "Image",
-        }
-    }
-
-    pub(super) fn matches(self, metadata: &ClipEntryMetadata) -> bool {
-        match self {
-            Self::All => true,
-            Self::Text => metadata.mime.type_() == mime::TEXT,
-            Self::Image => metadata.mime.type_() == mime::IMAGE,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ManagerUiState {
     pub type_filter: ClipTypeFilter,
@@ -112,5 +61,56 @@ impl ManagerUiState {
         let content = toml::to_string_pretty(self)?;
         fs::write(path, content)?;
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+pub(super) enum ClipSortKey {
+    #[default]
+    Timestamp,
+    Type,
+    Content,
+}
+
+impl ClipSortKey {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Timestamp => "Timestamp",
+            Self::Type => "Type",
+            Self::Content => "Content",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+pub(super) enum SortDirection {
+    #[default]
+    Descending,
+    Ascending,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+pub(super) enum ClipTypeFilter {
+    #[default]
+    All,
+    Text,
+    Image,
+}
+
+impl ClipTypeFilter {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Text => "Text",
+            Self::Image => "Image",
+        }
+    }
+
+    pub(super) fn matches(self, metadata: &ClipEntryMetadata) -> bool {
+        match self {
+            Self::All => true,
+            Self::Text => metadata.mime.type_() == mime::TEXT,
+            Self::Image => metadata.mime.type_() == mime::IMAGE,
+        }
     }
 }

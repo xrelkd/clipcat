@@ -29,6 +29,13 @@
 # Number of characters shown in clip previews.
 preview_length = 80
 
+# Auto-start clipcatd when no daemon is reachable.
+# Supported values: "if_needed", "never"
+autostart = "if_needed"
+
+# Program used to start clipcatd when autostart is enabled.
+#program = "clipcatd"
+
 [tray]
 # Maximum number of recent clips shown in the tray menu.
 menu_length = 20

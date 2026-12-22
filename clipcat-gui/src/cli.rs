@@ -4,7 +4,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use snafu::ResultExt;
 
 use crate::{
-    config::{self, Config},
+    config::{self, Config, DaemonAutostart},
     daemon,
     error::{self, Error},
     manager, shadow,
@@ -52,7 +52,15 @@ enum Commands {
     Completions { shell: clap_complete::Shell },
 
     #[clap(name = TRAY_SUBCOMMAND, alias = "systray", about = "Run system tray (default)")]
-    Tray,
+    Tray {
+        #[arg(
+            long = "autostart-daemon",
+            value_name = "MODE",
+            value_parser = parse_daemon_autostart,
+            help = "Auto-start clipcatd when no daemon is reachable (overrides config): if_needed, never"
+        )]
+        autostart_daemon: Option<DaemonAutostart>,
+    },
 
     #[clap(name = MANAGER_SUBCOMMAND, about = "Open clipboard manager window")]
     Manager {
@@ -204,24 +212,29 @@ impl Cli {
             let runtime =
                 tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
             let _runtime_guard = runtime.enter();
-            return manager::run(
+            manager::run(
                 runtime.handle(),
                 manager::RunOptions {
-                    daemon: daemon::Config::from(&config),
+                    daemon: daemon::ClientConfig::from(&config),
                     save_dialog_backends: config.manager.save_dialog_backends.clone(),
                     font: config.manager.font.clone(),
                     page,
                     server_endpoint: config.daemon.endpoint.to_string(),
                     config_file: config_file_path.display().to_string(),
                 },
-            );
+            )?;
+            return Ok(());
         }
+
+        let tray_autostart_override = match commands {
+            Some(Commands::Tray { autostart_daemon }) => autostart_daemon,
+            _ => None,
+        };
 
         let _instance = SingleInstance::try_acquire("tray")?;
         let config = load_config(config_file, log_level)?;
         config.log.registry();
-        let runtime = tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
-        runtime.block_on(tray::run(tray::Config::from(&config)))
+        run_tray_mode(&config, tray_autostart_override)
     }
 }
 
@@ -242,15 +255,15 @@ fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
             path.display()
         );
         std::fs::remove_file(path)
-            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+            .context(error::InitializeConfigSnafu { filename: path.to_path_buf() })?;
     }
 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+            .context(error::InitializeConfigSnafu { filename: path.to_path_buf() })?;
     }
     std::fs::write(path, config::DEFAULT_CONFIG_TOML)
-        .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
+        .context(error::InitializeConfigSnafu { filename: path.to_path_buf() })?;
     Ok(())
 }
 
@@ -282,6 +295,21 @@ fn load_config(
     }
 
     Ok(config)
+}
+
+fn parse_daemon_autostart(s: &str) -> Result<DaemonAutostart, String> { s.parse() }
+
+fn run_tray_mode(
+    config: &Config,
+    autostart_override: Option<DaemonAutostart>,
+) -> Result<(), Error> {
+    let mut tray_config = tray::Config::from(config);
+    if let Some(autostart) = autostart_override {
+        tray_config.autostart_daemon = autostart;
+    }
+    let runtime = tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
+    runtime.block_on(tray::run(tray_config))?;
+    Ok(())
 }
 
 fn try_activate_running_manager(page: ManagerPage) -> Result<bool, Error> {
@@ -330,6 +358,30 @@ mod tests {
     fn parse_config_check() {
         let cli = Cli::try_parse_from(["clipcat-gui", "config", "check"]).unwrap();
         assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Check })));
+    }
+
+    #[test]
+    fn parse_tray_autostart_daemon_if_needed() {
+        let cli = Cli::try_parse_from(["clipcat-gui", "tray", "--autostart-daemon=if_needed"])
+            .expect("parse should succeed");
+        match cli.commands {
+            Some(Commands::Tray { autostart_daemon }) => {
+                assert_eq!(autostart_daemon, Some(crate::config::DaemonAutostart::IfNeeded));
+            }
+            _ => panic!("unexpected command"),
+        }
+    }
+
+    #[test]
+    fn parse_tray_autostart_daemon_never() {
+        let cli = Cli::try_parse_from(["clipcat-gui", "tray", "--autostart-daemon=never"])
+            .expect("parse should succeed");
+        match cli.commands {
+            Some(Commands::Tray { autostart_daemon }) => {
+                assert_eq!(autostart_daemon, Some(crate::config::DaemonAutostart::Never));
+            }
+            _ => panic!("unexpected command"),
+        }
     }
 
     #[test]

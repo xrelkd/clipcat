@@ -1,5 +1,6 @@
 mod app;
 pub mod control;
+pub mod error;
 mod fonts;
 mod icons;
 mod preview;
@@ -9,6 +10,7 @@ mod state;
 use eframe::egui;
 use tokio::runtime::Handle;
 
+pub use self::error::{Error, Result};
 use self::{
     app::{ManagerApp, ManagerLaunch},
     state::ManagerUiState,
@@ -16,13 +18,12 @@ use self::{
 use crate::{
     config::{FontConfig, SaveDialogBackend},
     daemon,
-    error::Error,
 };
 
 /// Options for launching the manager window.
 pub struct RunOptions {
     /// Daemon client settings.
-    pub daemon: daemon::Config,
+    pub daemon: daemon::ClientConfig,
     /// Ordered save-file dialog backends to try for "Save As".
     pub save_dialog_backends: Vec<SaveDialogBackend>,
     /// Font settings for the manager window.
@@ -40,12 +41,12 @@ pub struct RunOptions {
 /// # Errors
 ///
 /// Returns an error if the manager window cannot be created.
-pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
+pub fn run(handle: &Handle, options: RunOptions) -> Result<()> {
     let RunOptions { daemon, save_dialog_backends, font, page, server_endpoint, config_file } =
         options;
 
     let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
-    control::spawn_listener(control_tx).map_err(|err| Error::BuildUi { error: err.to_string() })?;
+    control::spawn_listener(control_tx)?;
 
     let subscription = daemon::spawn_subscription(handle, daemon.clone(), daemon.preview_length);
     let client = daemon::Client::new(handle, daemon);
@@ -70,6 +71,7 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
 
     let native_options = eframe::NativeOptions { viewport, ..eframe::NativeOptions::default() };
 
+    let runtime_handle = handle.clone();
     let result = eframe::run_native(
         "clipcat-gui-manager",
         native_options,
@@ -81,11 +83,18 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
                 save_dialog_backends,
                 subscription,
                 control_rx,
-                ManagerLaunch { page: initial_page, server_endpoint, config_file, font, ui_state },
+                ManagerLaunch {
+                    runtime_handle: runtime_handle.clone(),
+                    page: initial_page,
+                    server_endpoint,
+                    config_file,
+                    font,
+                    ui_state,
+                },
             )))
         }),
     )
-    .map_err(|err| Error::BuildUi { error: err.to_string() });
+    .map_err(|err| Error::BuildUi { message: err.to_string() });
     control::cleanup_socket();
     result
 }

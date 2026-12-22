@@ -18,7 +18,7 @@ mod shadow {
     use shadow_rs::shadow;
     shadow!(build);
 
-    pub use self::build::*;
+    pub use self::build::CLAP_LONG_VERSION;
 }
 
 #[cfg(target_os = "linux")]

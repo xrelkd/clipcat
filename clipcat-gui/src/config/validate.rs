@@ -3,11 +3,7 @@ use std::{collections::HashSet, path::Path};
 use clipcat_cli::config::{ValidationReport, check_parent_writable, check_readable_file};
 use snafu::ResultExt;
 
-use crate::config::{
-    Config, Error,
-    error::{OpenConfigSnafu, ParseConfigSnafu},
-    expand_path,
-};
+use crate::config::{Config, Error, error, expand_path};
 
 /// Validates a configuration file and returns a report of issues.
 ///
@@ -19,13 +15,13 @@ pub fn validate_file<P: AsRef<Path>>(path: P) -> Result<ValidationReport, Error>
     let mut report = ValidationReport::new(path.to_path_buf());
 
     let data = std::fs::read_to_string(path)
-        .with_context(|_| OpenConfigSnafu { filename: path.to_path_buf() })?;
+        .with_context(|_| error::OpenConfigSnafu { filename: path.to_path_buf() })?;
     let value: toml::Value = toml::from_str(&data)
-        .with_context(|_| ParseConfigSnafu { filename: path.to_path_buf() })?;
+        .with_context(|_| error::ParseConfigSnafu { filename: path.to_path_buf() })?;
     report_unknown_keys(&value, &mut report);
 
     let config: Config = toml::from_str(&data)
-        .with_context(|_| ParseConfigSnafu { filename: path.to_path_buf() })?;
+        .with_context(|_| error::ParseConfigSnafu { filename: path.to_path_buf() })?;
 
     if config.daemon.grpc_max_message_size == 0 {
         report.push_error("daemon.grpc_max_message_size must be greater than 0");
@@ -101,6 +97,8 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
             "access_token_file_path",
             "grpc_max_message_size",
             "preview_length",
+            "autostart",
+            "program",
         ],
         report,
     );
