@@ -9,63 +9,13 @@ use clipcat_client::ClipEvent;
 use eframe::egui;
 use tokio::sync::mpsc;
 
+pub(super) use crate::manager::state::{ClipSortKey, ClipTypeFilter, SortDirection};
 use crate::{
     cli::ManagerPage,
     config::{FontConfig, SaveDialogBackend},
     daemon,
-    manager::{control, fonts, icons::ActionIcons, preview::PreviewData},
+    manager::{control, fonts, icons::ActionIcons, preview::PreviewData, state::ManagerUiState},
 };
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum ClipSortKey {
-    #[default]
-    Timestamp,
-    Type,
-    Content,
-}
-
-impl ClipSortKey {
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::Timestamp => "Timestamp",
-            Self::Type => "Type",
-            Self::Content => "Content",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum SortDirection {
-    #[default]
-    Descending,
-    Ascending,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum ClipTypeFilter {
-    #[default]
-    All,
-    Text,
-    Image,
-}
-
-impl ClipTypeFilter {
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Text => "Text",
-            Self::Image => "Image",
-        }
-    }
-
-    pub(super) fn matches(self, metadata: &ClipEntryMetadata) -> bool {
-        match self {
-            Self::All => true,
-            Self::Text => metadata.mime.type_() == mime::TEXT,
-            Self::Image => metadata.mime.type_() == mime::IMAGE,
-        }
-    }
-}
 
 /// Native manager window state.
 pub(super) struct ManagerApp {
@@ -88,6 +38,7 @@ pub(super) struct ManagerApp {
     pub(super) icons: ActionIcons,
     pub(super) page: ManagerPage,
     pub(super) daemon_status: DaemonStatus,
+    pub(super) ui_state: ManagerUiState,
 }
 
 pub(super) struct ManagerLaunch {
@@ -95,6 +46,7 @@ pub(super) struct ManagerLaunch {
     pub server_endpoint: String,
     pub config_file: String,
     pub font: FontConfig,
+    pub ui_state: ManagerUiState,
 }
 
 pub(super) struct DaemonStatus {
@@ -127,8 +79,9 @@ impl ManagerApp {
         fonts::configure_fonts(&cc.egui_ctx, &launch.font);
         fonts::configure_style(&cc.egui_ctx);
         let icons = ActionIcons::load(&cc.egui_ctx);
-        let sort_key = ClipSortKey::default();
-        let sort_direction = SortDirection::default();
+        let sort_key = launch.ui_state.sort_key;
+        let sort_direction = launch.ui_state.sort_direction;
+        let type_filter = launch.ui_state.type_filter;
         Self::sort_clips_with(clips.as_mut_slice(), sort_key, sort_direction);
         let selected = clips.first().map(|clip| clip.id);
         let daemon_status = DaemonStatus {
@@ -139,11 +92,13 @@ impl ManagerApp {
             clip_count: Some(clips.len()),
             last_error: None,
         };
-        Self {
+        let mut ui_state = launch.ui_state;
+        ui_state.page = launch.page;
+        let mut app = Self {
             client,
             clips,
             filter: String::new(),
-            type_filter: ClipTypeFilter::default(),
+            type_filter,
             sort_key,
             sort_direction,
             status: String::new(),
@@ -159,13 +114,25 @@ impl ManagerApp {
             icons,
             page: launch.page,
             daemon_status,
+            ui_state,
+        };
+        match app.client.get_version_blocking() {
+            Ok(version) => {
+                app.daemon_status.daemon_version = Some(version);
+                app.daemon_status.last_error = None;
+            }
+            Err(err) => {
+                app.daemon_status.last_error = Some(err.to_string());
+            }
         }
+        app
     }
 }
 
 impl eframe::App for ManagerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.capture_window_size(&ctx);
         self.apply_control_commands(&ctx);
         self.apply_subscription_events(&ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -176,4 +143,31 @@ impl eframe::App for ManagerApp {
             let _closed = self.update_secondary_page(ui);
         }
     }
+}
+
+impl ManagerApp {
+    fn capture_window_size(&mut self, ctx: &egui::Context) {
+        let size = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()));
+        let Some(size) = size else {
+            return;
+        };
+        if size.x >= 680.0 && size.y >= 420.0 {
+            self.ui_state.window_width = Some(size.x);
+            self.ui_state.window_height = Some(size.y);
+        }
+    }
+
+    fn save_ui_state(&mut self) {
+        self.ui_state.type_filter = self.type_filter;
+        self.ui_state.sort_key = self.sort_key;
+        self.ui_state.sort_direction = self.sort_direction;
+        self.ui_state.page = self.page;
+        if let Err(err) = self.ui_state.save() {
+            tracing::warn!("Failed to save manager UI state: {err}");
+        }
+    }
+}
+
+impl Drop for ManagerApp {
+    fn drop(&mut self) { self.save_ui_state(); }
 }

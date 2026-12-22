@@ -44,14 +44,17 @@ impl ManagerApp {
             self.refresh_daemon_status();
         }
         let _panel = egui::CentralPanel::default().show(ui, |ui| {
-            let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                self.render_header(ui, self.clips.len());
-                self.render_tabs(ui);
-                match self.page {
-                    ManagerPage::Status => self.render_status_page(ui),
-                    ManagerPage::About => Self::render_about_page(ui),
-                    ManagerPage::Clips => {}
-                }
+            let _layout = ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                self.render_status_bar(ui);
+                let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    self.render_header(ui);
+                    self.render_tabs(ui);
+                    match self.page {
+                        ManagerPage::Status => self.render_status_page(ui),
+                        ManagerPage::About => Self::render_about_page(ui),
+                        ManagerPage::Clips => {}
+                    }
+                });
             });
         });
         self.render_help(&ctx);
@@ -157,7 +160,37 @@ impl ManagerApp {
         });
     }
 
-    pub(in crate::manager::app) fn render_header(&self, ui: &mut egui::Ui, clip_count: usize) {
+    pub(in crate::manager::app) fn render_status_bar(&self, ui: &mut egui::Ui) {
+        drop(ui.separator());
+        drop(ui.horizontal(|ui| {
+            let (label, color) =
+                match (&self.daemon_status.daemon_version, &self.daemon_status.last_error) {
+                    (Some(_), None) => {
+                        ("● Connected to clipcatd", egui::Color32::from_rgb(60, 170, 90))
+                    }
+                    (Some(_), Some(_)) => {
+                        ("● Connected (error)", egui::Color32::from_rgb(220, 160, 60))
+                    }
+                    (None, Some(_)) => {
+                        ("● Disconnected from clipcatd", egui::Color32::from_rgb(220, 90, 90))
+                    }
+                    (None, None) => ("● Not checked", egui::Color32::from_rgb(160, 160, 160)),
+                };
+            drop(ui.label(egui::RichText::new(label).color(color).small()));
+            drop(ui.separator());
+            drop(ui.small(format!("{} clips", self.clips.len())));
+            drop(ui.separator());
+            drop(ui.small(self.daemon_status.server_endpoint.clone()));
+
+            drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !self.status.is_empty() {
+                    drop(ui.small(self.status.clone()));
+                }
+            }));
+        }));
+    }
+
+    pub(in crate::manager::app) fn render_header(&self, ui: &mut egui::Ui) {
         drop(ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
             drop(ui.horizontal(|ui| {
                 let heading_height = ui.text_style_height(&egui::TextStyle::Heading);
@@ -168,14 +201,6 @@ impl ManagerApp {
                 }
                 drop(ui.heading("Clipcat"));
             }));
-        }));
-        drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            let status = if self.status.is_empty() {
-                format!("{clip_count} clips")
-            } else {
-                format!("{clip_count} clips · {}", self.status)
-            };
-            drop(ui.small(status));
         }));
         ui.add_space(4.0);
     }

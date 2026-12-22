@@ -4,11 +4,15 @@ mod fonts;
 mod icons;
 mod preview;
 mod save_dialog;
+mod state;
 
 use eframe::egui;
 use tokio::runtime::Handle;
 
-use self::app::{ManagerApp, ManagerLaunch};
+use self::{
+    app::{ManagerApp, ManagerLaunch},
+    state::ManagerUiState,
+};
 use crate::{
     config::{FontConfig, SaveDialogBackend},
     daemon,
@@ -47,10 +51,17 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
     let client = daemon::Client::new(handle, daemon);
     let clips = client.list_blocking().unwrap_or_default();
 
+    let mut ui_state = ManagerUiState::load();
+    let initial_page = if page == crate::cli::ManagerPage::Clips { ui_state.page } else { page };
+    ui_state.page = initial_page;
+
+    let inner_width = ui_state.window_width.unwrap_or(900.0).clamp(680.0, 4000.0);
+    let inner_height = ui_state.window_height.unwrap_or(560.0).clamp(420.0, 3000.0);
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_app_id("clipcat-gui-manager")
         .with_title("Clipcat Manager")
-        .with_inner_size([900.0, 560.0])
+        .with_inner_size([inner_width, inner_height])
         .with_min_inner_size([680.0, 420.0])
         .with_visible(true);
     if let Some(icon) = icons::load_window_icon() {
@@ -70,7 +81,7 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
                 save_dialog_backends,
                 subscription,
                 control_rx,
-                ManagerLaunch { page, server_endpoint, config_file, font },
+                ManagerLaunch { page: initial_page, server_endpoint, config_file, font, ui_state },
             )))
         }),
     )

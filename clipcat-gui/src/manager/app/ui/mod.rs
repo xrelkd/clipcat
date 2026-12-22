@@ -1,2 +1,2 @@
+mod chrome;
 mod clips;
-mod status_about;
