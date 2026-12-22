@@ -356,7 +356,15 @@ fn create_desktop_notification_worker_future(
     move |signal| {
         async move {
             tracing::info!("Desktop notification worker is started");
-            let _result = worker.serve(signal).await;
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            drop(tokio::spawn({
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    signal.await;
+                    shutdown_token.cancel();
+                }
+            }));
+            let _result = worker.serve(shutdown_token).await;
             tracing::info!("Desktop notification worker is shut down gracefully");
             ExitStatus::Success
         }
@@ -370,8 +378,16 @@ fn create_clipboard_watcher_worker_future(
     move |signal| {
         async move {
             tracing::info!("Clipboard Watcher worker is started");
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            drop(tokio::spawn({
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    signal.await;
+                    shutdown_token.cancel();
+                }
+            }));
             let result =
-                worker.serve(signal).await.context(error::ServeClipboardWatcherWorkerSnafu);
+                worker.serve(shutdown_token).await.context(error::ServeClipboardWatcherWorkerSnafu);
             match result {
                 Ok(()) => {
                     tracing::info!("Clipboard Watcher worker is shut down gracefully");
@@ -440,12 +456,20 @@ fn create_clipboard_worker_future(
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |shutdown_signal| {
         async move {
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            drop(tokio::spawn({
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    shutdown_signal.await;
+                    shutdown_token.cancel();
+                }
+            }));
             match serve_worker(
                 coordinator,
                 synchronize_selection_with_clipboard,
                 snippet_event_receiver,
                 handle,
-                shutdown_signal,
+                shutdown_token,
             )
             .await
             {
@@ -489,10 +513,10 @@ async fn serve_worker(
     synchronize_selection_with_clipboard: bool,
     snippet_event_receiver: SnippetWatcherEventReceiver,
     handle: Handle<Error>,
-    shutdown_signal: Shutdown,
+    shutdown_token: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
     coordinator
-        .run(synchronize_selection_with_clipboard, snippet_event_receiver, handle, shutdown_signal)
+        .run(synchronize_selection_with_clipboard, snippet_event_receiver, handle, shutdown_token)
         .await
 }
 

@@ -4,9 +4,9 @@ use std::{
 };
 
 use clipcat_base::{ClipboardKind, PROJECT_VERSION};
-use futures::{FutureExt, StreamExt};
 use notify_rust::Notification as DesktopNotification;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 use crate::notification::traits;
 
@@ -35,8 +35,10 @@ pub struct Notification {
 impl Notification {
     pub fn new(timeout: Duration, long_plaintext_length: usize) -> (Self, Worker) {
         let (event_sender, event_receiver) = mpsc::unbounded_channel();
-        let icon = install_icon();
-        (Self { event_sender }, Worker { event_receiver, icon, timeout, long_plaintext_length })
+        (
+            Self { event_sender: event_sender.clone() },
+            Worker { event_sender, event_receiver, timeout, long_plaintext_length },
+        )
     }
 }
 
@@ -73,9 +75,9 @@ impl traits::NotificationBackend for Notification {
 }
 
 pub struct Worker {
-    event_receiver: mpsc::UnboundedReceiver<Event>,
+    event_sender: mpsc::UnboundedSender<Event>,
 
-    icon: PathBuf,
+    event_receiver: mpsc::UnboundedReceiver<Event>,
 
     timeout: Duration,
 
@@ -83,16 +85,21 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub async fn serve(self, shutdown_signal: sigfinn::Shutdown) {
-        let mut shutdown_signal = shutdown_signal.into_stream();
-        let Self { mut event_receiver, ref icon, timeout, long_plaintext_length } = self;
+    pub async fn serve(self, shutdown_token: CancellationToken) {
+        let Self { event_sender, mut event_receiver, timeout, long_plaintext_length } = self;
+        let icon = install_icon().await;
         let pid = std::process::id();
 
+        drop(tokio::spawn({
+            let shutdown_token = shutdown_token.clone();
+            async move {
+                shutdown_token.cancelled().await;
+                drop(event_sender.send(Event::Shutdown));
+            }
+        }));
+
         loop {
-            let maybe_event = tokio::select! {
-                event = event_receiver.recv().fuse() => event,
-                _ = shutdown_signal.next() => Some(Event::Shutdown),
-            };
+            let maybe_event = event_receiver.recv().await;
 
             let mut prepare_to_shutdown = false;
             let body = match maybe_event {
@@ -142,7 +149,7 @@ impl Worker {
             let notification = DesktopNotification::new()
                 .summary(clipcat_base::NOTIFICATION_SUMMARY)
                 .body(&body)
-                .icon(&icon_path_uri(icon))
+                .icon(&icon_path_uri(&icon))
                 .timeout(timeout)
                 .finalize();
 
@@ -197,6 +204,17 @@ impl clipcat_clipboard::EventObserver for Notification {
     }
 }
 
+async fn install_icon() -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir);
+    tokio::task::spawn_blocking(move || write_icon_to(&base.join("clipcat")))
+        .await
+        .unwrap_or_else(|_| std::env::temp_dir().join("clipcat/notification-icon.png"))
+}
+
 fn icon_path_uri(path: &Path) -> String {
     let path = path.to_string_lossy();
     if path.starts_with("file://") {
@@ -206,15 +224,6 @@ fn icon_path_uri(path: &Path) -> String {
         return format!("file://{path}");
     }
     path.into_owned()
-}
-
-fn install_icon() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    write_icon_to(&base.join("clipcat"))
 }
 
 fn write_icon_to(dir: &Path) -> PathBuf {
