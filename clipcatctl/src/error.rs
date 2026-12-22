@@ -21,6 +21,9 @@ pub enum Error {
     #[snafu(display("Configuration file {} already exists (use --force to overwrite)", filename.display()))]
     ConfigFileExists { filename: PathBuf },
 
+    #[snafu(display("Configuration file {} has {errors} validation error(s)", filename.display()))]
+    ConfigValidation { filename: PathBuf, errors: usize },
+
     #[snafu(display("{source}"))]
     Config { source: crate::config::Error },
 
