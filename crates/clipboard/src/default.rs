@@ -314,10 +314,17 @@ impl ClipboardLoad for Clipboard {
                             Error::from(err)
                         }
                     })?;
+                    let png = clipcat_base::encode_raw_rgba_as_png(
+                        image.width,
+                        image.height,
+                        &image.bytes,
+                    )
+                    .map_err(|_| Error::Empty)?;
                     Ok(ClipboardContent::Image {
                         width: image.width,
                         height: image.height,
-                        bytes: Bytes::from(image.bytes.into_owned()),
+                        bytes: Bytes::from(png),
+                        mime: mime::IMAGE_PNG,
                     })
                 }
                 Some(_) => Err(Error::Empty),
@@ -349,11 +356,14 @@ impl ClipboardStore for Clipboard {
             let mut arboard = arboard::Clipboard::new()?;
             match content {
                 ClipboardContent::Plaintext(text) => arboard.set_text(text)?,
-                ClipboardContent::Image { width, height, bytes } => {
+                ClipboardContent::Image { bytes, .. } => {
+                    let img = image::load_from_memory(&bytes).map_err(|_| Error::Empty)?;
+                    let rgba = img.into_rgba8();
+                    let (width, height) = rgba.dimensions();
                     arboard.set_image(arboard::ImageData {
-                        width,
-                        height,
-                        bytes: std::borrow::Cow::Owned(bytes.to_vec()),
+                        width: width as usize,
+                        height: height as usize,
+                        bytes: std::borrow::Cow::Owned(rgba.into_raw()),
                     })?;
                 }
             }

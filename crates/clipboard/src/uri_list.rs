@@ -85,13 +85,23 @@ fn load_image_file(path: &Path) -> Option<ClipboardContent> {
     let format =
         image::ImageFormat::from_path(path).ok().or_else(|| image::guess_format(&bytes).ok())?;
     if format == image::ImageFormat::Png {
-        return Some(ClipboardContent::Image { width: 0, height: 0, bytes: Bytes::from(bytes) });
+        return Some(ClipboardContent::Image {
+            width: 0,
+            height: 0,
+            bytes: Bytes::from(bytes),
+            mime: mime::IMAGE_PNG,
+        });
     }
 
     let image = image::load_from_memory_with_format(&bytes, format).ok()?;
     let mut png_bytes = Vec::new();
     image.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png).ok()?;
-    Some(ClipboardContent::Image { width: 0, height: 0, bytes: Bytes::from(png_bytes) })
+    Some(ClipboardContent::Image {
+        width: 0,
+        height: 0,
+        bytes: Bytes::from(png_bytes),
+        mime: mime::IMAGE_PNG,
+    })
 }
 
 #[cfg(test)]
@@ -129,10 +139,11 @@ mod tests {
         let text = format!("# comment\r\n\r\nfile://{encoded}\r\n");
         let content = resolve_image_from_uri_list(&text).unwrap();
         match content {
-            ClipboardContent::Image { width, height, bytes } => {
+            ClipboardContent::Image { width, height, bytes, mime } => {
                 assert_eq!(width, 0);
                 assert_eq!(height, 0);
                 assert!(!bytes.is_empty());
+                assert_eq!(mime, mime::IMAGE_PNG);
                 let format = image::guess_format(&bytes).unwrap();
                 assert_eq!(format, image::ImageFormat::Png);
             }
@@ -191,10 +202,11 @@ mod tests {
         write_test_png(&path);
 
         let uri_list = format!("file://{}\n", path.to_string_lossy());
-        let mime: mime::Mime = "text/uri-list".parse().unwrap();
-        let content = resolve_text_content(&mime, &uri_list);
+        let uri_mime: mime::Mime = "text/uri-list".parse().unwrap();
+        let content = resolve_text_content(&uri_mime, &uri_list);
         match content {
-            ClipboardContent::Image { bytes, .. } => {
+            ClipboardContent::Image { bytes, mime, .. } => {
+                assert_eq!(mime, mime::IMAGE_PNG);
                 let format = image::guess_format(&bytes).unwrap();
                 assert_eq!(format, image::ImageFormat::Png);
             }
