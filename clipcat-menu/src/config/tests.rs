@@ -214,3 +214,37 @@ finder = "rofi"
     assert_eq!(config.preview_length, 100);
     assert_eq!(config.finder, FinderType::Rofi);
 }
+
+#[test]
+fn test_validate_embedded_default_config_has_no_errors_or_endpoint_warnings() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-menu.toml");
+    std::fs::write(&path, DEFAULT_CONFIG_TOML).unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        !report.lines().iter().any(|l| l.contains("server_endpoint")),
+        "unexpected endpoint warning: {:?}",
+        report.lines()
+    );
+}
+
+#[test]
+fn test_validate_reports_unknown_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-menu.toml");
+    std::fs::write(&path, b"unknown_field_1 = \"rofi\"\n").unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(report.lines().iter().any(|l| l.contains("unknown top-level key")));
+}
+
+#[test]
+fn test_validate_reports_custom_finder_with_empty_program() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-menu.toml");
+    std::fs::write(&path, b"finder = \"custom\"\n\n[custom_finder]\nprogram = \"\"\nargs = []\n")
+        .unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(report.has_errors(), "errors: {:?}", report.lines());
+    assert!(report.lines().iter().any(|l| l.contains("custom_finder.program")));
+}

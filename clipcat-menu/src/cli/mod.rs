@@ -531,17 +531,14 @@ mod tests {
 
     #[test]
     fn init_config_file_replaces_symlink() {
-        let dir = std::env::temp_dir().join("clipcat-menu-test-init-symlink");
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-        let target = dir.join("target.toml");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("target.toml");
         std::fs::write(&target, b"old").unwrap();
-        let link = dir.join("clipcat-menu.toml");
+        let link = dir.path().join("clipcat-menu.toml");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         init_config_file(&link, true).unwrap();
         assert!(!std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         let content = std::fs::read(&link).unwrap();
         assert_eq!(content, crate::config::DEFAULT_CONFIG_TOML);
-        drop(std::fs::remove_dir_all(&dir));
     }
 }
