@@ -3,7 +3,7 @@ use eframe::egui;
 use time::{UtcOffset, format_description::well_known::Rfc3339};
 
 use crate::manager::{
-    app::{ClipSortKey, ManagerApp, SortDirection},
+    app::{ClipSortKey, ClipTypeFilter, ManagerApp, SortDirection},
     preview::{PreviewContent, PreviewData, render_image_preview},
 };
 
@@ -74,61 +74,14 @@ impl ManagerApp {
         let mut refresh_clicked = false;
         let mut toggle_help_clicked = false;
         let mut sort_changed = false;
+        let mut type_filter_changed = false;
         drop(ui.horizontal(|ui| {
             drop(ui.label("Search"));
             drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let help_btn = if let Some(icon) = self.icons.help.as_ref() {
-                    ui.add(
-                        egui::Button::image(
-                            egui::Image::new(icon).fit_to_exact_size(egui::vec2(14.0, 14.0)),
-                        )
-                        .small(),
-                    )
-                } else {
-                    ui.small_button("?")
-                };
-                toggle_help_clicked = help_btn.on_hover_text("Keyboard shortcuts (F1)").clicked();
-
-                refresh_clicked =
-                    Self::action_button(ui, self.icons.refresh.as_ref(), "Refresh", true, false)
-                        .on_hover_text("Refresh clips (Ctrl+R / F5)")
-                        .clicked();
-
-                let direction_label = match self.sort_direction {
-                    SortDirection::Ascending => "↑",
-                    SortDirection::Descending => "↓",
-                };
-                let direction_tooltip = match self.sort_direction {
-                    SortDirection::Ascending => "Sort ascending (click to toggle)",
-                    SortDirection::Descending => "Sort descending (click to toggle)",
-                };
-                if ui.small_button(direction_label).on_hover_text(direction_tooltip).clicked() {
-                    self.sort_direction = match self.sort_direction {
-                        SortDirection::Ascending => SortDirection::Descending,
-                        SortDirection::Descending => SortDirection::Ascending,
-                    };
-                    sort_changed = true;
-                }
-
-                let previous_sort_key = self.sort_key;
-                drop(
-                    egui::ComboBox::from_id_salt("clip-sort-key")
-                        .selected_text(self.sort_key.label())
-                        .width(96.0)
-                        .show_ui(ui, |ui| {
-                            for key in
-                                [ClipSortKey::Timestamp, ClipSortKey::Type, ClipSortKey::Content]
-                            {
-                                drop(ui.selectable_value(&mut self.sort_key, key, key.label()));
-                            }
-                        }),
-                );
-                if self.sort_key != previous_sort_key {
-                    sort_changed = true;
-                }
-
-                drop(ui.label("Sort"));
-
+                toggle_help_clicked = self.render_toolbar_help_button(ui);
+                refresh_clicked = self.render_toolbar_refresh_button(ui);
+                sort_changed = self.render_toolbar_sort_controls(ui);
+                type_filter_changed = self.render_toolbar_type_filter(ui);
                 drop(
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
@@ -148,6 +101,9 @@ impl ManagerApp {
             self.clips = clips;
             self.scroll_to_selected = true;
         }
+        if type_filter_changed {
+            self.scroll_to_selected = true;
+        }
         if refresh_clicked {
             if self.is_editing() {
                 self.cancel_edit();
@@ -157,6 +113,80 @@ impl ManagerApp {
         ui.add_space(6.0);
         drop(ui.separator());
         ui.add_space(6.0);
+    }
+
+    fn render_toolbar_help_button(&self, ui: &mut egui::Ui) -> bool {
+        let help_btn = if let Some(icon) = self.icons.help.as_ref() {
+            ui.add(
+                egui::Button::image(
+                    egui::Image::new(icon).fit_to_exact_size(egui::vec2(14.0, 14.0)),
+                )
+                .small(),
+            )
+        } else {
+            ui.small_button("?")
+        };
+        help_btn.on_hover_text("Keyboard shortcuts (F1)").clicked()
+    }
+
+    fn render_toolbar_refresh_button(&self, ui: &mut egui::Ui) -> bool {
+        Self::action_button(ui, self.icons.refresh.as_ref(), "Refresh", true, false)
+            .on_hover_text("Refresh clips (Ctrl+R / F5)")
+            .clicked()
+    }
+
+    fn render_toolbar_sort_controls(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut sort_changed = false;
+        let direction_label = match self.sort_direction {
+            SortDirection::Ascending => "↑",
+            SortDirection::Descending => "↓",
+        };
+        let direction_tooltip = match self.sort_direction {
+            SortDirection::Ascending => "Sort ascending (click to toggle)",
+            SortDirection::Descending => "Sort descending (click to toggle)",
+        };
+        if ui.small_button(direction_label).on_hover_text(direction_tooltip).clicked() {
+            self.sort_direction = match self.sort_direction {
+                SortDirection::Ascending => SortDirection::Descending,
+                SortDirection::Descending => SortDirection::Ascending,
+            };
+            sort_changed = true;
+        }
+
+        let previous_sort_key = self.sort_key;
+        drop(
+            egui::ComboBox::from_id_salt("clip-sort-key")
+                .selected_text(self.sort_key.label())
+                .width(96.0)
+                .show_ui(ui, |ui| {
+                    for key in [ClipSortKey::Timestamp, ClipSortKey::Type, ClipSortKey::Content] {
+                        drop(ui.selectable_value(&mut self.sort_key, key, key.label()));
+                    }
+                }),
+        );
+        if self.sort_key != previous_sort_key {
+            sort_changed = true;
+        }
+
+        drop(ui.label("Sort"));
+        sort_changed
+    }
+
+    fn render_toolbar_type_filter(&mut self, ui: &mut egui::Ui) -> bool {
+        let previous_type_filter = self.type_filter;
+        drop(
+            egui::ComboBox::from_id_salt("clip-type-filter")
+                .selected_text(self.type_filter.label())
+                .width(72.0)
+                .show_ui(ui, |ui| {
+                    for filter in [ClipTypeFilter::All, ClipTypeFilter::Text, ClipTypeFilter::Image]
+                    {
+                        drop(ui.selectable_value(&mut self.type_filter, filter, filter.label()));
+                    }
+                }),
+        );
+        drop(ui.label("Show"));
+        self.type_filter != previous_type_filter
     }
 
     pub(in crate::manager::app) fn render_list(

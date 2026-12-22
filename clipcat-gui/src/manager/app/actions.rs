@@ -307,6 +307,9 @@ impl ManagerApp {
             .clips
             .iter()
             .filter(|clip| {
+                if !self.type_filter.matches(clip) {
+                    return false;
+                }
                 if filter.is_empty() {
                     return true;
                 }
