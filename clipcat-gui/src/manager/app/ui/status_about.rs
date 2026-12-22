@@ -160,9 +160,11 @@ impl ManagerApp {
     pub(in crate::manager::app) fn render_header(&self, ui: &mut egui::Ui, clip_count: usize) {
         drop(ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
             drop(ui.horizontal(|ui| {
-                let logo_size = egui::vec2(22.0, 22.0);
+                let heading_height = ui.text_style_height(&egui::TextStyle::Heading);
+                let logo_size = egui::vec2(heading_height, heading_height);
                 if let Some(logo) = self.icons.logo.as_ref() {
-                    drop(ui.add(egui::Image::new(logo).fit_to_exact_size(logo_size)));
+                    let (rect, _) = ui.allocate_exact_size(logo_size, egui::Sense::hover());
+                    egui::Image::new(logo).paint_at(ui, rect);
                 }
                 drop(ui.heading("Clipcat"));
             }));
