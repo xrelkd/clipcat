@@ -1,4 +1,4 @@
-use super::{Config, SaveDialogBackend};
+use super::{Config, DEFAULT_CONFIG_TOML, SaveDialogBackend};
 
 #[test]
 fn default_save_dialog_backends_prefer_rfd() {
@@ -44,4 +44,18 @@ fn deserialize_manager_font_config() {
         vec!["Monaco Nerd Font Mono".to_string(), "Noto Sans CJK TC".to_string()]
     );
     assert_eq!(config.manager.font.paths.len(), 1);
+}
+
+#[test]
+fn embedded_default_config_is_deserializable() {
+    let config: Config =
+        toml::from_slice(DEFAULT_CONFIG_TOML).expect("embedded default config must parse");
+    let default = Config::default();
+    assert_eq!(config.daemon.grpc_max_message_size, default.daemon.grpc_max_message_size);
+    assert_eq!(config.daemon.preview_length, default.daemon.preview_length);
+    assert_eq!(config.tray.menu_length, default.tray.menu_length);
+    assert_eq!(config.manager.save_dialog_backends, default.manager.save_dialog_backends);
+    assert_eq!(config.log.level, default.log.level);
+
+    drop(toml::to_string_pretty(&config).expect("parsed default config should serialize"));
 }

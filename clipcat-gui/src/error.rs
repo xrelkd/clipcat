@@ -20,13 +20,6 @@ pub enum Error {
         source: std::io::Error,
     },
 
-    /// The default configuration could not be serialized.
-    #[snafu(display("Could not serialize config, error: {source}"))]
-    SerializeConfig {
-        /// TOML serialization error.
-        source: toml::ser::Error,
-    },
-
     /// The native manager UI could not be created.
     #[snafu(display("Could not build UI, error: {error}"))]
     BuildUi {

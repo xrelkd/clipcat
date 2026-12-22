@@ -19,6 +19,8 @@ pub use self::{
     tray::TrayConfig,
 };
 
+pub const DEFAULT_CONFIG_TOML: &[u8] = include_bytes!("examples/default.toml");
+
 /// Runtime configuration for `clipcat-gui`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
