@@ -209,12 +209,19 @@ The following finders are supported by `clipcat-menu`:
 # Start system tray (default)
 clipcat-gui
 
+# Start tray and auto-start clipcatd when it is not reachable (recommended for desktop autostart)
+clipcat-gui tray --autostart-daemon if-needed
+
 # Open clipboard manager window
 clipcat-gui manager
 
 # Open manager on a specific page
 clipcat-gui manager --page status
 ```
+
+> [!TIP]
+> `--autostart-daemon <MODE>` controls whether `clipcat-gui tray` starts `clipcatd` automatically when the configured gRPC endpoint is unreachable.
+> Supported values: `if-needed` (auto-start when needed) and `never` (do not auto-start). The default is `if-needed`.
 
 ## Command Line Interface
 
@@ -388,26 +395,20 @@ Options:
 </details>
 
 <details>
-<summary><code>clipcat-gui --help</code> (Linux-only)</summary>
+<summary><code>clipcat-gui</code> (Linux-only)</summary>
 
 ```text
-$ clipcat-gui --help
-Clipcat GUI
-
 Usage: clipcat-gui [OPTIONS] [COMMAND]
 
 Commands:
-  version         Print version information
-  completions     Output shell completion code for the specified shell (bash, zsh, fish)
-  tray            Run system tray (default)
-  manager         Open clipboard manager window
-  help            Print this message or the help of the given subcommand(s)
+  tray     Run system tray (default)
+  manager  Open clipboard manager window
+  config   Manage configuration file
+  version  Print version information
+  help     Print help
 
-Options:
-  -c, --config <CONFIG_FILE>   Specify a configuration file [env: CLIPCAT_GUI_CONFIG_FILE_PATH=]
-      --log-level <LOG_LEVEL>  Specify a log level [env: CLIPCAT_GUI_LOG_LEVEL=]
-  -h, --help                   Print help
-  -V, --version                Print version
+Key tray option:
+  --autostart-daemon <MODE>  Auto-start clipcatd when unreachable (if-needed | never, default: if-needed)
 ```
 
 </details>
@@ -747,6 +748,13 @@ grpc_max_message_size = 16777216
 
 # Maximum number of characters shown in clip previews.
 preview_length = 80
+
+# Auto-start clipcatd when no daemon is reachable.
+# Supported values: "if_needed", "never"
+autostart = "if_needed"
+
+# Program used to start clipcatd when autostart is enabled.
+#program = "clipcatd"
 
 [tray]
 # Maximum number of recent clips shown in the tray menu.
