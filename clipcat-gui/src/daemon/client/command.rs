@@ -1,0 +1,40 @@
+use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardWatcherState};
+use tokio::sync::oneshot;
+
+use crate::error::Error;
+
+pub enum Command {
+    List {
+        reply: oneshot::Sender<Result<Vec<ClipEntryMetadata>, Error>>,
+    },
+    Get {
+        id: u64,
+        reply: oneshot::Sender<Result<ClipEntry, Error>>,
+    },
+    Promote {
+        id: u64,
+        reply: oneshot::Sender<Result<(), Error>>,
+    },
+    Remove {
+        id: u64,
+        reply: oneshot::Sender<Result<(), Error>>,
+    },
+    Update {
+        id: u64,
+        data: Vec<u8>,
+        mime: mime::Mime,
+        reply: oneshot::Sender<Result<(bool, u64), Error>>,
+    },
+    GetVersion {
+        reply: oneshot::Sender<Result<String, Error>>,
+    },
+    GetWatcherState {
+        reply: oneshot::Sender<Result<ClipboardWatcherState, Error>>,
+    },
+    GetLength {
+        reply: oneshot::Sender<Result<usize, Error>>,
+    },
+    ToggleWatcher {
+        reply: oneshot::Sender<Result<ClipboardWatcherState, Error>>,
+    },
+}

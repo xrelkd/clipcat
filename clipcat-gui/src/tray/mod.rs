@@ -12,7 +12,10 @@ pub use self::config::Config;
 use self::{event::Event, menu::ClipcatTray};
 use crate::{
     cli::ManagerPage,
-    daemon::{self, Client},
+    daemon::{
+        self, Client,
+        monitor::{DaemonMonitor, MonitorConfig},
+    },
     error::{self, Error},
 };
 
@@ -22,6 +25,10 @@ use crate::{
 ///
 /// Returns an error if the tray cannot be initialized.
 pub async fn run(config: Config) -> Result<(), Error> {
+    let monitor_config = MonitorConfig::from_tray_config(&config);
+    let mut daemon_monitor = DaemonMonitor::ensure_running(&monitor_config).await?;
+    tracing::info!("clipcatd ownership: {}", daemon_monitor.ownership().as_str());
+
     let (event_tx, mut event_rx) = tokio_mpsc::unbounded_channel::<Event>();
 
     let tray = ClipcatTray {
@@ -31,7 +38,13 @@ pub async fn run(config: Config) -> Result<(), Error> {
         event_tx: event_tx.clone(),
     };
 
-    let handle = tray.spawn().await.context(error::SpawnTraySnafu)?;
+    let handle = match tray.spawn().await.context(error::SpawnTraySnafu) {
+        Ok(handle) => handle,
+        Err(err) => {
+            daemon_monitor.shutdown().await;
+            return Err(err);
+        }
+    };
 
     spawn_shutdown_producer(event_tx.clone());
     spawn_subscription_producer(config.daemon.clone(), event_tx.clone());
@@ -75,6 +88,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
         }
     }
 
+    daemon_monitor.shutdown().await;
     Ok(())
 }
 
@@ -115,7 +129,7 @@ async fn wait_for_shutdown_signal() {
 }
 
 fn spawn_subscription_producer(
-    config: daemon::Config,
+    config: daemon::ClientConfig,
     event_tx: tokio_mpsc::UnboundedSender<Event>,
 ) {
     drop(tokio::spawn(async move {
@@ -140,7 +154,7 @@ fn spawn_subscription_producer(
 }
 
 async fn subscribe_once(
-    config: &daemon::Config,
+    config: &daemon::ClientConfig,
     event_tx: &tokio_mpsc::UnboundedSender<Event>,
 ) -> Result<(), Error> {
     use clipcat_client::{Client, Clips};

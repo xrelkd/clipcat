@@ -14,7 +14,7 @@ use snafu::ResultExt;
 
 use self::error::{ExpandPathSnafu, OpenConfigSnafu, ParseConfigSnafu};
 pub use self::{
-    daemon::DaemonConfig,
+    daemon::{DaemonAutostart, DaemonConfig},
     error::Error,
     manager::{FontConfig, ManagerConfig, SaveDialogBackend},
     tray::TrayConfig,
@@ -89,6 +89,8 @@ impl Config {
         config.log.file_path = config.log.file_path.as_ref().map(expand_path).transpose()?;
         config.manager.font.paths =
             config.manager.font.paths.iter().map(expand_path).collect::<Result<Vec<_>, _>>()?;
+
+        config.daemon.program = expand_path(&config.daemon.program)?;
 
         if let Some(ref file_path) = config.daemon.access_token_file_path {
             let file_path = expand_path(file_path)?;

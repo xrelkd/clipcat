@@ -22,7 +22,7 @@ use crate::{
 /// Options for launching the manager window.
 pub struct RunOptions {
     /// Daemon client settings.
-    pub daemon: daemon::Config,
+    pub daemon: daemon::ClientConfig,
     /// Ordered save-file dialog backends to try for "Save As".
     pub save_dialog_backends: Vec<SaveDialogBackend>,
     /// Font settings for the manager window.

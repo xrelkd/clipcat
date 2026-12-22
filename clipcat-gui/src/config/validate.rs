@@ -101,6 +101,8 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
             "access_token_file_path",
             "grpc_max_message_size",
             "preview_length",
+            "autostart",
+            "program",
         ],
         report,
     );

@@ -53,11 +53,20 @@ fn embedded_default_config_is_deserializable() {
     let default = Config::default();
     assert_eq!(config.daemon.grpc_max_message_size, default.daemon.grpc_max_message_size);
     assert_eq!(config.daemon.preview_length, default.daemon.preview_length);
+    assert_eq!(config.daemon.autostart, default.daemon.autostart);
+    assert_eq!(config.daemon.program, default.daemon.program);
     assert_eq!(config.tray.menu_length, default.tray.menu_length);
     assert_eq!(config.manager.save_dialog_backends, default.manager.save_dialog_backends);
     assert_eq!(config.log.level, default.log.level);
 
     drop(toml::to_string_pretty(&config).expect("parsed default config should serialize"));
+}
+
+#[test]
+fn daemon_autostart_defaults_to_if_needed() {
+    let config = Config::default();
+    assert_eq!(config.daemon.autostart, crate::config::DaemonAutostart::IfNeeded);
+    assert_eq!(config.daemon.program, std::path::PathBuf::from("clipcatd"));
 }
 
 #[test]
@@ -80,13 +89,15 @@ fn test_validate_accepts_known_gui_keys() {
     let path = dir.path().join("clipcat-gui.toml");
     std::fs::write(
         &path,
-        br"
+        br#"
 [daemon]
 preview_length = 80
+autostart = "if_needed"
+program = "clipcatd"
 
 [tray]
 menu_length = 20
-",
+"#,
     )
     .unwrap();
     let report = crate::config::validate_file(&path).unwrap();
