@@ -305,7 +305,17 @@ fn compute_sha256_digest(content: &ClipboardContent) -> Vec<u8> {
     match content {
         ClipboardContent::Plaintext(text) => hasher.update(text.as_bytes()),
         ClipboardContent::Image { width, height, bytes } => {
-            hasher.update(encode_as_png(*width, *height, bytes).unwrap_or_default());
+            if let Ok(png) = encode_as_png(*width, *height, bytes) {
+                // Hash canonical PNG encoding for normal RGBA image
+                // representations.
+                hasher.update(png);
+            } else {
+                // Fallback for sentinel/invalid-encodable representations (e.g.
+                // Wayland/X11 provide PNG bytes with width/height 0). Hash the
+                // raw bytes instead of an empty placeholder to avoid digest
+                // collisions.
+                hasher.update(bytes);
+            }
         }
     }
     hasher.finalize().to_vec()
@@ -322,4 +332,47 @@ pub enum Error {
 
     #[snafu(display("Error occurs while converting image, error: {source}"))]
     ConvertImage { source: image::ImageError },
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+
+    use super::Entry;
+    use crate::{ClipboardContent, ClipboardKind};
+
+    fn png_bytes(color: [u8; 4]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let img = image::RgbaImage::from_pixel(1, 1, image::Rgba(color));
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .expect("encode png");
+        out
+    }
+
+    #[test]
+    fn sentinel_png_images_have_distinct_digests() {
+        // Wayland/X11 image loads may provide PNG bytes with width/height 0.
+        // Distinct images must not collapse to the same digest/file name.
+        let a = Entry::from_clipboard_content(
+            ClipboardContent::Image {
+                width: 0,
+                height: 0,
+                bytes: Bytes::from(png_bytes([255, 0, 0, 255])),
+            },
+            ClipboardKind::Clipboard,
+            None,
+        );
+        let b = Entry::from_clipboard_content(
+            ClipboardContent::Image {
+                width: 0,
+                height: 0,
+                bytes: Bytes::from(png_bytes([0, 255, 0, 255])),
+            },
+            ClipboardKind::Clipboard,
+            None,
+        );
+
+        assert_ne!(a.sha256_digest(), b.sha256_digest());
+        assert_ne!(a.id(), b.id());
+    }
 }
