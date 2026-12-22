@@ -7,9 +7,8 @@ use std::sync::{
 };
 
 use clipcat_base::{ClipEntry, ClipFilter, ClipboardContent, ClipboardKind, ClipboardWatcherState};
-use futures::{FutureExt, StreamExt};
-use snafu::OptionExt;
 use tokio::sync::broadcast;
+use tokio_util::sync::CancellationToken;
 
 pub use self::{
     Worker as ClipboardWatcherWorker,
@@ -107,14 +106,13 @@ impl Worker {
         clippy::cognitive_complexity,
         reason = "Watcher serves many branches; refactoring would reduce readability"
     )]
-    pub async fn serve(self, shutdown_signal: sigfinn::Shutdown) -> Result<(), Error> {
-        let enabled_kinds = self.opts.get_enable_kinds();
-        let Self { platform_clipboard, is_watching, clip_sender, clip_filter, .. } = self;
-        let mut subscriber = platform_clipboard.subscribe()?;
-        let mut shutdown_signal = shutdown_signal.into_stream();
-        let mut current_contents: [ClipboardContent; ClipboardKind::MAX_LENGTH] =
-            [ClipboardContent::default(), ClipboardContent::default(), ClipboardContent::default()];
-
+    async fn load_initial_contents(
+        platform_clipboard: &Arc<dyn PlatformClipboard>,
+        clip_sender: &broadcast::Sender<ClipEntry>,
+        clip_filter: &Arc<ClipFilter>,
+        enabled_kinds: &[bool; ClipboardKind::MAX_LENGTH],
+        current_contents: &mut [ClipboardContent; ClipboardKind::MAX_LENGTH],
+    ) -> Result<(), Error> {
         for (kind, enable) in enabled_kinds
             .iter()
             .enumerate()
@@ -162,37 +160,92 @@ impl Worker {
                 }
             }
         }
+        Ok(())
+    }
 
-        loop {
-            let maybe_event = tokio::select! {
-                event = subscriber.next() => event,
-                _ = shutdown_signal.next() => return Ok(()),
-            };
-            let (kind, mime) = maybe_event.context(error::SubscriberClosedSnafu)?;
-            if is_watching.load(Ordering::Relaxed) && enabled_kinds[usize::from(kind)] {
-                match platform_clipboard.load(kind, Some(mime)).await {
-                    Ok(new_content)
-                        if !clip_filter.filter_clipboard_content(new_content.as_ref())
-                            && current_contents[usize::from(kind)] != new_content =>
-                    {
-                        current_contents[usize::from(kind)] = new_content.clone();
-                        let clip = ClipEntry::from_clipboard_content(new_content, kind, None);
-                        if let Err(_err) = clip_sender.send(clip) {
-                            tracing::info!("ClipEntry receiver is closed.");
-                            return Err(Error::SendClipEntry);
+    pub async fn serve(self, shutdown_token: CancellationToken) -> Result<(), Error> {
+        let enabled_kinds = self.opts.get_enable_kinds();
+        let Self { platform_clipboard, is_watching, clip_sender, clip_filter, .. } = self;
+        let mut subscriber = platform_clipboard.subscribe()?;
+        let mut current_contents: [ClipboardContent; ClipboardKind::MAX_LENGTH] =
+            [ClipboardContent::default(), ClipboardContent::default(), ClipboardContent::default()];
+
+        Self::load_initial_contents(
+            &platform_clipboard,
+            &clip_sender,
+            &clip_filter,
+            &enabled_kinds,
+            &mut current_contents,
+        )
+        .await?;
+
+        let (mut event_rx, forward_handle, shutdown_handle) = {
+            let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
+            let forward_handle = tokio::spawn({
+                let event_tx = event_tx.clone();
+                async move {
+                    while let Some((kind, mime)) = subscriber.next().await {
+                        if event_tx.send(Event::Clipboard { kind, mime }).is_err() {
+                            return;
                         }
                     }
-                    Ok(_)
-                    | Err(
-                        PlatformClipboardError::EmptyClipboard
-                        | PlatformClipboardError::MatchMime { .. }
-                        | PlatformClipboardError::UnknownContentType,
-                    ) => {}
-                    Err(error) => {
-                        tracing::error!("Failed to load clipboard, error: {error}");
+                    drop(event_tx.send(Event::SubscriberClosed));
+                }
+            });
+            let shutdown_handle = tokio::spawn(async move {
+                shutdown_token.cancelled().await;
+                drop(event_tx.send(Event::Shutdown));
+            });
+            (event_rx, forward_handle, shutdown_handle)
+        };
+
+        let mut result = Ok(());
+        while let Some(event) = event_rx.recv().await {
+            match event {
+                Event::Shutdown => break,
+                Event::SubscriberClosed => {
+                    result = Err(Error::SubscriberClosed);
+                    break;
+                }
+                Event::Clipboard { kind, mime } => {
+                    if is_watching.load(Ordering::Relaxed) && enabled_kinds[usize::from(kind)] {
+                        match platform_clipboard.load(kind, Some(mime)).await {
+                            Ok(new_content)
+                                if !clip_filter.filter_clipboard_content(new_content.as_ref())
+                                    && current_contents[usize::from(kind)] != new_content =>
+                            {
+                                current_contents[usize::from(kind)] = new_content.clone();
+                                let clip =
+                                    ClipEntry::from_clipboard_content(new_content, kind, None);
+                                if let Err(_err) = clip_sender.send(clip) {
+                                    tracing::info!("ClipEntry receiver is closed.");
+                                    result = Err(Error::SendClipEntry);
+                                    break;
+                                }
+                            }
+                            Ok(_)
+                            | Err(
+                                PlatformClipboardError::EmptyClipboard
+                                | PlatformClipboardError::MatchMime { .. }
+                                | PlatformClipboardError::UnknownContentType,
+                            ) => {}
+                            Err(error) => {
+                                tracing::error!("Failed to load clipboard, error: {error}");
+                            }
+                        }
                     }
                 }
             }
         }
+
+        forward_handle.abort();
+        shutdown_handle.abort();
+        result
     }
+}
+
+enum Event {
+    Clipboard { kind: ClipboardKind, mime: mime::Mime },
+    Shutdown,
+    SubscriberClosed,
 }

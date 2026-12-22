@@ -8,8 +8,9 @@ use std::{
 };
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
-use sigfinn::{Handle, Shutdown};
+use sigfinn::Handle;
 use tokio::sync::broadcast;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     error::Error,
@@ -236,7 +237,7 @@ impl Coordinator {
         synchronize_selection_with_clipboard: bool,
         mut snippet_event_receiver: SnippetWatcherEventReceiver,
         handle: Handle<Error>,
-        shutdown_signal: Shutdown,
+        shutdown_token: CancellationToken,
     ) -> crate::Result<()> {
         let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
         let snippets_event_handle = tokio::spawn({
@@ -290,9 +291,12 @@ impl Coordinator {
             }
         });
 
-        let shutdown_handle = tokio::spawn(async move {
-            shutdown_signal.await;
-            drop(send.send(Event::Shutdown));
+        let shutdown_handle = tokio::spawn({
+            let send = send.clone();
+            async move {
+                shutdown_token.cancelled().await;
+                drop(send.send(Event::Shutdown));
+            }
         });
 
         while let Some(event) = recv.recv().await {

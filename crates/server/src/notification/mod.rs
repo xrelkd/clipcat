@@ -6,6 +6,7 @@ mod traits;
 use std::time::Duration;
 
 use clipcat_base::ClipboardKind;
+use tokio_util::sync::CancellationToken;
 
 use self::traits::NotificationBackend;
 
@@ -71,11 +72,11 @@ impl Notification {
 }
 
 impl NotificationWorker {
-    pub async fn serve(self, shutdown_signal: sigfinn::Shutdown) {
+    pub async fn serve(self, shutdown_token: CancellationToken) {
         match self {
-            Self::Desktop(worker) => worker.serve(shutdown_signal).await,
+            Self::Desktop(worker) => worker.serve(shutdown_token).await,
             #[cfg(test)]
-            Self::Dummy(worker) => worker.serve(shutdown_signal).await,
+            Self::Dummy(worker) => worker.serve(shutdown_token).await,
         }
     }
 }
