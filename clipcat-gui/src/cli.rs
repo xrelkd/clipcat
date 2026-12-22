@@ -77,6 +77,17 @@ pub enum ManagerPage {
     About,
 }
 
+impl ManagerPage {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Clips => "clips",
+            Self::Status => "status",
+            Self::About => "about",
+        }
+    }
+}
+
 impl Cli {
     /// Runs the GUI application.
     ///

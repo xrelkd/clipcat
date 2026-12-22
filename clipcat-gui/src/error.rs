@@ -103,6 +103,13 @@ pub enum Error {
         /// Underlying singleton lock error.
         source: crate::single_instance::Error,
     },
+
+    /// The system tray could not be spawned.
+    #[snafu(display("Could not spawn system tray, error: {source}"))]
+    SpawnTray {
+        /// Underlying ksni error.
+        source: ksni::Error,
+    },
 }
 
 impl From<config::Error> for Error {
