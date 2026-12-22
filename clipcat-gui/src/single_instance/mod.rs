@@ -13,7 +13,6 @@ use std::{
 use snafu::ResultExt;
 
 pub use self::error::Error;
-use self::error::{CreateLockDirectorySnafu, OpenLockFileSnafu};
 
 pub struct SingleInstance {
     _file: File,
@@ -34,7 +33,7 @@ impl SingleInstance {
         let path = lock_file_path(name, runtime_dir.as_ref());
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
-                .with_context(|_| CreateLockDirectorySnafu { path: parent.to_path_buf() })?;
+                .with_context(|_| error::CreateLockDirectorySnafu { path: parent.to_path_buf() })?;
         }
 
         let mut file = OpenOptions::new()
@@ -43,7 +42,7 @@ impl SingleInstance {
             .create(true)
             .truncate(false)
             .open(&path)
-            .with_context(|_| OpenLockFileSnafu { path: path.clone() })?;
+            .with_context(|_| error::OpenLockFileSnafu { path: path.clone() })?;
 
         #[expect(unsafe_code, reason = "libc::flock is required for process-wide singleton lock")]
         let ret = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };

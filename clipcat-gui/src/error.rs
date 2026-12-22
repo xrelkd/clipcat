@@ -1,6 +1,8 @@
+use std::path::PathBuf;
+
 use snafu::Snafu;
 
-use crate::config;
+use crate::{config, daemon, manager, tray};
 
 /// Top-level application errors for `clipcat-gui`.
 #[derive(Debug, Snafu)]
@@ -20,74 +22,20 @@ pub enum Error {
         source: std::io::Error,
     },
 
-    /// The default configuration could not be serialized.
-    #[snafu(display("Could not serialize config, error: {source}"))]
-    SerializeConfig {
-        /// TOML serialization error.
-        source: toml::ser::Error,
+    /// Initializing configuration file failed.
+    #[snafu(display("Could not initialize configuration file `{}`, error: {source}", filename.display()))]
+    InitializeConfig {
+        /// Target file path.
+        filename: PathBuf,
+        /// Underlying I/O error.
+        source: std::io::Error,
     },
 
-    /// The native manager UI could not be created.
-    #[snafu(display("Could not build UI, error: {error}"))]
-    BuildUi {
-        /// Human-readable error message.
-        error: String,
-    },
-
-    /// Clip listing failed.
-    #[snafu(display("Could not list clips, error: {error}"))]
-    ListClips {
-        /// Human-readable error message.
-        error: String,
-    },
-
-    /// Clipboard subscription failed.
-    #[snafu(display("Could not subscribe clipboard events, error: {error}"))]
-    SubscribeClips {
-        /// Human-readable error message.
-        error: String,
-    },
-
-    /// Clip promotion failed.
-    #[snafu(display("Could not promote clip, error: {error}"))]
-    PromoteClip {
-        /// Human-readable error message.
-        error: String,
-    },
-
-    /// Clip retrieval failed.
-    #[snafu(display("Could not get clip, error: {error}"))]
-    GetClip {
-        /// Human-readable error message.
-        error: String,
-    },
-
-    /// Clip removal failed.
-    #[snafu(display("Could not remove clip, error: {error}"))]
-    RemoveClip {
-        /// Human-readable error message.
-        error: String,
-    },
-
-    /// Clip update failed.
-    #[snafu(display("Could not update clip, error: {error}"))]
-    UpdateClip {
-        /// Human-readable error message.
-        error: String,
-    },
-
-    /// Clipboard client service failed.
-    #[snafu(display("Clipboard service error: {error}"))]
-    ClipboardService {
-        /// Human-readable error message.
-        error: String,
-    },
-
-    /// Connecting to `clipcatd` failed.
-    #[snafu(display("Could not connect to clipcatd, error: {source}"))]
-    ConnectDaemon {
-        /// Underlying client error.
-        source: clipcat_client::Error,
+    /// Configuration file already exists.
+    #[snafu(display("Configuration file `{}` already exists (use --force to overwrite)", filename.display()))]
+    ConfigFileExists {
+        /// Existing file path.
+        filename: PathBuf,
     },
 
     /// Configuration loading failed.
@@ -97,6 +45,15 @@ pub enum Error {
         source: config::Error,
     },
 
+    /// Configuration validation failed.
+    #[snafu(display("Configuration file `{}` has {errors} validation error(s)", filename.display()))]
+    ConfigValidation {
+        /// Config path.
+        filename: PathBuf,
+        /// Number of validation errors.
+        errors: usize,
+    },
+
     /// Another GUI instance is already running.
     #[snafu(display("{source}"))]
     SingleInstance {
@@ -104,11 +61,32 @@ pub enum Error {
         source: crate::single_instance::Error,
     },
 
-    /// The system tray could not be spawned.
-    #[snafu(display("Could not spawn system tray, error: {source}"))]
-    SpawnTray {
-        /// Underlying ksni error.
-        source: ksni::Error,
+    /// Daemon gRPC client operation failed.
+    #[snafu(display("{source}"))]
+    DaemonClient {
+        /// Underlying client error.
+        source: daemon::client::Error,
+    },
+
+    /// Daemon process monitoring/management failed.
+    #[snafu(display("{source}"))]
+    DaemonMonitor {
+        /// Underlying monitor error.
+        source: daemon::monitor::Error,
+    },
+
+    /// Manager window operation failed.
+    #[snafu(display("{source}"))]
+    Manager {
+        /// Underlying manager error.
+        source: manager::Error,
+    },
+
+    /// Tray mode operation failed.
+    #[snafu(display("{source}"))]
+    Tray {
+        /// Underlying tray error.
+        source: tray::Error,
     },
 }
 
@@ -118,4 +96,20 @@ impl From<config::Error> for Error {
 
 impl From<crate::single_instance::Error> for Error {
     fn from(source: crate::single_instance::Error) -> Self { Self::SingleInstance { source } }
+}
+
+impl From<daemon::client::Error> for Error {
+    fn from(source: daemon::client::Error) -> Self { Self::DaemonClient { source } }
+}
+
+impl From<daemon::monitor::Error> for Error {
+    fn from(source: daemon::monitor::Error) -> Self { Self::DaemonMonitor { source } }
+}
+
+impl From<manager::Error> for Error {
+    fn from(source: manager::Error) -> Self { Self::Manager { source } }
+}
+
+impl From<tray::Error> for Error {
+    fn from(source: tray::Error) -> Self { Self::Tray { source } }
 }

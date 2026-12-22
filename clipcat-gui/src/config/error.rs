@@ -31,3 +31,10 @@ pub enum Error {
         source: shellexpand::LookupError<std::env::VarError>,
     },
 }
+
+impl Error {
+    #[must_use]
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::OpenConfig { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
+    }
+}

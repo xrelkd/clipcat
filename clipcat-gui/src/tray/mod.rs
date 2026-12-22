@@ -1,4 +1,5 @@
 mod config;
+pub mod error;
 mod event;
 mod menu;
 
@@ -8,12 +9,17 @@ use ksni::TrayMethods as _;
 use snafu::ResultExt;
 use tokio::sync::mpsc as tokio_mpsc;
 
-pub use self::config::Config;
+pub use self::{
+    config::Config,
+    error::{Error, Result},
+};
 use self::{event::Event, menu::ClipcatTray};
 use crate::{
     cli::ManagerPage,
-    daemon::{self, Client},
-    error::{self, Error},
+    daemon::{
+        self, Client,
+        monitor::{DaemonMonitor, MonitorConfig},
+    },
 };
 
 /// Runs the tray mode event loop.
@@ -21,7 +27,11 @@ use crate::{
 /// # Errors
 ///
 /// Returns an error if the tray cannot be initialized.
-pub async fn run(config: Config) -> Result<(), Error> {
+pub async fn run(config: Config) -> Result<()> {
+    let monitor_config = MonitorConfig::from_tray_config(&config);
+    let mut daemon_monitor = DaemonMonitor::ensure_running(&monitor_config).await?;
+    tracing::info!("clipcatd ownership: {}", daemon_monitor.ownership().as_str());
+
     let (event_tx, mut event_rx) = tokio_mpsc::unbounded_channel::<Event>();
 
     let tray = ClipcatTray {
@@ -31,7 +41,13 @@ pub async fn run(config: Config) -> Result<(), Error> {
         event_tx: event_tx.clone(),
     };
 
-    let handle = tray.spawn().await.context(error::SpawnTraySnafu)?;
+    let handle = match tray.spawn().await.context(error::SpawnTraySnafu) {
+        Ok(handle) => handle,
+        Err(err) => {
+            daemon_monitor.shutdown().await;
+            return Err(err);
+        }
+    };
 
     spawn_shutdown_producer(event_tx.clone());
     spawn_subscription_producer(config.daemon.clone(), event_tx.clone());
@@ -75,6 +91,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
         }
     }
 
+    daemon_monitor.shutdown().await;
     Ok(())
 }
 
@@ -115,7 +132,7 @@ async fn wait_for_shutdown_signal() {
 }
 
 fn spawn_subscription_producer(
-    config: daemon::Config,
+    config: daemon::ClientConfig,
     event_tx: tokio_mpsc::UnboundedSender<Event>,
 ) {
     drop(tokio::spawn(async move {
@@ -140,9 +157,9 @@ fn spawn_subscription_producer(
 }
 
 async fn subscribe_once(
-    config: &daemon::Config,
+    config: &daemon::ClientConfig,
     event_tx: &tokio_mpsc::UnboundedSender<Event>,
-) -> Result<(), Error> {
+) -> Result<()> {
     use clipcat_client::{Client, Clips};
     use futures::StreamExt;
 
@@ -152,12 +169,12 @@ async fn subscribe_once(
         .max_decoding_message_size(config.grpc_max_message_size)
         .build()
         .await
-        .context(error::ConnectDaemonSnafu)?;
+        .context(daemon::client::error::ConnectSnafu)?;
 
     let mut stream = client
         .subscribe(config.preview_length)
         .await
-        .map_err(|err| Error::SubscribeClips { error: err.to_string() })?;
+        .map_err(|err| Error::SubscribeClips { message: err.to_string() })?;
 
     // Resync after (re)connect to avoid missing events around subscription
     // setup.
@@ -166,13 +183,13 @@ async fn subscribe_once(
     }
 
     while let Some(item) = stream.next().await {
-        let event = item.map_err(|err| Error::SubscribeClips { error: err.to_string() })?;
+        let event = item.map_err(|err| Error::SubscribeClips { message: err.to_string() })?;
         if event_tx.send(Event::ClipSubscription(event)).is_err() {
             return Ok(());
         }
     }
 
-    Err(Error::SubscribeClips { error: String::from("subscription stream ended") })
+    Err(Error::SubscribeClips { message: String::from("subscription stream ended") })
 }
 
 async fn update_state(

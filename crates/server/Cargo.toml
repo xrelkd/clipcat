@@ -56,5 +56,5 @@ clipcat-dbus-variant = { workspace = true }
 workspace = true
 
 [dev-dependencies]
-tempfile = "3"
 bytes    = { workspace = true }
+tempfile = { workspace = true }

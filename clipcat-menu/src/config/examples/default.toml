@@ -1,0 +1,86 @@
+# Default configuration for clipcat-menu.
+#
+# This file is embedded in the binary and shown by `clipcat-menu config show`.
+# Most fields can be omitted; omitted fields use their built-in defaults.
+#
+# Environment-dependent defaults (such as the local gRPC socket path derived
+# from your runtime directory) are intentionally not pinned here so this file is
+# portable across machines and users. Uncomment and set them only when you need
+# a fixed value.
+
+# gRPC endpoint of clipcatd.
+# Default: the local Unix socket path for the current user
+# (e.g. "unix:///run/user/<uid>/clipcat/grpc.sock"), with a localhost fallback.
+# Uncomment to pin a fixed endpoint:
+#server_endpoint = "unix:///run/user/<uid>/clipcat/grpc.sock"
+#server_endpoint = "http://127.0.0.1:45045"
+
+# Optional access token for authenticating with clipcatd.
+#access_token = ""
+
+# Optional path to a file containing the access token.
+#access_token_file_path = "/path/to/access-token"
+
+# Finder to use: "rofi", "dmenu", "fzf", "skim", "builtin", "custom",
+# "choose" (macOS), or "fuzzel".
+# Default is platform-dependent (rofi on Linux/BSD, choose on macOS).
+#finder = "rofi"
+
+# Number of characters shown per clip preview line.
+preview_length = 80
+
+# Maximum gRPC message size (bytes) accepted from the server.
+# Default: 8388608 (8 MiB)
+#grpc_max_message_size = 8388608
+
+[log]
+# Write logs to journald.
+emit_journald = true
+
+# Write logs to stdout.
+emit_stdout = false
+
+# Write logs to stderr.
+emit_stderr = false
+
+# Log level: "TRACE", "DEBUG", "INFO", "WARN", or "ERROR".
+level = "INFO"
+
+# Optional log file path. Omit to disable file logging.
+#file_path = "/path/to/clipcat-menu.log"
+
+# Finder-specific settings. Only the selected finder is used.
+# `menu_length` and `line_length` defaults are platform-dependent.
+
+[rofi]
+#line_length = 100
+#menu_length = 30
+menu_prompt        = "Clipcat"
+extra_arguments    = []
+show_source_prefix = false
+
+[dmenu]
+# (Clap arg name is dmenu-line-length/menu-length; config keys are the same.)
+#line_length = 100
+#menu_length = 30
+menu_prompt        = "Clipcat"
+extra_arguments    = []
+show_source_prefix = false
+
+[choose]
+#line_length = 70
+#menu_length = 15
+menu_prompt        = "Clipcat"
+extra_arguments    = []
+show_source_prefix = false
+
+[fuzzel]
+#line_length = 100
+#menu_length = 30
+menu_prompt        = "Clipcat"
+extra_arguments    = []
+show_source_prefix = false
+
+[custom_finder]
+program = "fzf"
+args    = []

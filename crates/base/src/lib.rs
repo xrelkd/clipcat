@@ -83,6 +83,14 @@ pub static PROJECT_CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
     )
 });
 
+/// User state directory for Clipcat.
+pub static PROJECT_STATE_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+    ProjectDirs::from("", PROJECT_NAME, PROJECT_NAME).map_or_else(
+        || std::env::temp_dir().join(PROJECT_NAME).join("state"),
+        |dirs| dirs.state_dir().unwrap_or_else(|| dirs.data_local_dir()).to_path_buf(),
+    )
+});
+
 #[must_use]
 pub fn fallback_project_config_directories() -> Vec<PathBuf> {
     let Some(user_dirs) = directories::UserDirs::new() else {

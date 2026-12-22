@@ -1,16 +1,36 @@
+use std::sync::mpsc as std_mpsc;
+
 use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use clipcat_client::ClipEvent;
 use eframe::egui;
 
 use crate::manager::{
-    app::{EditState, ManagerApp},
+    app::{ClipSortKey, EditState, ManagerApp, PendingSave, SaveJobResult, SortDirection},
     preview::{PreviewContent, PreviewData, PreviewImage},
     save_dialog,
 };
 
 impl ManagerApp {
     pub(super) fn refresh(&mut self) {
-        self.clips = self.client.list_blocking().unwrap_or_default();
+        match self.client.list_blocking() {
+            Ok(mut clips) => {
+                Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
+                self.clips = clips;
+                self.daemon_status.clip_count = Some(self.clips.len());
+                self.daemon_status.last_error = None;
+                if self.daemon_status.daemon_version.is_none()
+                    && let Ok(version) = self.client.get_version_blocking()
+                {
+                    self.daemon_status.daemon_version = Some(version);
+                }
+                self.status.clear();
+            }
+            Err(err) => {
+                let message = err.to_string();
+                self.status = format!("Failed to refresh clips: {message}");
+                self.daemon_status.last_error = Some(message);
+            }
+        }
         if let Some(selected) = self.selected {
             if !self.clips.iter().any(|clip| clip.id == selected) {
                 self.selected = self.clips.first().map(|clip| clip.id);
@@ -18,7 +38,6 @@ impl ManagerApp {
         } else {
             self.selected = self.clips.first().map(|clip| clip.id);
         }
-        self.status.clear();
     }
 
     pub(super) fn promote_selected(&mut self) -> bool {
@@ -59,60 +78,62 @@ impl ManagerApp {
         }
     }
 
+    pub(super) fn poll_pending_save(&mut self) {
+        let Some(pending) = &self.pending_save else {
+            return;
+        };
+
+        match pending.rx.try_recv() {
+            Ok(SaveJobResult::Saved(path)) => {
+                self.status = format!("Saved to {}", path.display());
+                self.pending_save = None;
+            }
+            Ok(SaveJobResult::Cancelled) => {
+                self.status = String::from("Save cancelled");
+                self.pending_save = None;
+            }
+            Ok(SaveJobResult::Unavailable { tried }) => {
+                self.status = if tried.is_empty() {
+                    String::from("No save dialog backend configured")
+                } else {
+                    format!("No save dialog backend available (tried: {})", tried.join(", "))
+                };
+                self.pending_save = None;
+            }
+            Ok(SaveJobResult::Failed(err)) => {
+                self.status = err;
+                self.pending_save = None;
+            }
+            Err(std_mpsc::TryRecvError::Empty) => {}
+            Err(std_mpsc::TryRecvError::Disconnected) => {
+                self.status = String::from("Save task ended unexpectedly");
+                self.pending_save = None;
+            }
+        }
+    }
+
     pub(super) fn save_selected(&mut self) {
+        if self.pending_save.is_some() {
+            self.status = String::from("Save dialog is already open");
+            return;
+        }
+
         let Some(id) = self.selected else {
             self.status = String::from("No clip selected");
             return;
         };
 
-        let entry = match self.client.get_blocking(id).map_err(|err| err.to_string()) {
-            Ok(entry) => entry,
-            Err(err) => {
-                self.status = format!("Failed to load clip for save: {err}");
-                return;
-            }
-        };
+        let client = self.client.clone();
+        let backends = self.save_dialog_backends.clone();
+        let runtime_handle = self.runtime_handle.clone();
+        let (tx, rx) = std_mpsc::channel();
+        self.pending_save = Some(PendingSave { rx });
+        self.status = String::from("Opening save dialog...");
 
-        let (default_name, bytes): (String, Vec<u8>) = match entry.content() {
-            ClipboardContent::Plaintext(text) => {
-                (format!("clip-{id}.txt"), text.as_bytes().to_vec())
-            }
-            ClipboardContent::Image { mime, .. } => match entry.encoded() {
-                Ok(data) => {
-                    let ext = match mime.subtype().as_str() {
-                        "jpeg" => "jpg",
-                        ext => ext,
-                    };
-                    (format!("clip-{id}.{ext}"), data)
-                }
-                Err(err) => {
-                    self.status = format!("Failed to encode image for save: {err}");
-                    return;
-                }
-            },
-        };
-
-        match save_dialog::pick_save_path(&default_name, &self.save_dialog_backends) {
-            save_dialog::SavePathSelection::Selected(path) => match std::fs::write(&path, bytes) {
-                Ok(()) => {
-                    self.status = format!("Saved to {}", path.display());
-                }
-                Err(err) => {
-                    self.status = format!("Failed to save file: {err}");
-                }
-            },
-            save_dialog::SavePathSelection::Cancelled => {
-                self.status = String::from("Save cancelled");
-            }
-            save_dialog::SavePathSelection::Unavailable { tried } => {
-                if tried.is_empty() {
-                    self.status = String::from("No save dialog backend configured");
-                } else {
-                    self.status =
-                        format!("No save dialog backend available (tried: {})", tried.join(", "));
-                }
-            }
-        }
+        drop(std::thread::spawn(move || {
+            let result = run_save_job(&client, id, &backends, &runtime_handle);
+            drop(tx.send(result));
+        }));
     }
 
     pub(super) fn refresh_daemon_status(&mut self) {
@@ -301,9 +322,13 @@ impl ManagerApp {
 
     pub(super) fn filtered_clips(&self) -> Vec<ClipEntryMetadata> {
         let filter = self.filter.to_lowercase();
-        self.clips
+        let mut clips: Vec<ClipEntryMetadata> = self
+            .clips
             .iter()
             .filter(|clip| {
+                if !self.type_filter.matches(clip) {
+                    return false;
+                }
                 if filter.is_empty() {
                     return true;
                 }
@@ -312,7 +337,47 @@ impl ManagerApp {
                     || clip.mime.to_string().to_lowercase().contains(&filter)
             })
             .cloned()
-            .collect()
+            .collect();
+        self.sort_clips(&mut clips);
+        clips
+    }
+
+    pub(super) fn sort_clips(&self, clips: &mut [ClipEntryMetadata]) {
+        Self::sort_clips_with(clips, self.sort_key, self.sort_direction);
+    }
+
+    pub(super) fn sort_clips_with(
+        clips: &mut [ClipEntryMetadata],
+        sort_key: ClipSortKey,
+        sort_direction: SortDirection,
+    ) {
+        let compare = |a: &ClipEntryMetadata, b: &ClipEntryMetadata| {
+            let ordering = match sort_key {
+                ClipSortKey::Timestamp => a.timestamp.cmp(&b.timestamp),
+                ClipSortKey::Type => a
+                    .mime
+                    .essence_str()
+                    .to_lowercase()
+                    .cmp(&b.mime.essence_str().to_lowercase())
+                    .then_with(|| {
+                        a.preview.trim().to_lowercase().cmp(&b.preview.trim().to_lowercase())
+                    })
+                    .then_with(|| a.timestamp.cmp(&b.timestamp)),
+
+                ClipSortKey::Content => a
+                    .preview
+                    .trim()
+                    .to_lowercase()
+                    .cmp(&b.preview.trim().to_lowercase())
+                    .then_with(|| a.mime.essence_str().cmp(b.mime.essence_str()))
+                    .then_with(|| a.timestamp.cmp(&b.timestamp)),
+            };
+            match sort_direction {
+                SortDirection::Ascending => ordering,
+                SortDirection::Descending => ordering.reverse(),
+            }
+        };
+        clips.sort_by(compare);
     }
 
     pub(super) fn move_selection(&mut self, clips: &[ClipEntryMetadata], delta: isize) {
@@ -398,7 +463,9 @@ impl ManagerApp {
         }
 
         if changed {
-            self.clips.sort_by_key(|clip| std::cmp::Reverse(clip.timestamp));
+            let mut clips = std::mem::take(&mut self.clips);
+            Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
+            self.clips = clips;
             if let Some(selected) = self.selected {
                 if !self.clips.iter().any(|clip| clip.id == selected) {
                     self.selected = self.clips.first().map(|clip| clip.id);
@@ -443,6 +510,45 @@ impl ManagerApp {
                 egui::UserAttentionType::Informational,
             ));
             ctx.request_repaint();
+        }
+    }
+}
+
+fn run_save_job(
+    client: &crate::daemon::Client,
+    id: u64,
+    backends: &[crate::config::SaveDialogBackend],
+    runtime_handle: &tokio::runtime::Handle,
+) -> SaveJobResult {
+    let entry = match client.get_blocking(id) {
+        Ok(entry) => entry,
+        Err(err) => return SaveJobResult::Failed(format!("Failed to load clip for save: {err}")),
+    };
+
+    let (default_name, bytes): (String, Vec<u8>) = match entry.content() {
+        ClipboardContent::Plaintext(text) => (format!("clip-{id}.txt"), text.as_bytes().to_vec()),
+        ClipboardContent::Image { mime, .. } => match entry.encoded() {
+            Ok(data) => {
+                let ext = match mime.subtype().as_str() {
+                    "jpeg" => "jpg",
+                    ext => ext,
+                };
+                (format!("clip-{id}.{ext}"), data)
+            }
+            Err(err) => {
+                return SaveJobResult::Failed(format!("Failed to encode image for save: {err}"));
+            }
+        },
+    };
+
+    match save_dialog::pick_save_path(&default_name, backends, runtime_handle) {
+        save_dialog::SavePathSelection::Selected(path) => match std::fs::write(&path, bytes) {
+            Ok(()) => SaveJobResult::Saved(path),
+            Err(err) => SaveJobResult::Failed(format!("Failed to save file: {err}")),
+        },
+        save_dialog::SavePathSelection::Cancelled => SaveJobResult::Cancelled,
+        save_dialog::SavePathSelection::Unavailable { tried } => {
+            SaveJobResult::Unavailable { tried }
         }
     }
 }

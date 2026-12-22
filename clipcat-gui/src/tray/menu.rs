@@ -69,6 +69,8 @@ impl ksni::Tray for ClipcatTray {
         items.push(MenuItem::Separator);
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("Open Clip Manager"),
+            icon_name: String::from("clipcat"),
+            icon_data: EMBEDDED_TRAY_ICON_PNG.to_vec(),
             activate: Box::new(|tray: &mut Self| {
                 drop(
                     tray.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::Clips }),
@@ -78,6 +80,7 @@ impl ksni::Tray for ClipcatTray {
         }));
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("System Status..."),
+            icon_name: String::from("dialog-information"),
             activate: Box::new(|tray: &mut Self| {
                 drop(
                     tray.event_tx
@@ -88,6 +91,7 @@ impl ksni::Tray for ClipcatTray {
         }));
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("About..."),
+            icon_name: String::from("help-about"),
             activate: Box::new(|tray: &mut Self| {
                 drop(
                     tray.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::About }),
@@ -98,6 +102,7 @@ impl ksni::Tray for ClipcatTray {
         items.push(MenuItem::Separator);
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("Quit"),
+            icon_name: String::from("application-exit"),
             activate: Box::new(|tray: &mut Self| {
                 drop(tray.event_tx.send(Event::Quit));
             }),

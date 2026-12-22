@@ -11,6 +11,7 @@ clipcat/
 ├── clipcatctl/           # CLI client tool
 ├── clipcat-menu/         # Menu client (with finders)
 ├── clipcat-notify/       # Clipboard monitoring tool
+├── clipcat-gui/          # GUI client (Linux-only)
 ├── crates/
 │   ├── base/             # Common types and utilities
 │   ├── cli/              # CLI utilities

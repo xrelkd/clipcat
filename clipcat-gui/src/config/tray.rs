@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Tray mode settings.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct TrayConfig {
     /// Maximum number of recent clips shown in the tray menu.
