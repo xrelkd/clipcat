@@ -21,10 +21,11 @@ impl ManagerApp {
 
         let panel = egui::CentralPanel::default().show(ui, |ui| {
             let _layout = ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                self.render_status_bar(ui);
                 self.render_actions(&ctx, ui);
 
                 let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    self.render_header(ui, filtered.len());
+                    self.render_header(ui);
                     self.render_tabs(ui);
                     self.render_toolbar(ui);
 

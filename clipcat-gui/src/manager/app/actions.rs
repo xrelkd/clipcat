@@ -10,9 +10,25 @@ use crate::manager::{
 
 impl ManagerApp {
     pub(super) fn refresh(&mut self) {
-        let mut clips = self.client.list_blocking().unwrap_or_default();
-        Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
-        self.clips = clips;
+        match self.client.list_blocking() {
+            Ok(mut clips) => {
+                Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
+                self.clips = clips;
+                self.daemon_status.clip_count = Some(self.clips.len());
+                self.daemon_status.last_error = None;
+                if self.daemon_status.daemon_version.is_none()
+                    && let Ok(version) = self.client.get_version_blocking()
+                {
+                    self.daemon_status.daemon_version = Some(version);
+                }
+                self.status.clear();
+            }
+            Err(err) => {
+                let message = err.to_string();
+                self.status = format!("Failed to refresh clips: {message}");
+                self.daemon_status.last_error = Some(message);
+            }
+        }
         if let Some(selected) = self.selected {
             if !self.clips.iter().any(|clip| clip.id == selected) {
                 self.selected = self.clips.first().map(|clip| clip.id);
@@ -20,7 +36,6 @@ impl ManagerApp {
         } else {
             self.selected = self.clips.first().map(|clip| clip.id);
         }
-        self.status.clear();
     }
 
     pub(super) fn promote_selected(&mut self) -> bool {
@@ -94,27 +109,20 @@ impl ManagerApp {
             },
         };
 
-        match save_dialog::pick_save_path(&default_name, &self.save_dialog_backends) {
+        self.status = match save_dialog::pick_save_path(&default_name, &self.save_dialog_backends) {
             save_dialog::SavePathSelection::Selected(path) => match std::fs::write(&path, bytes) {
-                Ok(()) => {
-                    self.status = format!("Saved to {}", path.display());
-                }
-                Err(err) => {
-                    self.status = format!("Failed to save file: {err}");
-                }
+                Ok(()) => format!("Saved to {}", path.display()),
+                Err(err) => format!("Failed to save file: {err}"),
             },
-            save_dialog::SavePathSelection::Cancelled => {
-                self.status = String::from("Save cancelled");
-            }
+            save_dialog::SavePathSelection::Cancelled => String::from("Save cancelled"),
             save_dialog::SavePathSelection::Unavailable { tried } => {
                 if tried.is_empty() {
-                    self.status = String::from("No save dialog backend configured");
+                    String::from("No save dialog backend configured")
                 } else {
-                    self.status =
-                        format!("No save dialog backend available (tried: {})", tried.join(", "));
+                    format!("No save dialog backend available (tried: {})", tried.join(", "))
                 }
             }
-        }
+        };
     }
 
     pub(super) fn refresh_daemon_status(&mut self) {
