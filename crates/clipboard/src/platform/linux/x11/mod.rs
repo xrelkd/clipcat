@@ -117,12 +117,33 @@ pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardCo
         let bytes = read_selection(&conn, window, &atoms, kind, atoms.png)?;
         drop(conn.destroy_window(window));
         drop(conn.flush());
-        return Ok(ClipboardContent::Image { width: 0, height: 0, bytes: Bytes::from(bytes) });
+        return Ok(ClipboardContent::Image {
+            width: 0,
+            height: 0,
+            bytes: Bytes::from(bytes),
+            mime: mime::IMAGE_PNG,
+        });
     }
 
     drop(conn.destroy_window(window));
     drop(conn.flush());
     Err(Error::UnsupportedContent)
+}
+
+fn image_png_bytes(bytes: &Bytes, mime: &mime::Mime) -> Vec<u8> {
+    if *mime == mime::IMAGE_PNG {
+        return bytes.to_vec();
+    }
+    // Best effort: convert to PNG for X11 image/png target.
+    image::load_from_memory(bytes)
+        .ok()
+        .and_then(|img| {
+            let mut png = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .ok()
+                .map(|()| png)
+        })
+        .unwrap_or_else(|| bytes.to_vec())
 }
 
 /// Stores clipboard content in the X11 backend.
@@ -162,7 +183,9 @@ pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error
                 (atoms.text, bytes),
             ])
         }
-        ClipboardContent::Image { bytes, .. } => HashMap::from([(atoms.png, bytes.to_vec())]),
+        ClipboardContent::Image { bytes, mime, .. } => {
+            HashMap::from([(atoms.png, image_png_bytes(&bytes, &mime))])
+        }
     };
 
     // Serve selection requests in a background thread so store() can return.

@@ -29,7 +29,7 @@ pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardCo
         }
         Some(mime) if mime.type_() == mime::IMAGE => {
             let (width, height, bytes) = read_image(kind)?;
-            Ok(ClipboardContent::Image { width, height, bytes })
+            Ok(ClipboardContent::Image { width, height, bytes, mime: mime::IMAGE_PNG })
         }
         Some(_) => Err(Error::Read { source: PasteError::NoMimeType }),
     }
@@ -57,9 +57,9 @@ pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error
         ClipboardContent::Plaintext(text) => {
             opts.copy(Source::Bytes(text.into_bytes().into()), MimeType::Text)
         }
-        ClipboardContent::Image { bytes, .. } => opts.copy_multi(vec![MimeSource {
+        ClipboardContent::Image { bytes, mime, .. } => opts.copy_multi(vec![MimeSource {
             source: Source::Bytes(bytes.to_vec().into_boxed_slice()),
-            mime_type: MimeType::Specific("image/png".to_owned()),
+            mime_type: MimeType::Specific(mime.essence_str().to_owned()),
         }]),
     };
     result.map_err(|source| Error::Write { source })

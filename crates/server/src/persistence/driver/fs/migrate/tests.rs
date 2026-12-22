@@ -97,10 +97,12 @@ async fn migrate_v2_to_v3_preserves_image_digest_reference() {
     let temp_dir = tempfile::tempdir().unwrap();
     let dir = temp_dir.path();
 
+    let png = clipcat_base::encode_raw_rgba_as_png(1, 1, &[255_u8, 0, 0, 255]).expect("encode png");
     let image = clipcat_base::ClipboardContent::Image {
         width: 1,
         height: 1,
-        bytes: bytes::Bytes::from_static(&[255_u8, 0, 0, 255]),
+        bytes: bytes::Bytes::from(png),
+        mime: mime::IMAGE_PNG,
     };
     let clip = ClipEntry::from_clipboard_content(
         image,
@@ -152,10 +154,12 @@ async fn migrate_v1_to_v3_preserves_image_digest_reference() {
     let temp_dir = tempfile::tempdir().unwrap();
     let dir = temp_dir.path();
 
+    let png = clipcat_base::encode_raw_rgba_as_png(1, 1, &[255_u8, 0, 0, 255]).expect("encode png");
     let image = clipcat_base::ClipboardContent::Image {
         width: 1,
         height: 1,
-        bytes: bytes::Bytes::from_static(&[255_u8, 0, 0, 255]),
+        bytes: bytes::Bytes::from(png),
+        mime: mime::IMAGE_PNG,
     };
     let clip = ClipEntry::from_clipboard_content(
         image,
