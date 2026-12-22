@@ -59,3 +59,50 @@ fn embedded_default_config_is_deserializable() {
 
     drop(toml::to_string_pretty(&config).expect("parsed default config should serialize"));
 }
+
+#[test]
+fn test_validate_embedded_default_config_has_no_errors_or_endpoint_warnings() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-gui.toml");
+    std::fs::write(&path, DEFAULT_CONFIG_TOML).unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        !report.lines().iter().any(|l| l.contains("endpoint")),
+        "unexpected endpoint warning: {:?}",
+        report.lines()
+    );
+}
+
+#[test]
+fn test_validate_accepts_known_gui_keys() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-gui.toml");
+    std::fs::write(
+        &path,
+        br"
+[daemon]
+preview_length = 80
+
+[tray]
+menu_length = 20
+",
+    )
+    .unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        !report.lines().iter().any(|l| l.contains("unknown key")),
+        "unexpected unknown-key warning: {:?}",
+        report.lines()
+    );
+}
+
+#[test]
+fn test_validate_reports_unknown_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-gui.toml");
+    std::fs::write(&path, b"[daemon]\nendpoint1 = \"unix:///tmp/x.sock\"\n").unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(report.lines().iter().any(|l| l.contains("unknown key daemon.endpoint1")));
+}
