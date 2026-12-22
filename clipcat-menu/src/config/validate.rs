@@ -54,11 +54,16 @@ pub fn validate_file<P: AsRef<Path>>(path: P) -> Result<ValidationReport, Error>
             Err(err) => report.push_error(format!("log.file_path: {err}")),
         }
     }
-    if config.server_endpoint.scheme().is_none() {
-        report.push_warning("server_endpoint has no URI scheme; expected http:// or https://");
-    }
-    if config.server_endpoint.host().is_none() {
-        report.push_warning("server_endpoint has no host");
+    let endpoint = &config.server_endpoint;
+    let is_unix = endpoint.scheme_str() == Some("unix");
+    let has_http_scheme_and_host = endpoint.scheme().is_some() && endpoint.host().is_some();
+    let has_path_only =
+        endpoint.scheme().is_none() && endpoint.host().is_none() && !endpoint.path().is_empty();
+    if !is_unix && !has_http_scheme_and_host && !has_path_only {
+        report.push_warning(
+            "server_endpoint may be invalid; expected http://<host>:<port>, unix://<path>, or a \
+             local socket path",
+        );
     }
     if matches!(config.finder, FinderType::Custom) {
         match &config.custom_finder {
