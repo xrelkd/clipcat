@@ -167,8 +167,9 @@ impl Cli {
             }
 
             let _instance = SingleInstance::try_acquire("manager")?;
-            let config_file_path = config_file.unwrap_or_else(Config::search_config_file_path);
-            let config = load_config(Some(config_file_path.clone()), log_level)?;
+            let config_file_path =
+                config_file.clone().unwrap_or_else(Config::search_config_file_path);
+            let config = load_config(config_file, log_level)?;
             config.log.registry();
             let runtime =
                 tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
