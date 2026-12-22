@@ -99,14 +99,24 @@ pub fn list_mime_types(kind: ClipboardKind) -> Result<Vec<String>, Error> {
     }
 }
 
+fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut message = err.to_string();
+    let mut source = err.source();
+    while let Some(current) = source {
+        message.push_str(": ");
+        message.push_str(&current.to_string());
+        source = current.source();
+    }
+    message
+}
+
 fn clipboard_type(kind: ClipboardKind) -> Result<ClipboardType, Error> {
     match kind {
         ClipboardKind::Clipboard => Ok(ClipboardType::Regular),
         ClipboardKind::Primary => match wl_clipboard_rs::utils::is_primary_selection_supported() {
             Ok(true) => Ok(ClipboardType::Primary),
-            Ok(false) | Err(_) => {
-                Err(Error::ClipboardKindNotSupported { kind: ClipboardKind::Primary })
-            }
+            Ok(false) => Err(Error::ClipboardKindNotSupported { kind: ClipboardKind::Primary }),
+            Err(err) => Err(Error::PrimarySelectionSupport { message: format_error_chain(&err) }),
         },
         ClipboardKind::Secondary => Err(Error::ClipboardKindNotSupported { kind }),
     }

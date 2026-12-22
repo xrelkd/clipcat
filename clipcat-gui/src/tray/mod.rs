@@ -4,12 +4,14 @@ mod menu;
 
 use std::time::Duration;
 
+use ksni::TrayMethods as _;
 use snafu::ResultExt;
 use tokio::sync::mpsc as tokio_mpsc;
 
 pub use self::config::Config;
 use self::{event::Event, menu::ClipcatTray};
 use crate::{
+    cli::ManagerPage,
     daemon::{self, Client},
     error::{self, Error},
 };
@@ -20,11 +22,6 @@ use crate::{
 ///
 /// Returns an error if the tray cannot be initialized.
 pub async fn run(config: Config) -> Result<(), Error> {
-    run_backend(config).await;
-    Ok(())
-}
-
-async fn run_backend(config: Config) {
     let (event_tx, mut event_rx) = tokio_mpsc::unbounded_channel::<Event>();
 
     let tray = ClipcatTray {
@@ -34,9 +31,7 @@ async fn run_backend(config: Config) {
         event_tx: event_tx.clone(),
     };
 
-    let service = ksni::TrayService::new(tray);
-    let handle = service.handle();
-    service.spawn();
+    let handle = tray.spawn().await.context(error::SpawnTraySnafu)?;
 
     spawn_shutdown_producer(event_tx.clone());
     spawn_subscription_producer(config.daemon.clone(), event_tx.clone());
@@ -47,13 +42,13 @@ async fn run_backend(config: Config) {
     while let Some(event) = event_rx.recv().await {
         match event {
             Event::Refresh | Event::SubscriptionDisconnected => match client.list().await {
-                Ok(clips) => update_state(&handle, clips),
+                Ok(clips) => update_state(&handle, clips).await,
                 Err(err) => {
                     tracing::warn!("Failed to fetch clips: {err}");
                 }
             },
             Event::ClipSubscription(clip_event) => {
-                apply_clip_event(&handle, clip_event);
+                apply_clip_event(&handle, clip_event).await;
             }
             Event::PromoteClip { id } => match client.promote(id).await {
                 Ok(()) => {
@@ -69,16 +64,18 @@ async fn run_backend(config: Config) {
             }
             Event::Quit => {
                 tracing::info!("Quit requested from tray menu");
-                handle.shutdown();
+                handle.shutdown().await;
                 break;
             }
             Event::Shutdown => {
                 tracing::info!("Shutdown signal received, exiting tray");
-                handle.shutdown();
+                handle.shutdown().await;
                 break;
             }
         }
     }
+
+    Ok(())
 }
 
 fn spawn_shutdown_producer(event_tx: tokio_mpsc::UnboundedSender<Event>) {
@@ -178,51 +175,52 @@ async fn subscribe_once(
     Err(Error::SubscribeClips { error: String::from("subscription stream ended") })
 }
 
-fn update_state(handle: &ksni::Handle<ClipcatTray>, clips: Vec<clipcat_base::ClipEntryMetadata>) {
-    handle.update(|tray: &mut ClipcatTray| {
-        tray.clips = clips;
-    });
+async fn update_state(
+    handle: &ksni::Handle<ClipcatTray>,
+    clips: Vec<clipcat_base::ClipEntryMetadata>,
+) {
+    let _ = handle
+        .update(|tray: &mut ClipcatTray| {
+            tray.clips = clips;
+        })
+        .await;
 }
 
-fn apply_clip_event(handle: &ksni::Handle<ClipcatTray>, event: clipcat_client::ClipEvent) {
-    handle.update(|tray: &mut ClipcatTray| match event {
-        clipcat_client::ClipEvent::Inserted { metadata } => {
-            tray.clips.retain(|clip| clip.id != metadata.id);
-            tray.clips.insert(0, metadata);
-        }
-        clipcat_client::ClipEvent::Removed { id } => {
-            tray.clips.retain(|clip| clip.id != id);
-        }
-        clipcat_client::ClipEvent::BatchRemoved { ids } => {
-            tray.clips.retain(|clip| !ids.contains(&clip.id));
-        }
-        clipcat_client::ClipEvent::Cleared => {
-            tray.clips.clear();
-        }
-        clipcat_client::ClipEvent::Marked { .. } => {}
-        clipcat_client::ClipEvent::Replaced { old_id, new_metadata } => {
-            tray.clips.retain(|clip| clip.id != old_id && clip.id != new_metadata.id);
-            tray.clips.insert(0, new_metadata);
-        }
-    });
+async fn apply_clip_event(handle: &ksni::Handle<ClipcatTray>, event: clipcat_client::ClipEvent) {
+    let _ = handle
+        .update(|tray: &mut ClipcatTray| match event {
+            clipcat_client::ClipEvent::Inserted { metadata } => {
+                tray.clips.retain(|clip| clip.id != metadata.id);
+                tray.clips.insert(0, metadata);
+            }
+            clipcat_client::ClipEvent::Removed { id } => {
+                tray.clips.retain(|clip| clip.id != id);
+            }
+            clipcat_client::ClipEvent::BatchRemoved { ids } => {
+                tray.clips.retain(|clip| !ids.contains(&clip.id));
+            }
+            clipcat_client::ClipEvent::Cleared => {
+                tray.clips.clear();
+            }
+            clipcat_client::ClipEvent::Marked { .. } => {}
+            clipcat_client::ClipEvent::Replaced { old_id, new_metadata } => {
+                tray.clips.retain(|clip| clip.id != old_id && clip.id != new_metadata.id);
+                tray.clips.insert(0, new_metadata);
+            }
+        })
+        .await;
 }
 
-fn spawn_manager_process(page: crate::cli::ManagerPage) {
+fn spawn_manager_process(page: ManagerPage) {
     let Ok(exe) = std::env::current_exe() else {
         tracing::warn!("Failed to resolve current executable for manager");
         return;
     };
 
-    let page = match page {
-        crate::cli::ManagerPage::Clips => "clips",
-        crate::cli::ManagerPage::Status => "status",
-        crate::cli::ManagerPage::About => "about",
-    };
-
     match tokio::process::Command::new(exe)
         .arg(crate::cli::MANAGER_SUBCOMMAND)
         .arg("--page")
-        .arg(page)
+        .arg(page.as_str())
         .spawn()
     {
         Ok(mut child) => {

@@ -280,6 +280,14 @@ fn create_grpc_local_socket_server_future(
             };
 
             let interceptor = grpc::Interceptor::new(grpc_access_token);
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            let shutdown_signal = {
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    signal.await;
+                    shutdown_token.cancel();
+                }
+            };
             let result = tonic::transport::Server::builder()
                 .add_service(SystemServer::with_interceptor(
                     grpc::SystemService::new(),
@@ -290,10 +298,10 @@ fn create_grpc_local_socket_server_future(
                     interceptor.clone(),
                 ))
                 .add_service(ClipsServer::with_interceptor(
-                    grpc::ClipsService::new(coordinator),
+                    grpc::ClipsService::new(coordinator, shutdown_token),
                     interceptor,
                 ))
-                .serve_with_incoming_shutdown(uds_stream, signal)
+                .serve_with_incoming_shutdown(uds_stream, shutdown_signal)
                 .await
                 .context(error::StartTonicServerSnafu);
 
@@ -348,7 +356,15 @@ fn create_desktop_notification_worker_future(
     move |signal| {
         async move {
             tracing::info!("Desktop notification worker is started");
-            let _result = worker.serve(signal).await;
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            drop(tokio::spawn({
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    signal.await;
+                    shutdown_token.cancel();
+                }
+            }));
+            let _result = worker.serve(shutdown_token).await;
             tracing::info!("Desktop notification worker is shut down gracefully");
             ExitStatus::Success
         }
@@ -362,8 +378,16 @@ fn create_clipboard_watcher_worker_future(
     move |signal| {
         async move {
             tracing::info!("Clipboard Watcher worker is started");
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            drop(tokio::spawn({
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    signal.await;
+                    shutdown_token.cancel();
+                }
+            }));
             let result =
-                worker.serve(signal).await.context(error::ServeClipboardWatcherWorkerSnafu);
+                worker.serve(shutdown_token).await.context(error::ServeClipboardWatcherWorkerSnafu);
             match result {
                 Ok(()) => {
                     tracing::info!("Clipboard Watcher worker is shut down gracefully");
@@ -387,6 +411,14 @@ fn create_grpc_http_server_future(
             tracing::info!("Listen Clipcat gRPC endpoint on {listen_address}");
 
             let interceptor = grpc::Interceptor::new(grpc_access_token);
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            let shutdown_signal = {
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    signal.await;
+                    shutdown_token.cancel();
+                }
+            };
             let result = tonic::transport::Server::builder()
                 .add_service(SystemServer::with_interceptor(
                     grpc::SystemService::new(),
@@ -397,10 +429,10 @@ fn create_grpc_http_server_future(
                     interceptor.clone(),
                 ))
                 .add_service(ClipsServer::with_interceptor(
-                    grpc::ClipsService::new(coordinator),
+                    grpc::ClipsService::new(coordinator, shutdown_token),
                     interceptor,
                 ))
-                .serve_with_shutdown(listen_address, signal)
+                .serve_with_shutdown(listen_address, shutdown_signal)
                 .await
                 .context(error::StartTonicServerSnafu);
 
@@ -424,12 +456,20 @@ fn create_clipboard_worker_future(
 ) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     move |shutdown_signal| {
         async move {
+            let shutdown_token = tokio_util::sync::CancellationToken::new();
+            drop(tokio::spawn({
+                let shutdown_token = shutdown_token.clone();
+                async move {
+                    shutdown_signal.await;
+                    shutdown_token.cancel();
+                }
+            }));
             match serve_worker(
                 coordinator,
                 synchronize_selection_with_clipboard,
                 snippet_event_receiver,
                 handle,
-                shutdown_signal,
+                shutdown_token,
             )
             .await
             {
@@ -473,10 +513,10 @@ async fn serve_worker(
     synchronize_selection_with_clipboard: bool,
     snippet_event_receiver: SnippetWatcherEventReceiver,
     handle: Handle<Error>,
-    shutdown_signal: Shutdown,
+    shutdown_token: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
     coordinator
-        .run(synchronize_selection_with_clipboard, snippet_event_receiver, handle, shutdown_signal)
+        .run(synchronize_selection_with_clipboard, snippet_event_receiver, handle, shutdown_token)
         .await
 }
 

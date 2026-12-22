@@ -15,17 +15,16 @@ use clipcat_base::{ClipFilter, utils::RetryInterval};
 use snafu::ResultExt;
 use x11rb::protocol::Event as X11Event;
 
-use self::context::Context;
 pub use self::error::Error;
+use self::{context::Context, error::InitializeMioPollSnafu};
 use crate::{
     ClipboardKind, ClipboardSubscribe, ListenerKind,
-    listener::x11::error::InitializeMioPollSnafu,
+    listener::common,
     pubsub::{self, Subscriber},
     traits::EventObserver,
 };
 
 const CONTEXT_TOKEN: mio::Token = mio::Token(0);
-const MAX_RETRY_COUNT: usize = 10 * 24 * 60 * 60;
 
 /// A clipboard listener backed by X11/XFixes selection notifications.
 #[derive(Debug)]
@@ -94,10 +93,7 @@ fn build_thread(
     clip_filter: Arc<ClipFilter>,
     event_observers: Vec<Arc<dyn EventObserver>>,
 ) -> thread::JoinHandle<Result<(), Error>> {
-    let retry_interval = RetryInterval::new(MAX_RETRY_COUNT, Duration::from_secs(3))
-        .add_phase(10, Duration::from_millis(100))
-        .add_phase(50, Duration::from_millis(500))
-        .add_phase(100, Duration::from_millis(2500));
+    let retry_interval = common::default_retry_interval();
 
     thread::Builder::new()
         .name(format!("{kind}-listener", kind = context.clipboard_kind()))
@@ -142,7 +138,7 @@ fn build_thread(
                                         continue;
                                     }
 
-                                    if let Some(mime) = extract_mime(&mut formats) {
+                                    if let Some(mime) = common::select_mime(&mut formats) {
                                         notifier.notify_all(mime);
                                     }
                                 }
@@ -235,40 +231,4 @@ fn try_reconnect(
         kind = context.clipboard_kind()
     );
     Err(Error::RetryLimitReached { value: max_retry_count })
-}
-
-#[inline]
-fn extract_mime(formats: &mut Vec<String>) -> Option<mime::Mime> {
-    // sort available formats by type, some applications provide
-    // image in `text/html` format, we prefer to use `image`
-    formats.sort_unstable_by_key(|format| -> u8 {
-        if format.starts_with("image/png") {
-            1
-        } else if format.starts_with("image") {
-            2
-        } else if format == "text/uri-list" {
-            3
-        } else if format.starts_with("text") {
-            4
-        } else if format == "UTF8_STRING" {
-            5
-        } else {
-            u8::MAX
-        }
-    });
-
-    for format in formats.iter() {
-        if format == "UTF8_STRING" {
-            return Some(mime::TEXT_PLAIN_UTF_8);
-        }
-        if let Ok(mime) = format.parse() {
-            return Some(mime);
-        }
-    }
-
-    if !formats.is_empty() {
-        tracing::warn!("Unable to extract MIME type from {formats:?}");
-    }
-
-    None
 }

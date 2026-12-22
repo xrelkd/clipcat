@@ -1,5 +1,5 @@
 [workspace.package]
-version      = "0.29.0"
+version      = "0.29.1"
 authors      = ["xrelkd <46590321+xrelkd@users.noreply.github.com>"]
 repository   = "https://github.com/xrelkd/clipcat"
 readme       = "README.md"
@@ -58,6 +58,7 @@ tokio = { version = "1", features = [
   "process",
 ] }
 tokio-stream = { version = "0.1", features = ["net", "sync"] }
+tokio-util = "0.7"
 
 arboard = { version = "3", default-features = false, features = [
   "image-data",
@@ -97,8 +98,8 @@ egui_system_font_provider = "0.38"
 http = "1"
 humansize = "2"
 image = "0.25"
-ksni = "0.2"
-rfd = { version = "0.15", default-features = false, features = [
+ksni = "0.3"
+rfd = { version = "0.16", default-features = false, features = [
   "tokio",
   "xdg-portal",
 ] }
