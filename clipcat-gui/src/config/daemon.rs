@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 
 /// Whether `clipcat-gui` should auto-start `clipcatd`.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum DaemonAutostart {
     /// Never start `clipcatd` automatically.
@@ -12,6 +12,7 @@ pub enum DaemonAutostart {
 
     /// Start `clipcatd` when no daemon is reachable.
     #[default]
+    #[value(name = "if-needed", alias = "if_needed")]
     IfNeeded,
 }
 

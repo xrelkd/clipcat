@@ -55,9 +55,9 @@ enum Commands {
     Tray {
         #[arg(
             long = "autostart-daemon",
+            value_enum,
             value_name = "MODE",
-            value_parser = parse_daemon_autostart,
-            help = "Auto-start clipcatd when no daemon is reachable (overrides config): if_needed, never"
+            help = "Auto-start clipcatd when no daemon is reachable (overrides config)"
         )]
         autostart_daemon: Option<DaemonAutostart>,
     },
@@ -296,8 +296,6 @@ fn load_config(
 
     Ok(config)
 }
-
-fn parse_daemon_autostart(s: &str) -> Result<DaemonAutostart, String> { s.parse() }
 
 fn run_tray_mode(
     config: &Config,
