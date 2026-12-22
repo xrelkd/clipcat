@@ -4,6 +4,7 @@ mod error;
 mod grpc;
 mod metrics;
 mod snippet;
+mod validate;
 mod watcher;
 
 #[cfg(test)]
@@ -276,6 +277,8 @@ impl From<Config> for clipcat_server::Config {
         }
     }
 }
+
+pub use self::validate::validate_file;
 
 fn expand_path<P>(path: P) -> Result<PathBuf, Error>
 where

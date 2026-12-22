@@ -68,3 +68,27 @@ fn test_embedded_default_config_is_deserializable() {
 
     drop(toml::to_string_pretty(&config).expect("parsed default config should serialize"));
 }
+
+#[test]
+fn test_validate_embedded_default_config_has_no_errors() {
+    let dir = std::env::temp_dir().join("clipcatd-validate-default");
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("clipcatd.toml");
+    std::fs::write(&path, DEFAULT_CONFIG_TOML).unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn test_validate_reports_unknown_key() {
+    let dir = std::env::temp_dir().join("clipcatd-validate-unknown");
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("clipcatd.toml");
+    std::fs::write(&path, b"max_hisotry = 10\n").unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(report.lines().iter().any(|l| l.contains("unknown top-level key")));
+    drop(std::fs::remove_dir_all(&dir));
+}

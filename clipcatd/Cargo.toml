@@ -28,6 +28,7 @@ directories   = { workspace = true }
 exitcode      = { workspace = true }
 libc          = { workspace = true }
 mime          = { workspace = true }
+regex         = { workspace = true }
 shadow-rs     = { workspace = true }
 shellexpand   = { workspace = true }
 simdutf8      = { workspace = true }

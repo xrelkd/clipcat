@@ -17,6 +17,9 @@ pub enum Error {
     #[snafu(display("Configuration file {} already exists (use --force to overwrite)", filename.display()))]
     ConfigFileExists { filename: std::path::PathBuf },
 
+    #[snafu(display("Configuration file {} has {errors} validation error(s)", filename.display()))]
+    ConfigValidation { filename: std::path::PathBuf, errors: usize },
+
     #[snafu(display("{source}"))]
     Application { source: Box<clipcat_server::Error> },
 
@@ -59,7 +62,7 @@ impl CommandError for Error {
     fn exit_code(&self) -> exitcode::ExitCode {
         match self {
             Self::Application { .. } => exitcode::SOFTWARE,
-            Self::Config { .. } => exitcode::CONFIG,
+            Self::Config { .. } | Self::ConfigValidation { .. } => exitcode::CONFIG,
             Self::InitializeTokioRuntime { .. }
             | Self::WriteStdout { .. }
             | Self::InitConfig { .. }
