@@ -2,7 +2,7 @@ mod actions;
 mod input;
 mod ui;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf, sync::mpsc as std_mpsc};
 
 use clipcat_base::{ClipEntryMetadata, ClipboardWatcherState};
 use clipcat_client::ClipEvent;
@@ -19,6 +19,7 @@ use crate::{
 
 /// Native manager window state.
 pub(super) struct ManagerApp {
+    pub(super) runtime_handle: tokio::runtime::Handle,
     pub(super) client: daemon::Client,
     pub(super) clips: Vec<ClipEntryMetadata>,
     pub(super) filter: String,
@@ -31,6 +32,7 @@ pub(super) struct ManagerApp {
     pub(super) pending_activate: bool,
     pub(super) scroll_to_selected: bool,
     pub(super) save_dialog_backends: Vec<SaveDialogBackend>,
+    pub(super) pending_save: Option<PendingSave>,
     pub(super) edit_state: Option<EditState>,
     pub(super) subscription: mpsc::UnboundedReceiver<ClipEvent>,
     pub(super) control_rx: mpsc::UnboundedReceiver<control::ControlCommand>,
@@ -39,30 +41,6 @@ pub(super) struct ManagerApp {
     pub(super) page: ManagerPage,
     pub(super) daemon_status: DaemonStatus,
     pub(super) ui_state: ManagerUiState,
-}
-
-pub(super) struct ManagerLaunch {
-    pub page: ManagerPage,
-    pub server_endpoint: String,
-    pub config_file: String,
-    pub font: FontConfig,
-    pub ui_state: ManagerUiState,
-}
-
-pub(super) struct DaemonStatus {
-    pub(super) server_endpoint: String,
-    pub(super) config_file: String,
-    pub(super) daemon_version: Option<String>,
-    pub(super) watcher_state: Option<ClipboardWatcherState>,
-    pub(super) clip_count: Option<usize>,
-    pub(super) last_error: Option<String>,
-}
-
-#[derive(Clone)]
-pub(super) struct EditState {
-    pub(super) id: u64,
-    pub(super) buffer: String,
-    pub(super) focus_requested: bool,
 }
 
 impl ManagerApp {
@@ -95,6 +73,7 @@ impl ManagerApp {
         let mut ui_state = launch.ui_state;
         ui_state.page = launch.page;
         let mut app = Self {
+            runtime_handle: launch.runtime_handle.clone(),
             client,
             clips,
             filter: String::new(),
@@ -107,6 +86,7 @@ impl ManagerApp {
             pending_activate: false,
             scroll_to_selected: false,
             save_dialog_backends,
+            pending_save: None,
             edit_state: None,
             subscription,
             control_rx,
@@ -127,25 +107,7 @@ impl ManagerApp {
         }
         app
     }
-}
 
-impl eframe::App for ManagerApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.capture_window_size(&ctx);
-        self.apply_control_commands(&ctx);
-        self.apply_subscription_events(&ctx);
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
-
-        if self.page == ManagerPage::Clips {
-            let _closed = self.update_clips_page(ui);
-        } else {
-            let _closed = self.update_secondary_page(ui);
-        }
-    }
-}
-
-impl ManagerApp {
     fn capture_window_size(&mut self, ctx: &egui::Context) {
         let size = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()));
         let Some(size) = size else {
@@ -168,6 +130,59 @@ impl ManagerApp {
     }
 }
 
+impl eframe::App for ManagerApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.capture_window_size(&ctx);
+        self.poll_pending_save();
+        self.apply_control_commands(&ctx);
+        self.apply_subscription_events(&ctx);
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+
+        if self.page == ManagerPage::Clips {
+            let _closed = self.update_clips_page(ui);
+        } else {
+            let _closed = self.update_secondary_page(ui);
+        }
+    }
+}
+
 impl Drop for ManagerApp {
     fn drop(&mut self) { self.save_ui_state(); }
+}
+
+pub(super) struct ManagerLaunch {
+    pub runtime_handle: tokio::runtime::Handle,
+    pub page: ManagerPage,
+    pub server_endpoint: String,
+    pub config_file: String,
+    pub font: FontConfig,
+    pub ui_state: ManagerUiState,
+}
+
+pub(super) struct DaemonStatus {
+    pub(super) server_endpoint: String,
+    pub(super) config_file: String,
+    pub(super) daemon_version: Option<String>,
+    pub(super) watcher_state: Option<ClipboardWatcherState>,
+    pub(super) clip_count: Option<usize>,
+    pub(super) last_error: Option<String>,
+}
+
+#[derive(Clone)]
+pub(super) struct EditState {
+    pub(super) id: u64,
+    pub(super) buffer: String,
+    pub(super) focus_requested: bool,
+}
+
+pub(super) enum SaveJobResult {
+    Saved(PathBuf),
+    Cancelled,
+    Unavailable { tried: Vec<String> },
+    Failed(String),
+}
+
+pub(super) struct PendingSave {
+    pub(super) rx: std_mpsc::Receiver<SaveJobResult>,
 }

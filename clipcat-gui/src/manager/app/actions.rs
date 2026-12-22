@@ -1,9 +1,11 @@
+use std::sync::mpsc as std_mpsc;
+
 use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use clipcat_client::ClipEvent;
 use eframe::egui;
 
 use crate::manager::{
-    app::{ClipSortKey, EditState, ManagerApp, SortDirection},
+    app::{ClipSortKey, EditState, ManagerApp, PendingSave, SaveJobResult, SortDirection},
     preview::{PreviewContent, PreviewData, PreviewImage},
     save_dialog,
 };
@@ -76,53 +78,62 @@ impl ManagerApp {
         }
     }
 
+    pub(super) fn poll_pending_save(&mut self) {
+        let Some(pending) = &self.pending_save else {
+            return;
+        };
+
+        match pending.rx.try_recv() {
+            Ok(SaveJobResult::Saved(path)) => {
+                self.status = format!("Saved to {}", path.display());
+                self.pending_save = None;
+            }
+            Ok(SaveJobResult::Cancelled) => {
+                self.status = String::from("Save cancelled");
+                self.pending_save = None;
+            }
+            Ok(SaveJobResult::Unavailable { tried }) => {
+                self.status = if tried.is_empty() {
+                    String::from("No save dialog backend configured")
+                } else {
+                    format!("No save dialog backend available (tried: {})", tried.join(", "))
+                };
+                self.pending_save = None;
+            }
+            Ok(SaveJobResult::Failed(err)) => {
+                self.status = err;
+                self.pending_save = None;
+            }
+            Err(std_mpsc::TryRecvError::Empty) => {}
+            Err(std_mpsc::TryRecvError::Disconnected) => {
+                self.status = String::from("Save task ended unexpectedly");
+                self.pending_save = None;
+            }
+        }
+    }
+
     pub(super) fn save_selected(&mut self) {
+        if self.pending_save.is_some() {
+            self.status = String::from("Save dialog is already open");
+            return;
+        }
+
         let Some(id) = self.selected else {
             self.status = String::from("No clip selected");
             return;
         };
 
-        let entry = match self.client.get_blocking(id).map_err(|err| err.to_string()) {
-            Ok(entry) => entry,
-            Err(err) => {
-                self.status = format!("Failed to load clip for save: {err}");
-                return;
-            }
-        };
+        let client = self.client.clone();
+        let backends = self.save_dialog_backends.clone();
+        let runtime_handle = self.runtime_handle.clone();
+        let (tx, rx) = std_mpsc::channel();
+        self.pending_save = Some(PendingSave { rx });
+        self.status = String::from("Opening save dialog...");
 
-        let (default_name, bytes): (String, Vec<u8>) = match entry.content() {
-            ClipboardContent::Plaintext(text) => {
-                (format!("clip-{id}.txt"), text.as_bytes().to_vec())
-            }
-            ClipboardContent::Image { mime, .. } => match entry.encoded() {
-                Ok(data) => {
-                    let ext = match mime.subtype().as_str() {
-                        "jpeg" => "jpg",
-                        ext => ext,
-                    };
-                    (format!("clip-{id}.{ext}"), data)
-                }
-                Err(err) => {
-                    self.status = format!("Failed to encode image for save: {err}");
-                    return;
-                }
-            },
-        };
-
-        self.status = match save_dialog::pick_save_path(&default_name, &self.save_dialog_backends) {
-            save_dialog::SavePathSelection::Selected(path) => match std::fs::write(&path, bytes) {
-                Ok(()) => format!("Saved to {}", path.display()),
-                Err(err) => format!("Failed to save file: {err}"),
-            },
-            save_dialog::SavePathSelection::Cancelled => String::from("Save cancelled"),
-            save_dialog::SavePathSelection::Unavailable { tried } => {
-                if tried.is_empty() {
-                    String::from("No save dialog backend configured")
-                } else {
-                    format!("No save dialog backend available (tried: {})", tried.join(", "))
-                }
-            }
-        };
+        drop(std::thread::spawn(move || {
+            let result = run_save_job(&client, id, &backends, &runtime_handle);
+            drop(tx.send(result));
+        }));
     }
 
     pub(super) fn refresh_daemon_status(&mut self) {
@@ -340,7 +351,7 @@ impl ManagerApp {
         sort_key: ClipSortKey,
         sort_direction: SortDirection,
     ) {
-        clips.sort_by(|a, b| {
+        let compare = |a: &ClipEntryMetadata, b: &ClipEntryMetadata| {
             let ordering = match sort_key {
                 ClipSortKey::Timestamp => a.timestamp.cmp(&b.timestamp),
                 ClipSortKey::Type => a
@@ -365,7 +376,8 @@ impl ManagerApp {
                 SortDirection::Ascending => ordering,
                 SortDirection::Descending => ordering.reverse(),
             }
-        });
+        };
+        clips.sort_by(compare);
     }
 
     pub(super) fn move_selection(&mut self, clips: &[ClipEntryMetadata], delta: isize) {
@@ -498,6 +510,45 @@ impl ManagerApp {
                 egui::UserAttentionType::Informational,
             ));
             ctx.request_repaint();
+        }
+    }
+}
+
+fn run_save_job(
+    client: &crate::daemon::Client,
+    id: u64,
+    backends: &[crate::config::SaveDialogBackend],
+    runtime_handle: &tokio::runtime::Handle,
+) -> SaveJobResult {
+    let entry = match client.get_blocking(id) {
+        Ok(entry) => entry,
+        Err(err) => return SaveJobResult::Failed(format!("Failed to load clip for save: {err}")),
+    };
+
+    let (default_name, bytes): (String, Vec<u8>) = match entry.content() {
+        ClipboardContent::Plaintext(text) => (format!("clip-{id}.txt"), text.as_bytes().to_vec()),
+        ClipboardContent::Image { mime, .. } => match entry.encoded() {
+            Ok(data) => {
+                let ext = match mime.subtype().as_str() {
+                    "jpeg" => "jpg",
+                    ext => ext,
+                };
+                (format!("clip-{id}.{ext}"), data)
+            }
+            Err(err) => {
+                return SaveJobResult::Failed(format!("Failed to encode image for save: {err}"));
+            }
+        },
+    };
+
+    match save_dialog::pick_save_path(&default_name, backends, runtime_handle) {
+        save_dialog::SavePathSelection::Selected(path) => match std::fs::write(&path, bytes) {
+            Ok(()) => SaveJobResult::Saved(path),
+            Err(err) => SaveJobResult::Failed(format!("Failed to save file: {err}")),
+        },
+        save_dialog::SavePathSelection::Cancelled => SaveJobResult::Cancelled,
+        save_dialog::SavePathSelection::Unavailable { tried } => {
+            SaveJobResult::Unavailable { tried }
         }
     }
 }

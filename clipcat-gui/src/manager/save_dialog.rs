@@ -12,6 +12,7 @@ pub(super) enum SavePathSelection {
 pub(super) fn pick_save_path(
     default_name: &str,
     backends: &[SaveDialogBackend],
+    runtime_handle: &tokio::runtime::Handle,
 ) -> SavePathSelection {
     let mut tried = Vec::new();
     let mut any_available = false;
@@ -19,7 +20,7 @@ pub(super) fn pick_save_path(
     for backend in backends {
         let name = backend.as_str();
         let outcome = match backend {
-            SaveDialogBackend::Rfd => pick_save_path_with_rfd(default_name),
+            SaveDialogBackend::Rfd => pick_save_path_with_rfd(default_name, runtime_handle),
             SaveDialogBackend::Zenity => {
                 pick_save_path_with_command("zenity", &zenity_args(default_name))
             }
@@ -55,12 +56,22 @@ enum BackendOutcome {
     AvailableButFailed,
 }
 
-fn pick_save_path_with_rfd(default_name: &str) -> BackendOutcome {
+fn pick_save_path_with_rfd(
+    default_name: &str,
+    runtime_handle: &tokio::runtime::Handle,
+) -> BackendOutcome {
     // rfd uses the system file dialog (XDG desktop portal when configured),
     // which preserves the user's recent/favorite locations.
-    let Some(path) = rfd::FileDialog::new().set_file_name(default_name).save_file() else {
+    // Use AsyncFileDialog on the existing Tokio runtime because the portal
+    // backend depends on a Tokio reactor (zbus/ashpd).
+    let default_name = default_name.to_owned();
+    let Some(handle) = runtime_handle.block_on(async move {
+        rfd::AsyncFileDialog::new().set_file_name(default_name).save_file().await
+    }) else {
         return BackendOutcome::Cancelled;
     };
+
+    let path = handle.path().to_path_buf();
     if path.as_os_str().is_empty() {
         return BackendOutcome::Cancelled;
     }

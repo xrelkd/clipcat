@@ -70,6 +70,7 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
 
     let native_options = eframe::NativeOptions { viewport, ..eframe::NativeOptions::default() };
 
+    let runtime_handle = handle.clone();
     let result = eframe::run_native(
         "clipcat-gui-manager",
         native_options,
@@ -81,7 +82,14 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<(), Error> {
                 save_dialog_backends,
                 subscription,
                 control_rx,
-                ManagerLaunch { page: initial_page, server_endpoint, config_file, font, ui_state },
+                ManagerLaunch {
+                    runtime_handle: runtime_handle.clone(),
+                    page: initial_page,
+                    server_endpoint,
+                    config_file,
+                    font,
+                    ui_state,
+                },
             )))
         }),
     )
