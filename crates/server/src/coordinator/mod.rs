@@ -1,16 +1,18 @@
+mod config;
+
 use std::{
     path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use lifeline::Handle;
 use tokio::{sync::broadcast, task::JoinSet};
 
+pub use self::config::Config;
 use crate::{
     error::Error,
     memory_store::{ClipStoreEvent, Error as MemoryStoreError, MemoryStore},
@@ -25,9 +27,9 @@ pub struct Coordinator {
     store: MemoryStore,
     history: Persistence,
     dirty: Arc<AtomicBool>,
-    history_flush_interval: Duration,
     watcher: ClipboardWatcher,
     notification: Notification,
+    config: Config,
 }
 
 enum Event {
@@ -44,15 +46,15 @@ impl Coordinator {
         history: Persistence,
         watcher: ClipboardWatcher,
         notification: Notification,
-        history_flush_interval: Duration,
+        config: Config,
     ) -> Self {
         Self {
             store,
             history,
             dirty: Arc::new(AtomicBool::new(false)),
-            history_flush_interval,
             watcher,
             notification,
+            config,
         }
     }
 
@@ -233,7 +235,6 @@ impl Coordinator {
 
     pub async fn run(
         &self,
-        synchronize_selection_with_clipboard: bool,
         mut snippet_event_receiver: SnippetWatcherEventReceiver,
         handle: Handle<Error>,
     ) -> crate::Result<()> {
@@ -279,7 +280,7 @@ impl Coordinator {
 
         drop(tasks.spawn({
             let shutdown_token = handle.shutdown_token();
-            let flush_interval = self.history_flush_interval;
+            let flush_interval = self.config.history_flush_interval;
             async move {
                 let mut timer = tokio::time::interval(flush_interval);
                 loop {
@@ -321,7 +322,7 @@ impl Coordinator {
 
                     match self.insert(clip.clone()).await {
                         Ok(id) => {
-                            if synchronize_selection_with_clipboard {
+                            if self.config.synchronize_selection_with_clipboard {
                                 self.sync_clip_across_clipboards(id, clip.kind()).await;
                             }
                         }
