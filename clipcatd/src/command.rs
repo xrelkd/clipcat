@@ -1,4 +1,9 @@
-use std::{io::Write, net::IpAddr, path::PathBuf, time::Duration};
+use std::{
+    io::Write,
+    net::IpAddr,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use clap::{CommandFactory, Parser, Subcommand};
 use snafu::ResultExt;
@@ -256,34 +261,20 @@ fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
     Ok(())
 }
 
+const REPLACE_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const REPLACE_SIGTERM_TIMEOUT: Duration = Duration::from_secs(15);
+const REPLACE_SIGKILL_TIMEOUT: Duration = Duration::from_secs(3);
+
 fn run_clipcatd(config: Config, replace: bool) -> Result<(), Error> {
     let pid_file = PidFile::from(config.pid_file.clone());
-    if pid_file.exists() {
-        let pid = pid_file.try_load()?;
-        if replace {
-            if let Err(err) = kill_other(pid) {
-                tracing::warn!(
-                    "Error occurs while trying to terminate another instance, error: {err}"
-                );
-            }
-
-            let polling_interval = Duration::from_millis(200);
-            while pid_file.exists() {
-                tracing::warn!(
-                    "PID file `{path}` exists, another instance (PID: {pid}) is still running, \
-                     sleep for {dur}ms",
-                    path = pid_file.path().display(),
-                    dur = polling_interval.as_millis()
-                );
-                // sleep for a while
-                std::thread::sleep(polling_interval);
-            }
-        } else {
+    if let Some(pid) = existing_clipcatd_pid(&pid_file)? {
+        if !replace {
             tracing::warn!(
                 "Another instance (PID: {pid}) is running, please terminate `{pid}` first"
             );
             return Ok(());
         }
+        terminate_instance(pid, &pid_file)?;
     }
 
     if config.daemonize {
@@ -317,27 +308,200 @@ fn run_clipcatd(config: Config, replace: bool) -> Result<(), Error> {
     exit_status
 }
 
+fn existing_clipcatd_pid(pid_file: &PidFile) -> Result<Option<libc::pid_t>, Error> {
+    if !pid_file.exists() {
+        return Ok(None);
+    }
+
+    let pid = pid_file.try_load()?;
+    if is_running_clipcatd(pid) {
+        return Ok(Some(pid));
+    }
+
+    tracing::warn!(
+        "PID file `{path}` contains a stale PID {pid}, removing it",
+        path = pid_file.path().display()
+    );
+    pid_file.remove()?;
+    Ok(None)
+}
+
+fn terminate_instance(pid: libc::pid_t, pid_file: &PidFile) -> Result<(), Error> {
+    tracing::info!("Try to terminate another instance (PID: {pid})");
+    send_signal(pid, libc::SIGTERM)?;
+
+    if wait_for_instance_exit(pid, pid_file, REPLACE_SIGTERM_TIMEOUT) {
+        remove_pid_file_if_exists(pid_file)?;
+        return Ok(());
+    }
+
+    tracing::warn!(
+        "Previous instance (PID: {pid}) did not exit within {}s, sending SIGKILL",
+        REPLACE_SIGTERM_TIMEOUT.as_secs()
+    );
+    send_signal(pid, libc::SIGKILL)?;
+
+    if !wait_for_instance_exit(pid, pid_file, REPLACE_SIGKILL_TIMEOUT) {
+        return Err(Error::ReplaceTimeout { pid });
+    }
+    remove_pid_file_if_exists(pid_file)
+}
+
+fn wait_for_instance_exit(pid: libc::pid_t, pid_file: &PidFile, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if !is_running_clipcatd(pid) {
+            return true;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        tracing::warn!(
+            "PID file `{path}` exists, another instance (PID: {pid}) is still running, sleep for \
+             {dur}ms",
+            path = pid_file.path().display(),
+            dur = REPLACE_POLL_INTERVAL.as_millis()
+        );
+        std::thread::sleep(REPLACE_POLL_INTERVAL.min(remaining));
+    }
+}
+
+fn remove_pid_file_if_exists(pid_file: &PidFile) -> Result<(), Error> {
+    if pid_file.exists() {
+        pid_file.remove()?;
+    }
+    Ok(())
+}
+
 #[expect(unsafe_code, reason = "Process signal requires unsafe syscall")]
 #[inline]
-fn kill_other(pid: libc::pid_t) -> Result<(), Error> {
-    tracing::info!("Try to terminate another instance (PID: {pid})");
-    let ret = unsafe { libc::kill(pid, libc::SIGTERM) };
+fn send_signal(pid: libc::pid_t, signal: libc::c_int) -> Result<(), Error> {
+    let ret = unsafe { libc::kill(pid, signal) };
     if ret != 0 {
         match std::io::Error::last_os_error().raw_os_error() {
             Some(libc::ESRCH) => {
-                tracing::warn!("Previous instance (PID: {pid}) did not remove its PID file");
+                tracing::warn!("Previous instance (PID: {pid}) does not exist");
             }
-            _ => return Err(Error::SendSignalTermination { pid }),
+            _ => return Err(Error::SendSignal { pid, signal }),
         }
     }
     Ok(())
 }
 
+#[expect(unsafe_code, reason = "Process liveness check requires unsafe syscall")]
+#[inline]
+fn is_process_alive(pid: libc::pid_t) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    let ret = unsafe { libc::kill(pid, 0) };
+    ret == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+fn is_running_clipcatd(pid: libc::pid_t) -> bool {
+    if !is_process_alive(pid) {
+        return false;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        let Some(after_comm) = stat.rsplit_once(')').map(|(_, rest)| rest) else {
+            return false;
+        };
+        if after_comm.split_whitespace().next() == Some("Z") {
+            return false;
+        }
+
+        let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+            return false;
+        };
+        cmdline.split(|&byte| byte == 0).take(2).enumerate().any(|(index, arg)| {
+            (index == 0 || arg.starts_with(b"/"))
+                && std::str::from_utf8(arg)
+                    .ok()
+                    .and_then(|arg| std::path::Path::new(arg).file_name())
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(clipcat_base::DAEMON_PROGRAM_NAME))
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use clap::Parser;
 
-    use super::{Cli, Commands, ConfigCommand, init_config_file};
+    use super::{
+        Cli, Commands, ConfigCommand, PidFile, existing_clipcatd_pid, init_config_file,
+        is_running_clipcatd, terminate_instance,
+    };
+
+    fn sleep_binary() -> PathBuf {
+        let path = std::env::var_os("PATH").expect("PATH is set");
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("sleep"))
+            .find(|candidate| candidate.is_file())
+            .expect("sleep is available in PATH")
+    }
+
+    #[test]
+    fn stale_pid_file_is_removed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = PidFile::from(dir.path().join("clipcatd.pid"));
+        let stale_pid = libc::pid_t::MAX;
+        std::fs::write(pid_file.path(), stale_pid.to_string()).expect("write pid file");
+
+        assert!(!is_running_clipcatd(stale_pid));
+        assert_eq!(existing_clipcatd_pid(&pid_file).expect("check pid file"), None);
+        assert!(!pid_file.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unrelated_live_process_is_not_terminated() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = PidFile::from(dir.path().join("clipcatd.pid"));
+        let mut child =
+            std::process::Command::new(sleep_binary()).arg("60").spawn().expect("spawn sleep");
+        let pid = libc::pid_t::try_from(child.id()).expect("pid fits");
+        std::fs::write(pid_file.path(), pid.to_string()).expect("write pid file");
+
+        assert_eq!(existing_clipcatd_pid(&pid_file).expect("check pid file"), None);
+        assert!(!pid_file.exists());
+        assert_eq!(child.try_wait().expect("wait"), None);
+
+        drop(child.kill());
+        drop(child.wait());
+    }
+
+    #[test]
+    fn terminate_instance_kills_previous_clipcatd_and_removes_pid_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let daemon_bin = dir.path().join(clipcat_base::DAEMON_PROGRAM_NAME);
+        std::os::unix::fs::symlink(sleep_binary(), &daemon_bin).expect("symlink");
+        let mut child =
+            std::process::Command::new(&daemon_bin).arg("60").spawn().expect("spawn fake daemon");
+        let pid = libc::pid_t::try_from(child.id()).expect("pid fits");
+        let pid_file = PidFile::from(dir.path().join("clipcatd.pid"));
+        std::fs::write(pid_file.path(), pid.to_string()).expect("write pid file");
+
+        assert!(is_running_clipcatd(pid));
+        assert_eq!(existing_clipcatd_pid(&pid_file).expect("check pid file"), Some(pid));
+        terminate_instance(pid, &pid_file).expect("terminate instance");
+
+        assert!(!pid_file.exists());
+        assert!(!child.wait().expect("wait").success());
+    }
 
     #[test]
     fn parse_config_show() {
