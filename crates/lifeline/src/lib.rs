@@ -212,7 +212,7 @@ where
                     tracing::debug!("Spawning task `{name}`");
                     active_tasks += 1;
                     spawned_count += 1;
-                    spawn_task(name, fut, tx.clone(), &mut watchers);
+                    watchers.spawn_watched(name, fut, tx.clone());
                 }
                 Event::ShutdownRequested { reason } => {
                     if shutdown_reason.is_none() {
@@ -274,30 +274,42 @@ where
     }
 }
 
-fn spawn_task<E>(
-    name: String,
-    fut: BoxFuture<E>,
-    tx: mpsc::UnboundedSender<Event<E>>,
-    watchers: &mut JoinSet<()>,
-) where
+trait JoinSetExt<E> {
+    fn spawn_watched(
+        &mut self,
+        name: String,
+        fut: BoxFuture<E>,
+        tx: mpsc::UnboundedSender<Event<E>>,
+    );
+}
+
+impl<E> JoinSetExt<E> for JoinSet<()>
+where
     E: Send + 'static,
 {
-    let task_name = name.clone();
-    let join = tokio::spawn(async move {
-        let status = fut.await;
-        Completed { name: task_name, status }
-    });
+    fn spawn_watched(
+        &mut self,
+        name: String,
+        fut: BoxFuture<E>,
+        tx: mpsc::UnboundedSender<Event<E>>,
+    ) {
+        let task_name = name.clone();
+        let join = tokio::spawn(async move {
+            let status = fut.await;
+            Completed { name: task_name, status }
+        });
 
-    drop(watchers.spawn(async move {
-        match join.await {
-            Ok(Completed { name, status }) => {
-                drop(tx.send(Event::TaskCompleted { name, status }));
+        drop(self.spawn(async move {
+            match join.await {
+                Ok(Completed { name, status }) => {
+                    drop(tx.send(Event::TaskCompleted { name, status }));
+                }
+                Err(source) => {
+                    drop(tx.send(Event::TaskJoinFailed { name, source }));
+                }
             }
-            Err(source) => {
-                drop(tx.send(Event::TaskJoinFailed { name, source }));
-            }
-        }
-    }));
+        }));
+    }
 }
 
 struct Completed<E> {
