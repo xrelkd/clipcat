@@ -244,7 +244,7 @@ impl Coordinator {
     )]
     pub async fn run(
         &self,
-        handle: Handle<Error>,
+        handle: Handle<Error, true>,
         shutdown_token: CancellationToken,
     ) -> crate::Result<()> {
         let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();

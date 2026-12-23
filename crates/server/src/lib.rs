@@ -176,7 +176,7 @@ pub async fn serve_with_shutdown(config: Config) -> Result<()> {
         notification_worker,
     } = init_runtime_components(&config).await?;
 
-    let lifecycle_manager = LifecycleManager::<Error>::builder().staged_shutdown(true).build();
+    let lifecycle_manager = LifecycleManager::<Error>::builder().staged_shutdown().build();
     let handle = lifecycle_manager.handle();
 
     if config.desktop_notification.enable {
@@ -506,7 +506,7 @@ fn create_grpc_http_server_future(
 
 fn create_clipboard_worker_future(
     coordinator: Coordinator,
-    handle: Handle<Error>,
+    handle: Handle<Error, true>,
     shutdown_token: CancellationToken,
 ) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     async move {
