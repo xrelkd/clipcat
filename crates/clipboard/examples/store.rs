@@ -8,7 +8,7 @@ use std::{
 
 use clipcat_base::ClipboardContent;
 use clipcat_clipboard::{Clipboard, ClipboardKind, ClipboardStore};
-use sigfinn::{ExitStatus, LifecycleManager};
+use lifeline::{ExitStatus, LifecycleManager};
 use snafu::ErrorCompat;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -22,7 +22,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Press Ctrl-C to stop providing text: {data}");
     println!("You can try to paste text into other window");
 
-    let _handle = lifecycle_manager.spawn("Clipboard", async |signal| {
+    let shutdown_token = lifecycle_manager.handle().shutdown_token();
+    let _unused = lifecycle_manager.spawn("Clipboard", async move {
         let term = Arc::new(AtomicBool::new(false));
         let join_handle = tokio::task::spawn_blocking({
             let term = term.clone();
@@ -46,7 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
 
-        signal.await;
+        shutdown_token.cancelled().await;
         term.store(true, Ordering::Relaxed);
 
         if let Err(err) = join_handle.await.expect("task is joinable") {
@@ -59,7 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Press `Ctrl+C` to stop");
     tracing::info!("Use `$ kill -s TERM {}` to stop", std::process::id());
 
-    drop(lifecycle_manager.serve().await?);
+    lifecycle_manager.serve().await?;
     Ok(())
 }
 

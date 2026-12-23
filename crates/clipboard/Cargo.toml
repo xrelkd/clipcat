@@ -43,7 +43,7 @@ tokio = { workspace = true, features = [
   "sync",
 ] }
 
-sigfinn = { workspace = true }
+lifeline = { workspace = true }
 
 [[example]]
 name = "load"
