@@ -25,6 +25,11 @@ pub enum Command {
         mime: mime::Mime,
         reply: oneshot::Sender<Result<(bool, u64), Error>>,
     },
+    Insert {
+        data: Vec<u8>,
+        mime: mime::Mime,
+        reply: oneshot::Sender<Result<u64, Error>>,
+    },
     GetVersion {
         reply: oneshot::Sender<Result<String, Error>>,
     },

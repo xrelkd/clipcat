@@ -117,7 +117,7 @@ impl ManagerApp {
         else {
             return;
         };
-        if size.x >= 680.0 && size.y >= 420.0 {
+        if size.x >= 680.0 && size.y >= 520.0 {
             self.ui_state.window_width = Some(size.x);
             self.ui_state.window_height = Some(size.y);
         }

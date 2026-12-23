@@ -58,13 +58,13 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<()> {
     ui_state.page = initial_page;
 
     let inner_width = ui_state.window_width.unwrap_or(900.0).clamp(680.0, 4000.0);
-    let inner_height = ui_state.window_height.unwrap_or(560.0).clamp(420.0, 3000.0);
+    let inner_height = ui_state.window_height.unwrap_or(560.0).clamp(520.0, 3000.0);
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_app_id("clipcat-gui-manager")
         .with_title("Clipcat Manager")
         .with_inner_size([inner_width, inner_height])
-        .with_min_inner_size([680.0, 420.0])
+        .with_min_inner_size([680.0, 520.0])
         .with_visible(true);
     if let Some(icon) = icons::load_window_icon() {
         viewport = viewport.with_icon(icon);
