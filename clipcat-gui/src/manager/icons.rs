@@ -15,6 +15,12 @@ pub(super) struct ActionIcons {
     pub(super) save: Option<egui::TextureHandle>,
     pub(super) delete: Option<egui::TextureHandle>,
     pub(super) help: Option<egui::TextureHandle>,
+    pub(super) status: Option<egui::TextureHandle>,
+    pub(super) about: Option<egui::TextureHandle>,
+    pub(super) sort_ascending: Option<egui::TextureHandle>,
+    pub(super) sort_descending: Option<egui::TextureHandle>,
+    pub(super) text: Option<egui::TextureHandle>,
+    pub(super) image: Option<egui::TextureHandle>,
     pub(super) logo: Option<egui::TextureHandle>,
 }
 
@@ -38,7 +44,37 @@ impl ActionIcons {
                 &["document-save-as", "document-save", "media-floppy"],
             ),
             delete: load_first(ctx, "icon-delete", &["edit-delete", "user-trash", "trash-empty"]),
-            help: load_first(ctx, "icon-help", &["help-about", "help-browser", "dialog-question"]),
+            help: load_first(
+                ctx,
+                "icon-help",
+                &["help-contents", "help-browser", "dialog-question"],
+            ),
+            status: load_first(
+                ctx,
+                "icon-status",
+                &["utilities-system-monitor", "dialog-information", "emblem-system", "computer"],
+            ),
+            about: load_first(
+                ctx,
+                "icon-about",
+                &["help-about", "dialog-information", "user-info"],
+            ),
+            sort_ascending: load_first(
+                ctx,
+                "icon-sort-ascending",
+                &["view-sort-ascending", "go-up", "pan-up-symbolic"],
+            ),
+            sort_descending: load_first(
+                ctx,
+                "icon-sort-descending",
+                &["view-sort-descending", "go-down", "pan-down-symbolic"],
+            ),
+            text: load_first(
+                ctx,
+                "icon-text",
+                &["text-x-generic", "text-plain", "x-office-document"],
+            ),
+            image: load_first(ctx, "icon-image", &["image-x-generic", "image-png", "image-jpeg"]),
             logo: load_embedded_logo(ctx),
         }
     }

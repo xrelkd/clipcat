@@ -58,9 +58,29 @@ impl ManagerApp {
     pub(in crate::manager::app) fn render_tabs(&mut self, ui: &mut egui::Ui) {
         let previous_page = self.page;
         drop(ui.horizontal(|ui| {
-            drop(ui.selectable_value(&mut self.page, ManagerPage::Clips, "Clips"));
-            drop(ui.selectable_value(&mut self.page, ManagerPage::Status, "Status"));
-            drop(ui.selectable_value(&mut self.page, ManagerPage::About, "About"));
+            if Self::tab_button(ui, None, "Clips", self.page == ManagerPage::Clips).clicked() {
+                self.page = ManagerPage::Clips;
+            }
+            if Self::tab_button(
+                ui,
+                self.icons.status.as_ref(),
+                "Status",
+                self.page == ManagerPage::Status,
+            )
+            .clicked()
+            {
+                self.page = ManagerPage::Status;
+            }
+            if Self::tab_button(
+                ui,
+                self.icons.about.as_ref(),
+                "About",
+                self.page == ManagerPage::About,
+            )
+            .clicked()
+            {
+                self.page = ManagerPage::About;
+            }
         }));
         if self.page != previous_page && self.page == ManagerPage::Status {
             self.refresh_daemon_status();
@@ -70,6 +90,24 @@ impl ManagerApp {
         ui.add_space(6.0);
     }
 
+    fn tab_button(
+        ui: &mut egui::Ui,
+        icon: Option<&egui::TextureHandle>,
+        label: &str,
+        selected: bool,
+    ) -> egui::Response {
+        let text = egui::RichText::new(label);
+        let button = if let Some(icon) = icon {
+            egui::Button::image_and_text(
+                egui::Image::new(icon).fit_to_exact_size(egui::vec2(14.0, 14.0)),
+                text,
+            )
+        } else {
+            egui::Button::new(text)
+        };
+        ui.add(button.selected(selected))
+    }
+
     pub(in crate::manager::app) fn render_status_page(&mut self, ui: &mut egui::Ui) {
         let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(12));
         let _frame = frame.show(ui, |ui| {
@@ -77,7 +115,16 @@ impl ManagerApp {
             drop(ui.heading("Status"));
             ui.add_space(8.0);
             drop(ui.horizontal(|ui| {
-                if ui.button("↻ Refresh status").clicked() {
+                if Self::action_button(
+                    ui,
+                    self.icons.refresh.as_ref(),
+                    "Refresh status",
+                    true,
+                    false,
+                )
+                .on_hover_text("Refresh daemon status")
+                .clicked()
+                {
                     self.refresh_daemon_status();
                 }
                 if ui.button("Toggle watcher").clicked() {
