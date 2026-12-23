@@ -25,8 +25,7 @@ impl ManagerApp {
                 self.render_actions(&ctx, ui);
 
                 let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    self.render_header(ui);
-                    self.render_tabs(ui);
+                    self.render_top_bar(ui);
                     self.render_toolbar(ui);
 
                     let total_width = ui.available_width().max(1.0);

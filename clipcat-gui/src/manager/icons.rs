@@ -98,6 +98,7 @@ fn load_first(
             return Some(texture);
         }
     }
+    tracing::debug!(texture_id, ?names, "No icon found; falling back to text label");
     None
 }
 
@@ -115,18 +116,17 @@ fn load_named_icon(
         let Ok(icon) = icon else {
             continue;
         };
-        if icon.icon_type != linicon::IconType::PNG {
+        if icon.icon_type == linicon::IconType::SVG {
             continue;
         }
-        let Some(texture) = load_png_texture(ctx, texture_id, &icon.path) else {
-            continue;
-        };
-        return Some(texture);
+        if let Some(texture) = load_raster_texture(ctx, texture_id, &icon.path) {
+            return Some(texture);
+        }
     }
     None
 }
 
-fn load_png_texture(
+fn load_raster_texture(
     ctx: &egui::Context,
     texture_id: &str,
     path: &Path,

@@ -41,8 +41,7 @@ impl ManagerApp {
             let _layout = ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 self.render_status_bar(ui);
                 let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    self.render_header(ui);
-                    self.render_tabs(ui);
+                    self.render_top_bar(ui);
                     match self.page {
                         ManagerPage::Status => self.render_status_page(ui),
                         ManagerPage::About => self.render_about_page(ui),
@@ -55,9 +54,23 @@ impl ManagerApp {
         false
     }
 
-    pub(in crate::manager::app) fn render_tabs(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::manager::app) fn render_top_bar(&mut self, ui: &mut egui::Ui) {
         let previous_page = self.page;
         drop(ui.horizontal(|ui| {
+            let heading_height = ui.text_style_height(&egui::TextStyle::Heading);
+            let logo_size = egui::vec2(heading_height, heading_height);
+            if let Some(logo) = self.icons.logo.as_ref() {
+                let (rect, _) = ui.allocate_exact_size(logo_size, egui::Sense::hover());
+                egui::Image::new(logo).paint_at(ui, rect);
+            } else {
+                let (_id, _rect) = ui.allocate_space(logo_size);
+            }
+            drop(ui.heading("Clipcat"));
+
+            ui.add_space(12.0);
+            drop(ui.separator());
+            ui.add_space(8.0);
+
             if Self::tab_button(ui, None, "Clips", self.page == ManagerPage::Clips).clicked() {
                 self.page = ManagerPage::Clips;
             }
@@ -247,20 +260,5 @@ impl ManagerApp {
                 }
             }));
         }));
-    }
-
-    pub(in crate::manager::app) fn render_header(&self, ui: &mut egui::Ui) {
-        drop(ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-            drop(ui.horizontal(|ui| {
-                let heading_height = ui.text_style_height(&egui::TextStyle::Heading);
-                let logo_size = egui::vec2(heading_height, heading_height);
-                if let Some(logo) = self.icons.logo.as_ref() {
-                    let (rect, _) = ui.allocate_exact_size(logo_size, egui::Sense::hover());
-                    egui::Image::new(logo).paint_at(ui, rect);
-                }
-                drop(ui.heading("Clipcat"));
-            }));
-        }));
-        ui.add_space(4.0);
     }
 }
