@@ -75,8 +75,9 @@ where
         .layer(middleware_stack)
         .into_make_service_with_connect_info::<SocketAddr>();
 
-    let listener =
-        TcpListener::bind(&listen_address).await.context(error::BindMetricsServerSnafu)?;
+    let listener = TcpListener::bind(&listen_address)
+        .await
+        .context(error::BindMetricsServerSnafu { listen_address })?;
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal)
         .await
