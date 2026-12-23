@@ -13,7 +13,6 @@ keywords.workspace     = true
 
 [dependencies]
 tracing            = { workspace = true }
-tracing-journald   = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 serde      = { workspace = true }
@@ -23,12 +22,18 @@ toml       = { workspace = true }
 futures = { workspace = true }
 tokio   = { workspace = true, features = ["signal"] }
 
+eframe                    = { workspace = true }
+egui_system_font_provider = { workspace = true }
+
 clap          = { workspace = true }
 clap_complete = { workspace = true }
 http          = { workspace = true }
 humansize     = { workspace = true }
+image         = { workspace = true }
+libc          = { workspace = true }
 mime          = { workspace = true }
 resvg         = { workspace = true }
+rfd           = { workspace = true }
 shadow-rs     = { workspace = true }
 shellexpand   = { workspace = true }
 snafu         = { workspace = true }
@@ -39,13 +44,13 @@ clipcat-cli    = { workspace = true }
 clipcat-client = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe                    = { workspace = true }
-egui_system_font_provider = { workspace = true }
-image                     = { workspace = true }
-ksni                      = { workspace = true }
-libc                      = { workspace = true }
-linicon                   = { workspace = true }
-rfd                       = { workspace = true }
+tracing-journald = { workspace = true }
+
+ksni    = { workspace = true }
+linicon = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# macOS-specific GUI dependencies will be added here.
 
 [build-dependencies]
 shadow-rs = { workspace = true }

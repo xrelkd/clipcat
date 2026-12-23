@@ -276,9 +276,11 @@ fn disconnected<T, E: std::fmt::Display>(
 }
 
 macro_rules! rpc {
-    ($config:expr, $client:expr, $operation:expr, | $grpc:ident | $call:expr) => {{
-        let $grpc = ensure_client($config, $client).await?;
-        match $call.await {
+    ($config:expr, $client:expr, $operation:expr, $call:expr) => {{
+        let grpc = ensure_client($config, $client).await?;
+        // Use a real async closure so call sites can borrow `grpc` naturally.
+        let call = $call;
+        match call(grpc).await {
             Ok(value) => Ok(value),
             Err(err) => disconnected($client, $operation, err),
         }
@@ -290,7 +292,9 @@ async fn handle_list(
     client: &mut Option<GrpcClient>,
 ) -> Result<Vec<ClipEntryMetadata>, Error> {
     let preview_length = config.preview_length;
-    rpc!(config, client, "list clips", |grpc| grpc.list(preview_length))
+    rpc!(config, client, "list clips", async |grpc: &GrpcClient| {
+        grpc.list(preview_length).await
+    })
 }
 
 async fn handle_get(
@@ -298,7 +302,7 @@ async fn handle_get(
     client: &mut Option<GrpcClient>,
     id: u64,
 ) -> Result<ClipEntry, Error> {
-    rpc!(config, client, "get clip", |grpc| grpc.get(id))
+    rpc!(config, client, "get clip", async |grpc: &GrpcClient| grpc.get(id).await)
 }
 
 async fn handle_promote(
@@ -306,7 +310,7 @@ async fn handle_promote(
     client: &mut Option<GrpcClient>,
     id: u64,
 ) -> Result<(), Error> {
-    rpc!(config, client, "promote clip", |grpc| async move {
+    rpc!(config, client, "promote clip", async |grpc: &GrpcClient| {
         grpc.mark(id, ClipboardKind::Clipboard).await.map(|_ok| ())
     })
 }
@@ -316,7 +320,9 @@ async fn handle_remove(
     client: &mut Option<GrpcClient>,
     id: u64,
 ) -> Result<(), Error> {
-    rpc!(config, client, "remove clip", |grpc| async move { grpc.remove(id).await.map(|_ok| ()) })
+    rpc!(config, client, "remove clip", async |grpc: &GrpcClient| {
+        grpc.remove(id).await.map(|_ok| ())
+    })
 }
 
 async fn handle_update(
@@ -326,7 +332,9 @@ async fn handle_update(
     data: Vec<u8>,
     mime: mime::Mime,
 ) -> Result<(bool, u64), Error> {
-    rpc!(config, client, "update clip", |grpc| grpc.update(id, &data, mime))
+    rpc!(config, client, "update clip", async |grpc: &GrpcClient| {
+        grpc.update(id, &data, mime).await
+    })
 }
 
 async fn handle_insert(
@@ -335,14 +343,16 @@ async fn handle_insert(
     data: Vec<u8>,
     mime: mime::Mime,
 ) -> Result<u64, Error> {
-    rpc!(config, client, "insert clip", |grpc| grpc.insert_clipboard(&data, mime))
+    rpc!(config, client, "insert clip", async |grpc: &GrpcClient| {
+        grpc.insert_clipboard(&data, mime).await
+    })
 }
 
 async fn handle_get_version(
     config: &ClientConfig,
     client: &mut Option<GrpcClient>,
 ) -> Result<String, Error> {
-    rpc!(config, client, "get daemon version", |grpc| async move {
+    rpc!(config, client, "get daemon version", async |grpc: &GrpcClient| {
         grpc.get_version().await.map(|v| v.to_string())
     })
 }
@@ -351,19 +361,23 @@ async fn handle_get_watcher_state(
     config: &ClientConfig,
     client: &mut Option<GrpcClient>,
 ) -> Result<ClipboardWatcherState, Error> {
-    rpc!(config, client, "get watcher state", |grpc| grpc.get_watcher_state())
+    rpc!(config, client, "get watcher state", async |grpc: &GrpcClient| {
+        grpc.get_watcher_state().await
+    })
 }
 
 async fn handle_get_length(
     config: &ClientConfig,
     client: &mut Option<GrpcClient>,
 ) -> Result<usize, Error> {
-    rpc!(config, client, "get clip count", |grpc| grpc.length())
+    rpc!(config, client, "get clip count", async |grpc: &GrpcClient| grpc.length().await)
 }
 
 async fn handle_toggle_watcher(
     config: &ClientConfig,
     client: &mut Option<GrpcClient>,
 ) -> Result<ClipboardWatcherState, Error> {
-    rpc!(config, client, "toggle watcher", |grpc| grpc.toggle_watcher())
+    rpc!(config, client, "toggle watcher", async |grpc: &GrpcClient| {
+        grpc.toggle_watcher().await
+    })
 }

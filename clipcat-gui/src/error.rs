@@ -88,6 +88,13 @@ pub enum Error {
         /// Underlying tray error.
         source: tray::Error,
     },
+
+    /// The requested feature is not supported on this platform.
+    #[snafu(display("Feature is not supported on this platform: {feature}"))]
+    UnsupportedPlatform {
+        /// Feature name.
+        feature: &'static str,
+    },
 }
 
 impl From<config::Error> for Error {

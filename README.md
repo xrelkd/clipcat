@@ -44,12 +44,15 @@
 - [x] Support for snippets
 - [x] Support for `X11`
 - [x] Support for `Wayland`
-- [x] Support for `macOS`
 - [x] Support for `gRPC`
   - [x] gRPC over `HTTP`
   - [x] gRPC over `Unix domain socket`
 - [x] Support for `D-Bus`
-- [x] Provide GUI Client (Linux-only)
+- [x] Provide GUI Client
+- [ ] Support for `macOS` (not supported since `0.31.0`; Linux is the supported platform)
+
+> **macOS status:** Starting from `0.31.0`, macOS is no longer supported. Clipcat is developed and tested on Linux.
+> Existing macOS-related code may remain temporarily, but macOS is not a CI or release gate.
 
 ## Screenshots and Demonstration
 
