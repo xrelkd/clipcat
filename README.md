@@ -53,9 +53,13 @@
 
 ## Screenshots and Demonstration
 
-- Use [clipcat-gui](clipcat-gui) to select clip
+- Use [clipcat-gui manager](clipcat-gui) to select clip
 
   ![screenshot clipat_gui](docs/_static/screenshot-clipcat-gui.png)
+
+- Use [clipcat-gui tray](clipcat-gui) to select clip
+
+  ![screenshot clipat_gui-tray](docs/_static/screenshot-clipcat-gui-tray.png)
 
 - Demonstration with [Rofi](https://github.com/davatorium/rofi)
 
@@ -1026,6 +1030,7 @@ Workarounds:
   Then reload and restart the service.
 
 - Or log in to an Xorg session (for example, "Ubuntu on Xorg").
+
 - Or use a Wayland compositor that supports `ext-data-control` / `wlr-data-control`.
 
 </details>
