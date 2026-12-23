@@ -25,8 +25,7 @@ impl ManagerApp {
                 self.render_actions(&ctx, ui);
 
                 let _content = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    self.render_header(ui);
-                    self.render_tabs(ui);
+                    self.render_top_bar(ui);
                     self.render_toolbar(ui);
 
                     let total_width = ui.available_width().max(1.0);
@@ -118,11 +117,13 @@ impl ManagerApp {
 
     fn render_toolbar_help_button(&self, ui: &mut egui::Ui) -> bool {
         let help_btn = if let Some(icon) = self.icons.help.as_ref() {
+            let side = ui.spacing().interact_size.y;
             ui.add(
                 egui::Button::image(
                     egui::Image::new(icon).fit_to_exact_size(egui::vec2(14.0, 14.0)),
                 )
-                .small(),
+                .small()
+                .min_size(egui::vec2(side, side)),
             )
         } else {
             ui.small_button("?")
@@ -138,15 +139,27 @@ impl ManagerApp {
 
     fn render_toolbar_sort_controls(&mut self, ui: &mut egui::Ui) -> bool {
         let mut sort_changed = false;
-        let direction_label = match self.sort_direction {
-            SortDirection::Ascending => "↑",
-            SortDirection::Descending => "↓",
+        let (direction_icon, direction_fallback, direction_tooltip) = match self.sort_direction {
+            SortDirection::Ascending => {
+                (self.icons.sort_ascending.as_ref(), "↑", "Sort ascending (click to toggle)")
+            }
+            SortDirection::Descending => {
+                (self.icons.sort_descending.as_ref(), "↓", "Sort descending (click to toggle)")
+            }
         };
-        let direction_tooltip = match self.sort_direction {
-            SortDirection::Ascending => "Sort ascending (click to toggle)",
-            SortDirection::Descending => "Sort descending (click to toggle)",
+        let direction_button = if let Some(icon) = direction_icon {
+            let side = ui.spacing().interact_size.y;
+            ui.add(
+                egui::Button::image(
+                    egui::Image::new(icon).fit_to_exact_size(egui::vec2(14.0, 14.0)),
+                )
+                .small()
+                .min_size(egui::vec2(side, side)),
+            )
+        } else {
+            ui.small_button(direction_fallback)
         };
-        if ui.small_button(direction_label).on_hover_text(direction_tooltip).clicked() {
+        if direction_button.on_hover_text(direction_tooltip).clicked() {
             self.sort_direction = match self.sort_direction {
                 SortDirection::Ascending => SortDirection::Descending,
                 SortDirection::Descending => SortDirection::Ascending,
@@ -178,11 +191,33 @@ impl ManagerApp {
         drop(
             egui::ComboBox::from_id_salt("clip-type-filter")
                 .selected_text(self.type_filter.label())
-                .width(72.0)
+                .width(96.0)
                 .show_ui(ui, |ui| {
                     for filter in [ClipTypeFilter::All, ClipTypeFilter::Text, ClipTypeFilter::Image]
                     {
-                        drop(ui.selectable_value(&mut self.type_filter, filter, filter.label()));
+                        let icon = match filter {
+                            ClipTypeFilter::All => None,
+                            ClipTypeFilter::Text => self.icons.text.as_ref(),
+                            ClipTypeFilter::Image => self.icons.image.as_ref(),
+                        };
+                        let selected = self.type_filter == filter;
+                        let clicked = if let Some(icon) = icon {
+                            ui.add(
+                                egui::Button::image_and_text(
+                                    egui::Image::new(icon)
+                                        .fit_to_exact_size(egui::vec2(14.0, 14.0)),
+                                    filter.label(),
+                                )
+                                .selected(selected)
+                                .frame(false),
+                            )
+                            .clicked()
+                        } else {
+                            ui.selectable_label(selected, filter.label()).clicked()
+                        };
+                        if clicked {
+                            self.type_filter = filter;
+                        }
                     }
                 }),
         );
@@ -280,6 +315,11 @@ impl ManagerApp {
     ) {
         if clip.mime.type_() == mime::IMAGE {
             self.render_list_thumbnail(ui, clip.id);
+        } else if let Some(icon) = self.icons.text.as_ref() {
+            drop(ui.add_sized(
+                [36.0, 32.0],
+                egui::Image::new(icon).fit_to_exact_size(egui::vec2(16.0, 16.0)),
+            ));
         } else {
             let (_id, _rect) = ui.allocate_space(egui::vec2(36.0, 32.0));
         }
@@ -293,6 +333,11 @@ impl ManagerApp {
                 .fit_to_exact_size(egui::vec2(32.0, 32.0))
                 .corner_radius(4.0);
             drop(ui.add_sized([36.0, 32.0], thumb));
+        } else if let Some(icon) = self.icons.image.as_ref() {
+            drop(ui.add_sized(
+                [36.0, 32.0],
+                egui::Image::new(icon).fit_to_exact_size(egui::vec2(16.0, 16.0)),
+            ));
         } else {
             drop(ui.add_sized([36.0, 24.0], egui::Label::new("[img]")));
         }
