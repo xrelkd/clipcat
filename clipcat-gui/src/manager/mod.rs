@@ -16,6 +16,7 @@ use self::{
     state::ManagerUiState,
 };
 use crate::{
+    cli::ManagerPage,
     config::{FontConfig, SaveDialogBackend},
     daemon,
 };
@@ -29,7 +30,7 @@ pub struct RunOptions {
     /// Font settings for the manager window.
     pub font: FontConfig,
     /// Initial page to show.
-    pub page: crate::cli::ManagerPage,
+    pub page: ManagerPage,
     /// Displayed server endpoint.
     pub server_endpoint: String,
     /// Displayed config file path.
@@ -53,7 +54,7 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<()> {
     let clips = client.list_blocking().unwrap_or_default();
 
     let mut ui_state = ManagerUiState::load();
-    let initial_page = if page == crate::cli::ManagerPage::Clips { ui_state.page } else { page };
+    let initial_page = if page == ManagerPage::Clips { ui_state.page } else { page };
     ui_state.page = initial_page;
 
     let inner_width = ui_state.window_width.unwrap_or(900.0).clamp(680.0, 4000.0);

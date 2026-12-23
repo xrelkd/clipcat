@@ -96,13 +96,17 @@ impl ManagerApp {
             daemon_status,
             ui_state,
         };
-        match app.client.get_version_blocking() {
-            Ok(version) => {
-                app.daemon_status.daemon_version = Some(version);
-                app.daemon_status.last_error = None;
-            }
-            Err(err) => {
-                app.daemon_status.last_error = Some(err.to_string());
+        if app.page == ManagerPage::Status {
+            app.refresh_daemon_status();
+        } else {
+            match app.client.get_version_blocking() {
+                Ok(version) => {
+                    app.daemon_status.daemon_version = Some(version);
+                    app.daemon_status.last_error = None;
+                }
+                Err(err) => {
+                    app.daemon_status.last_error = Some(err.to_string());
+                }
             }
         }
         app
