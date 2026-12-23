@@ -21,6 +21,9 @@ mod shadow {
     pub use self::build::CLAP_LONG_VERSION;
 }
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 #[cfg(target_os = "linux")]
 fn main() {
     if let Err(err) = cli::Cli::default().run() {
@@ -34,7 +37,11 @@ fn main() {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn main() { macos::main(); }
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn main() {
-    eprintln!("clipcat-gui is only supported on Linux");
+    eprintln!("clipcat-gui is not supported on this platform");
+    std::process::exit(1);
 }
