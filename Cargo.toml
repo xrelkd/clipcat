@@ -113,6 +113,7 @@ notify-rust = "4"
 parking_lot = "0.13"
 prometheus = "0.14"
 regex = "1"
+resvg = "0.51"
 semver = "1"
 sha2 = "0.11"
 shadow-rs = { version = "2.0", default-features = false, features = ["build"] }

@@ -71,7 +71,14 @@ impl ManagerApp {
             drop(ui.separator());
             ui.add_space(8.0);
 
-            if Self::tab_button(ui, None, "Clips", self.page == ManagerPage::Clips).clicked() {
+            if Self::tab_button(
+                ui,
+                self.icons.logo.as_ref(),
+                "Clips",
+                self.page == ManagerPage::Clips,
+            )
+            .clicked()
+            {
                 self.page = ManagerPage::Clips;
             }
             if Self::tab_button(

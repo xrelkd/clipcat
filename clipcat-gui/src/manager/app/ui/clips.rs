@@ -117,11 +117,13 @@ impl ManagerApp {
 
     fn render_toolbar_help_button(&self, ui: &mut egui::Ui) -> bool {
         let help_btn = if let Some(icon) = self.icons.help.as_ref() {
+            let side = ui.spacing().interact_size.y;
             ui.add(
                 egui::Button::image(
                     egui::Image::new(icon).fit_to_exact_size(egui::vec2(14.0, 14.0)),
                 )
-                .small(),
+                .small()
+                .min_size(egui::vec2(side, side)),
             )
         } else {
             ui.small_button("?")
@@ -146,11 +148,13 @@ impl ManagerApp {
             }
         };
         let direction_button = if let Some(icon) = direction_icon {
+            let side = ui.spacing().interact_size.y;
             ui.add(
                 egui::Button::image(
                     egui::Image::new(icon).fit_to_exact_size(egui::vec2(14.0, 14.0)),
                 )
-                .small(),
+                .small()
+                .min_size(egui::vec2(side, side)),
             )
         } else {
             ui.small_button(direction_fallback)

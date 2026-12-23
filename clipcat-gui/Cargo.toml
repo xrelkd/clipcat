@@ -28,6 +28,7 @@ clap_complete = { workspace = true }
 http          = { workspace = true }
 humansize     = { workspace = true }
 mime          = { workspace = true }
+resvg         = { workspace = true }
 shadow-rs     = { workspace = true }
 shellexpand   = { workspace = true }
 snafu         = { workspace = true }

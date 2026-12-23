@@ -117,6 +117,9 @@ fn load_named_icon(
             continue;
         };
         if icon.icon_type == linicon::IconType::SVG {
+            if let Some(texture) = load_svg_texture(ctx, texture_id, &icon.path) {
+                return Some(texture);
+            }
             continue;
         }
         if let Some(texture) = load_raster_texture(ctx, texture_id, &icon.path) {
@@ -135,6 +138,25 @@ fn load_raster_texture(
     let (width, height) = image.dimensions();
     let color =
         egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], image.as_raw());
+    Some(ctx.load_texture(texture_id.to_owned(), color, egui::TextureOptions::LINEAR))
+}
+
+fn load_svg_texture(
+    ctx: &egui::Context,
+    texture_id: &str,
+    path: &Path,
+) -> Option<egui::TextureHandle> {
+    let data = std::fs::read(path).ok()?;
+    let options = resvg::usvg::Options::default();
+    let resolvers = resvg::usvg::Resolvers::default();
+    let tree = resvg::usvg::Tree::from_data(&data, &options, &resolvers).ok()?;
+    let size = tree.size().to_int_size();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());
+    let color = egui::ColorImage::from_rgba_unmultiplied(
+        [size.width() as usize, size.height() as usize],
+        pixmap.data(),
+    );
     Some(ctx.load_texture(texture_id.to_owned(), color, egui::TextureOptions::LINEAR))
 }
 
