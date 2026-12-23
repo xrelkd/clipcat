@@ -18,7 +18,7 @@ use crate::{
     memory_store::{ClipStoreEvent, Error as MemoryStoreError, MemoryStore},
     notification::Notification,
     persistence::Persistence,
-    snippets::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
+    snippets::{SnippetManager, SnippetWatcherEvent},
     watcher::ClipboardWatcher,
 };
 
@@ -29,6 +29,7 @@ pub struct Coordinator {
     dirty: Arc<AtomicBool>,
     watcher: ClipboardWatcher,
     notification: Notification,
+    snippet_manager: SnippetManager,
     config: Config,
 }
 
@@ -46,6 +47,7 @@ impl Coordinator {
         history: Persistence,
         watcher: ClipboardWatcher,
         notification: Notification,
+        snippet_manager: SnippetManager,
         config: Config,
     ) -> Self {
         Self {
@@ -54,6 +56,7 @@ impl Coordinator {
             dirty: Arc::new(AtomicBool::new(false)),
             watcher,
             notification,
+            snippet_manager,
             config,
         }
     }
@@ -233,13 +236,15 @@ impl Coordinator {
         }
     }
 
-    pub async fn run(
-        &self,
-        mut snippet_event_receiver: SnippetWatcherEventReceiver,
-        handle: Handle<Error>,
-    ) -> crate::Result<()> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Event loop keeps control flow explicit; splitting would fragment shutdown/flush \
+                  logic"
+    )]
+    pub async fn run(&self, handle: Handle<Error>) -> crate::Result<()> {
         let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
         let mut tasks = JoinSet::new();
+        let mut snippet_event_receiver = self.snippet_manager.subscribe();
         drop(tasks.spawn({
             let send = send.clone();
             async move {

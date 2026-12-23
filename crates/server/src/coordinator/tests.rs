@@ -8,6 +8,7 @@ use crate::{
     notification::Notification,
     persistence::Persistence,
     platform_clipboard::LocalPlatformClipboard,
+    snippets::SnippetManager,
     watcher::{ClipboardWatcher, ClipboardWatcherOptions},
 };
 
@@ -29,11 +30,13 @@ async fn build_coordinator(
     let store =
         MemoryStore::new(platform_clipboard.clone(), crate::memory_store::Config::default());
     let persistence = Persistence::new(dir.path()).await.unwrap();
+    let snippet_manager = SnippetManager::start(&[]).await.unwrap();
     let coordinator = Coordinator::new(
         store,
         persistence,
         watcher,
         notification,
+        snippet_manager,
         crate::coordinator::Config {
             history_flush_interval: Duration::from_millis(100),
             synchronize_selection_with_clipboard: false,

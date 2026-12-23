@@ -43,12 +43,9 @@ use self::{
     persistence::Persistence,
     watcher::{ClipboardWatcher, ClipboardWatcherWorker},
 };
-use crate::snippets::SnippetWatcherEventReceiver;
 
 struct RuntimeComponents {
     coordinator: Coordinator,
-    snippets_watcher: notify::RecommendedWatcher,
-    snippet_event_receiver: SnippetWatcherEventReceiver,
     clipboard_watcher_worker: ClipboardWatcherWorker,
     notification: notification::Notification,
     notification_worker: notification::NotificationWorker,
@@ -70,10 +67,10 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
     )
     .context(error::CreatePlatformClipboardSnafu)?;
 
-    let ((snippets_watcher, snippet_event_receiver), snippets) =
-        snippets::load_and_create_watcher(&config.snippets).await?;
+    let snippet_manager = snippets::SnippetManager::start(&config.snippets).await?;
+    let initial_clips = snippet_manager.initial_clips().await;
 
-    let snippet_count = snippets.len();
+    let snippet_count = initial_clips.len();
     if snippet_count > 0 {
         tracing::info!("{snippet_count} snippet(s) loaded");
     }
@@ -133,6 +130,7 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
         history_persistence,
         clipboard_watcher,
         notification.clone(),
+        snippet_manager,
         coordinator::Config {
             history_flush_interval: config.history_flush_interval,
             synchronize_selection_with_clipboard: config.synchronize_selection_with_clipboard,
@@ -143,12 +141,10 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
     coordinator.import(&history_clips).await;
 
     tracing::info!("Import {snippet_count} snippet(s) into MemoryStore");
-    coordinator.insert_snippets(&snippets).await;
+    coordinator.insert_snippets(&initial_clips).await;
 
     Ok(RuntimeComponents {
         coordinator,
-        snippets_watcher,
-        snippet_event_receiver,
         clipboard_watcher_worker,
         notification,
         notification_worker,
@@ -170,8 +166,6 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
 pub async fn serve_with_shutdown(config: Config) -> Result<()> {
     let RuntimeComponents {
         coordinator,
-        snippets_watcher,
-        snippet_event_receiver,
         clipboard_watcher_worker,
         notification,
         notification_worker,
@@ -296,16 +290,12 @@ pub async fn serve_with_shutdown(config: Config) -> Result<()> {
     {
         let coordinator_for_worker = coordinator.clone();
         let handle_for_worker = handle.clone();
-        let mut snippet_event_receiver = Some(snippet_event_receiver);
         let _ = lifecycle_manager.handle().spawn_spec(
             ServiceSpec::new("Clipboard worker")
                 .shutdown(ShutdownSpec::phase(ShutdownPhase::WORKER)),
             move |_ctx| {
-                let snippet_event_receiver =
-                    snippet_event_receiver.take().expect("clipboard worker factory called once");
                 create_clipboard_worker_future(
                     coordinator_for_worker.clone(),
-                    snippet_event_receiver,
                     handle_for_worker.clone(),
                 )
             },
@@ -322,7 +312,6 @@ pub async fn serve_with_shutdown(config: Config) -> Result<()> {
             lifeline::Error::JoinTask { name, source } => Error::JoinTask { name, source },
         })
     } else {
-        drop(snippets_watcher);
         Ok(())
     }
 }
@@ -492,11 +481,10 @@ fn create_grpc_http_server_future(
 
 fn create_clipboard_worker_future(
     coordinator: Coordinator,
-    snippet_event_receiver: SnippetWatcherEventReceiver,
     handle: Handle<Error>,
 ) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     async move {
-        match coordinator.run(snippet_event_receiver, handle).await {
+        match coordinator.run(handle).await {
             Ok(()) => {
                 tracing::info!("Clipboard worker is shut down gracefully");
                 ExitStatus::Success

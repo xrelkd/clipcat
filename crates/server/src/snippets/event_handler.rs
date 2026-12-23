@@ -5,31 +5,49 @@ use std::{
 
 use clipcat_base::ClipEntry;
 use notify::{Event, EventKind, event};
-use tokio::sync::mpsc;
+use tokio::sync::broadcast;
 
+#[derive(Clone, Debug)]
 pub enum SnippetWatcherEvent {
     Add(ClipEntry),
     Remove(u64),
 }
 
 pub struct SnippetWatcherEventReceiver {
-    event_receiver: mpsc::UnboundedReceiver<SnippetWatcherEvent>,
+    event_receiver: broadcast::Receiver<SnippetWatcherEvent>,
 }
 
 impl SnippetWatcherEventReceiver {
-    pub async fn recv(&mut self) -> Option<SnippetWatcherEvent> { self.event_receiver.recv().await }
+    pub async fn recv(&mut self) -> Option<SnippetWatcherEvent> {
+        loop {
+            match self.event_receiver.recv().await {
+                Ok(event) => return Some(event),
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
 }
 
 pub struct EventHandler {
     file_path_to_id: HashMap<PathBuf, u64>,
-
-    event_sender: mpsc::UnboundedSender<SnippetWatcherEvent>,
+    event_sender: broadcast::Sender<SnippetWatcherEvent>,
 }
 
 impl EventHandler {
-    pub fn new(file_path_to_id: HashMap<PathBuf, u64>) -> (Self, SnippetWatcherEventReceiver) {
-        let (event_sender, event_receiver) = mpsc::unbounded_channel();
-        (Self { file_path_to_id, event_sender }, SnippetWatcherEventReceiver { event_receiver })
+    pub fn new(
+        file_path_to_id: HashMap<PathBuf, u64>,
+    ) -> (Self, broadcast::Sender<SnippetWatcherEvent>) {
+        let (event_sender, _event_receiver) = broadcast::channel(64);
+        let sender = event_sender.clone();
+        (Self { file_path_to_id, event_sender }, sender)
+    }
+
+    #[must_use]
+    pub fn subscribe(
+        event_sender: &broadcast::Sender<SnippetWatcherEvent>,
+    ) -> SnippetWatcherEventReceiver {
+        SnippetWatcherEventReceiver { event_receiver: event_sender.subscribe() }
     }
 
     pub fn on_snippet_modified(&mut self, paths: Vec<PathBuf>) {
@@ -142,7 +160,8 @@ mod tests {
         let path = dir.path().join("snippet.txt");
         std::fs::write(&path, "first").unwrap();
 
-        let (mut handler, mut receiver) = EventHandler::new(HashMap::new());
+        let (mut handler, sender) = EventHandler::new(HashMap::new());
+        let mut receiver = EventHandler::subscribe(&sender);
         handler.on_snippet_modified(vec![path]);
 
         match receiver.recv().await {
@@ -163,7 +182,8 @@ mod tests {
 
         let mut map = HashMap::new();
         let _unused = map.insert(path.clone(), old_clip.id());
-        let (mut handler, mut receiver) = EventHandler::new(map);
+        let (mut handler, sender) = EventHandler::new(map);
+        let mut receiver = EventHandler::subscribe(&sender);
 
         std::fs::write(&path, "second").unwrap();
         handler.on_snippet_modified(vec![path.clone()]);
@@ -191,7 +211,8 @@ mod tests {
 
         let mut map = HashMap::new();
         let _unused = map.insert(path.clone(), clip.id());
-        let (mut handler, mut receiver) = EventHandler::new(map);
+        let (mut handler, sender) = EventHandler::new(map);
+        let mut receiver = EventHandler::subscribe(&sender);
 
         handler.on_snippet_removed(vec![path]);
 
@@ -206,7 +227,8 @@ mod tests {
     fn on_snippet_removed_ignores_unknown_path() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("unknown.txt");
-        let (mut handler, mut receiver) = EventHandler::new(HashMap::new());
+        let (mut handler, sender) = EventHandler::new(HashMap::new());
+        let mut receiver = EventHandler::subscribe(&sender);
         handler.on_snippet_removed(vec![path]);
         assert!(receiver.event_receiver.try_recv().is_err());
     }
