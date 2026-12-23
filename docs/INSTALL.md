@@ -28,8 +28,8 @@ cd ~/bin
 export CLIPCAT_VERSION=$(basename $(curl -s -w %{redirect_url} https://github.com/xrelkd/clipcat/releases/latest))
 
 # NOTE: the architecture of your machine,
-# available values are `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`
-export ARCH=x86_64-unknown-linux-musl
+# available values are `x86_64-linux`, `aarch64-linux`
+export ARCH=x86_64-linux
 curl -s -L "https://github.com/xrelkd/clipcat/releases/download/${CLIPCAT_VERSION}/clipcat-${CLIPCAT_VERSION}-${ARCH}.tar.gz" | tar xzf -
 
 # add `~/bin` to the paths that your shell searches for executables

@@ -30,6 +30,7 @@
 - [Configuration](#configuration)
 - [Integration](#integration)
 - [Programs in this Repository](#programs-in-this-repository)
+- [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -809,23 +810,43 @@ fi
 </details>
 
 <details>
+    <summary>Integrating with <a href="https://hypr.land/" target="_blank">Hyprland</a></summary>
+
+For `Hyprland` (Lua config, 0.57+) users, add the following keybindings to your `~/.config/hypr/hyprland.lua`:
+
+```lua
+local mainMod = "SUPER"
+
+hl.bind(mainMod .. " + O", hl.dsp.exec_cmd("clipcat-gui manager"))
+hl.bind(mainMod .. " + P", hl.dsp.exec_cmd("clipcat-menu insert"))
+hl.bind(mainMod .. " + I", hl.dsp.exec_cmd("clipcat-menu remove"))
+```
+
+See the [Hyprland official documentation (Binds)](https://wiki.hypr.land/configuring/core/binds/) for more details.
+
+> [!Note]
+> `clipcat-gui manager` opens the clipboard manager window. You can use `rofi`, `dmenu` or `fuzzel` as the finder for `clipcat-menu`.
+
+</details>
+
+<details>
     <summary>Integrating with <a href="https://i3wm.org/" target="_blank">i3 Window Manager</a></summary>
 
-For `i3` window manager users, it is useful to integrate `clipcat` with `i3`.
-
-Add the following options to your `i3` configuration file (`$XDG_CONFIG_HOME/i3/config`):
+For `i3` window manager users, add the following options to your `i3` configuration file (`$XDG_CONFIG_HOME/i3/config`):
 
 ```text
+exec_always --no-startup-id clipcatd
 
-exec_always --no-startup-id clipcatd # start clipcatd at startup
+set $clipboard-manager clipcat-gui manager
+set $launcher-clipboard-insert  clipcat-menu insert
+set $launcher-clipboard-remove  clipcat-menu remove
 
-set $launcher-clipboard-insert clipcat-menu insert
-set $launcher-clipboard-remove clipcat-menu remove
-
+bindsym $mod+o exec $clipboard-manager
 bindsym $mod+p exec $launcher-clipboard-insert
-bindsym $mod+o exec $launcher-clipboard-remove
-
+bindsym $mod+i exec $launcher-clipboard-remove
 ```
+
+See the [i3 User's Guide (Keybindings)](https://i3wm.org/docs/userguide.html#keybindings) for more details.
 
 > [!Note] You can use `rofi`, `dmenu` or `fuzzel` as the default finder.
 
@@ -834,22 +855,22 @@ bindsym $mod+o exec $launcher-clipboard-remove
 <details>
     <summary>Integrating with <a href="http://leftwm.org/" target="_blank">LeftWM</a></summary>
 
-For `leftwm` users, it is useful to integrate `clipcat` with `leftwm`.
-
-Add the following keybindings to your `leftwm` configuration file (`$XDG_CONFIG_HOME/leftwm/config.ron`):
+For `LeftWM` users, add the following keybindings to your `LeftWM` configuration file (`$XDG_CONFIG_HOME/leftwm/config.ron`):
 
 ```ron
 (
     /* other configurations */
     keybind: [
-        /* select clip from clipboard */
-        (command: Execute, value: "clipcat-menu insert", modifier: ["modkey"], key: "p"),
-        (command: Execute, value: "clipcat-menu remove", modifier: ["modkey"], key: "o"),
+        (command: Execute, value: "clipcat-gui manager", modifier: ["modkey"], key: "o"),
+        (command: Execute, value: "clipcat-menu insert",  modifier: ["modkey"], key: "p"),
+        (command: Execute, value: "clipcat-menu remove",  modifier: ["modkey"], key: "i"),
         /* other configurations */
     ],
     /* other configurations */
 )
 ```
+
+See the [LeftWM Wiki (Config)](https://github.com/leftwm/leftwm/wiki/Config) for more details.
 
 > [!Note] You can use `rofi`, `dmenu` or `fuzzel` as the default finder.
 
@@ -972,6 +993,42 @@ systemctl --user status clipcat.service
 > - `--no-secondary`: Don't watch the secondary selection
 >
 > Example: `clipcat-notify --no-primary` to only watch the clipboard selection.
+
+## Troubleshooting
+
+<details>
+<summary>GNOME Wayland: <code>clipcatd</code> watcher fails to start</summary>
+
+On GNOME Wayland sessions, `clipcatd` may log errors like:
+
+```text
+Wayland watcher init failed (clipboard kind: ...): A required Wayland protocol (ext-data-control, or wlr-data-control version 1) is not supported by the compositor ...
+```
+
+This is a compositor limitation (GNOME Mutter does not expose these data-control protocols), not a missing library.
+
+Workarounds:
+
+- Force the X11 backend (works when XWayland provides `DISPLAY`):
+
+  ```bash
+  export CLIPCAT_CLIPBOARD_BACKEND=x11
+  clipcatd
+  ```
+
+  For a `systemd --user` service, add an override with `systemctl --user edit clipcat.service`:
+
+  ```ini
+  [Service]
+  Environment=CLIPCAT_CLIPBOARD_BACKEND=x11
+  ```
+
+  Then reload and restart the service.
+
+- Or log in to an Xorg session (for example, "Ubuntu on Xorg").
+- Or use a Wayland compositor that supports `ext-data-control` / `wlr-data-control`.
+
+</details>
 
 ## Contributing
 
