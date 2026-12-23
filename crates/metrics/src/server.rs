@@ -1,4 +1,4 @@
-use std::{future::Future, net::SocketAddr, str::FromStr, sync::LazyLock};
+use std::{net::SocketAddr, str::FromStr, sync::LazyLock};
 
 use axum::{
     Router,

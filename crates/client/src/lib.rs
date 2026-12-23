@@ -99,7 +99,7 @@ impl ClientBuilder {
                 endpoint,
                 backtrace: snafu::Backtrace::capture(),
             })?
-            .connect_with_connector(tower::service_fn(|uri: tonic::transport::Uri| async move {
+            .connect_with_connector(tower::service_fn(async |uri: tonic::transport::Uri| {
                 // Connect to a Uds socket.
                 Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(
                     UnixStream::connect(uri.path()).await?,

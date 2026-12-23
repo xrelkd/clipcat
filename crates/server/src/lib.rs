@@ -21,7 +21,7 @@ mod watcher;
 ))]
 mod dbus;
 
-use std::{future::Future, net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc};
+use std::{net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc};
 
 use clipcat_proto::{ClipsServer, SystemServer, WatcherServer};
 use futures::FutureExt;
@@ -364,7 +364,7 @@ fn create_desktop_notification_worker_future(
                     shutdown_token.cancel();
                 }
             }));
-            let _result = worker.serve(shutdown_token).await;
+            worker.serve(shutdown_token).await;
             tracing::info!("Desktop notification worker is shut down gracefully");
             ExitStatus::Success
         }

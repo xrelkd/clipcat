@@ -22,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Press Ctrl-C to stop providing text: {data}");
     println!("You can try to paste text into other window");
 
-    let _handle = lifecycle_manager.spawn("Clipboard", |signal| async {
+    let _handle = lifecycle_manager.spawn("Clipboard", async |signal| {
         let term = Arc::new(AtomicBool::new(false));
         let join_handle = tokio::task::spawn_blocking({
             let term = term.clone();

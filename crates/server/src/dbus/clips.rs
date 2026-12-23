@@ -69,8 +69,7 @@ impl ClipsService {
         self.service
             .get_current_clip(clipcat_base::ClipboardKind::Clipboard)
             .await
-            .map(|clip| clip.as_utf8_string())
-            .unwrap_or_default()
+            .map_or_default(|clip| clip.as_utf8_string())
     }
 
     async fn remove(&self, id: u64) -> Result<bool> {

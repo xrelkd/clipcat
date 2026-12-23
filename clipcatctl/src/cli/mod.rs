@@ -437,8 +437,7 @@ impl Session {
                 .await?
                 .into_iter()
                 .find(|metadata| metadata.kind == ClipboardKind::Clipboard)
-                .map(|metadata| metadata.preview)
-                .unwrap_or_default()
+                .map_or_default(|metadata| metadata.preview)
         };
         println!("{data}");
         Ok(0)

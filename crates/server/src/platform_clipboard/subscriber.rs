@@ -1,5 +1,3 @@
-use std::iter::IntoIterator;
-
 use clipcat_base::ClipboardKind;
 use clipcat_clipboard::ClipboardWait;
 use tokio::{sync::mpsc, task};

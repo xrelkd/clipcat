@@ -44,15 +44,17 @@ impl FileSystemDriver {
         Self::ensure_v3_layout(&file_path).await?;
 
         let manifest = read_manifest(&file_path).await?;
+        let manifest_path = manifest_file_path(&file_path);
+        let last_compact = manifest
+            .last_compact
+            .to_offset(UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC))
+            .format(&Rfc3339)
+            .unwrap_or_default();
         tracing::info!(
             "Open `{}`, schema: {}, last compact: {}",
-            manifest_file_path(&file_path).display(),
+            manifest_path.display(),
             manifest.schema,
-            manifest
-                .last_compact
-                .to_offset(UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC))
-                .format(&Rfc3339)
-                .unwrap_or_default()
+            last_compact
         );
 
         let log_file = OpenOptions::new()
@@ -329,9 +331,10 @@ impl Driver for FileSystemDriver {
         let log_bytes = std::fs::metadata(&log_path).map_or(0, |m| m.len());
         let should_compact = corrupted || log_bytes > LOG_COMPACTION_THRESHOLD_BYTES;
         if should_compact {
+            let snapshot_path = snapshot_file_path(&self.file_path);
             tracing::info!(
                 "Compacting clipboard history snapshot at `{}`",
-                snapshot_file_path(&self.file_path).display()
+                snapshot_path.display()
             );
             self.compact_snapshot(&clips).await?;
         }
