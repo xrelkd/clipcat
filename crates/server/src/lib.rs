@@ -25,7 +25,7 @@ use std::{net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc};
 
 use clipcat_proto::{ClipsServer, SystemServer, WatcherServer};
 use futures::FutureExt;
-use lifeline::{ExitStatus, Handle, LifecycleManager};
+use lifeline::{ExitStatus, Handle, LifecycleManager, ServiceSpec, ShutdownPhase, ShutdownSpec};
 use snafu::ResultExt;
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
@@ -48,6 +48,10 @@ use crate::snippets::SnippetWatcherEventReceiver;
 /// # Errors
 ///
 /// This function will return an error if the server fails to start.
+///
+/// # Panics
+///
+/// Panics if an internal one-shot service factory is called more than once.
 #[expect(
     clippy::cognitive_complexity,
     clippy::too_many_lines,
@@ -169,14 +173,21 @@ pub async fn serve_with_shutdown(
         (coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker)
     };
 
-    let lifecycle_manager = LifecycleManager::<Error>::new();
+    let lifecycle_manager = LifecycleManager::<Error>::builder().staged_shutdown(true).build();
     let handle = lifecycle_manager.handle();
     let shutdown_token = handle.shutdown_token();
 
     if desktop_notification_config.enable {
-        let _ = lifecycle_manager.spawn(
-            "Desktop notification worker",
-            create_desktop_notification_worker_future(notification_worker, shutdown_token.clone()),
+        let shutdown_token = shutdown_token.clone();
+        let mut worker = Some(notification_worker);
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("Desktop notification worker")
+                .shutdown(ShutdownSpec::phase(ShutdownPhase::SINK)),
+            move |_ctx| {
+                let worker =
+                    worker.take().expect("desktop notification worker factory called once");
+                create_desktop_notification_worker_future(worker, shutdown_token.clone())
+            },
         );
     }
 
@@ -190,14 +201,20 @@ pub async fn serve_with_shutdown(
         ))
     ))]
     if dbus.enable {
-        let _ = lifecycle_manager.spawn(
-            "D-Bus",
-            create_dbus_service_future(
-                coordinator.watcher(),
-                coordinator.clone(),
-                dbus.identifier,
-                shutdown_token.clone(),
-            ),
+        let watcher = coordinator.watcher();
+        let coordinator = coordinator.clone();
+        let shutdown_token = shutdown_token.clone();
+        let dbus_identifier = dbus.identifier.clone();
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("D-Bus").shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
+            move |_ctx| {
+                create_dbus_service_future(
+                    watcher.clone(),
+                    coordinator.clone(),
+                    dbus_identifier.clone(),
+                    shutdown_token.clone(),
+                )
+            },
         );
     }
 
@@ -205,57 +222,86 @@ pub async fn serve_with_shutdown(
     drop(dbus);
 
     if let Some(grpc_listen_address) = grpc_listen_address {
-        let _ = lifecycle_manager.spawn(
-            "gRPC HTTP server",
-            create_grpc_http_server_future(
-                grpc_listen_address,
-                grpc_access_token.clone(),
-                coordinator.watcher(),
-                coordinator.clone(),
-                shutdown_token.clone(),
-            ),
+        let grpc_access_token = grpc_access_token.clone();
+        let watcher = coordinator.watcher();
+        let coordinator = coordinator.clone();
+        let shutdown_token = shutdown_token.clone();
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("gRPC HTTP server")
+                .shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
+            move |_ctx| {
+                create_grpc_http_server_future(
+                    grpc_listen_address,
+                    grpc_access_token.clone(),
+                    watcher.clone(),
+                    coordinator.clone(),
+                    shutdown_token.clone(),
+                )
+            },
         );
     }
 
     if let Some(grpc_local_socket) = grpc_local_socket {
-        let _ = lifecycle_manager.spawn(
-            "gRPC local socket server",
-            create_grpc_local_socket_server_future(
-                grpc_local_socket,
-                grpc_access_token,
-                coordinator.watcher(),
-                coordinator.clone(),
-                shutdown_token.clone(),
-            ),
+        let grpc_access_token = grpc_access_token.clone();
+        let watcher = coordinator.watcher();
+        let coordinator = coordinator.clone();
+        let shutdown_token = shutdown_token.clone();
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("gRPC local socket server")
+                .shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
+            move |_ctx| {
+                create_grpc_local_socket_server_future(
+                    grpc_local_socket.clone(),
+                    grpc_access_token.clone(),
+                    watcher.clone(),
+                    coordinator.clone(),
+                    shutdown_token.clone(),
+                )
+            },
         );
     }
 
     if metrics_config.enable {
         let metrics = Metrics::new()?;
-
-        let _ = lifecycle_manager.spawn(
-            "Metrics server",
-            create_metrics_server_future(
-                metrics_config.listen_address,
-                metrics,
-                shutdown_token.clone(),
-            ),
+        let shutdown_token = shutdown_token.clone();
+        let mut metrics = Some(metrics);
+        let listen_address = metrics_config.listen_address;
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("Metrics server").shutdown(ShutdownSpec::phase(ShutdownPhase::SINK)),
+            move |_ctx| {
+                let metrics = metrics.take().expect("metrics server factory called once");
+                create_metrics_server_future(listen_address, metrics, shutdown_token.clone())
+            },
         );
     }
 
-    let _ = lifecycle_manager.spawn(
-        "Clipboard Watcher worker",
-        create_clipboard_watcher_worker_future(clipboard_watcher_worker, shutdown_token),
+    let shutdown_token_for_watcher = shutdown_token.clone();
+    let mut watcher_worker = Some(clipboard_watcher_worker);
+    let _ = lifecycle_manager.handle().spawn_spec(
+        ServiceSpec::new("Clipboard Watcher worker")
+            .shutdown(ShutdownSpec::phase(ShutdownPhase::WORKER)),
+        move |_ctx| {
+            let worker =
+                watcher_worker.take().expect("clipboard watcher worker factory called once");
+            create_clipboard_watcher_worker_future(worker, shutdown_token_for_watcher.clone())
+        },
     );
 
-    let _ = lifecycle_manager.spawn(
-        "Clipboard worker",
-        create_clipboard_worker_future(
-            coordinator,
-            synchronize_selection_with_clipboard,
-            snippet_event_receiver,
-            handle,
-        ),
+    let coordinator_for_worker = coordinator.clone();
+    let handle_for_worker = handle.clone();
+    let mut snippet_event_receiver = Some(snippet_event_receiver);
+    let _ = lifecycle_manager.handle().spawn_spec(
+        ServiceSpec::new("Clipboard worker").shutdown(ShutdownSpec::phase(ShutdownPhase::WORKER)),
+        move |_ctx| {
+            let snippet_event_receiver =
+                snippet_event_receiver.take().expect("clipboard worker factory called once");
+            create_clipboard_worker_future(
+                coordinator_for_worker.clone(),
+                synchronize_selection_with_clipboard,
+                snippet_event_receiver,
+                handle_for_worker.clone(),
+            )
+        },
     );
 
     notification.on_started();
