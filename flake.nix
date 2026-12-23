@@ -133,7 +133,7 @@
               ;
           };
 
-          packages = rec {
+          packages = pkgs.lib.filterAttrs (_: value: value != null) (rec {
             default = clipcat;
             clipcat = pkgs.callPackage ./devshell/package.nix {
               inherit name version rustPlatform;
@@ -219,7 +219,7 @@
               clipcat-distro = distro-aarch64;
               target = "aarch64-linux";
             };
-          };
+          });
         };
     };
 }
