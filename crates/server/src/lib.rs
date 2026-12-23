@@ -21,7 +21,12 @@ mod watcher;
 ))]
 mod dbus;
 
-use std::{net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::Arc,
+};
 
 use clipcat_proto::{ClipsServer, SystemServer, WatcherServer};
 use futures::FutureExt;
@@ -173,18 +178,16 @@ pub async fn serve_with_shutdown(config: Config) -> Result<()> {
 
     let lifecycle_manager = LifecycleManager::<Error>::builder().staged_shutdown(true).build();
     let handle = lifecycle_manager.handle();
-    let shutdown_token = handle.shutdown_token();
 
     if config.desktop_notification.enable {
-        let shutdown_token = shutdown_token.clone();
         let mut worker = Some(notification_worker);
         let _ = lifecycle_manager.handle().spawn_spec(
             ServiceSpec::new("Desktop notification worker")
                 .shutdown(ShutdownSpec::phase(ShutdownPhase::SINK)),
-            move |_ctx| {
+            move |ctx| {
                 let worker =
                     worker.take().expect("desktop notification worker factory called once");
-                create_desktop_notification_worker_future(worker, shutdown_token.clone())
+                create_desktop_notification_worker_future(worker, ctx.service_shutdown_token())
             },
         );
     }
@@ -201,16 +204,15 @@ pub async fn serve_with_shutdown(config: Config) -> Result<()> {
     if config.dbus.enable {
         let watcher = coordinator.watcher();
         let coordinator_for_dbus = coordinator.clone();
-        let shutdown_token = shutdown_token.clone();
         let dbus_identifier = config.dbus.identifier.clone();
         let _ = lifecycle_manager.handle().spawn_spec(
             ServiceSpec::new("D-Bus").shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
-            move |_ctx| {
+            move |ctx| {
                 create_dbus_service_future(
                     watcher.clone(),
                     coordinator_for_dbus.clone(),
                     dbus_identifier.clone(),
-                    shutdown_token.clone(),
+                    ctx.service_shutdown_token(),
                 )
             },
         );
@@ -223,17 +225,16 @@ pub async fn serve_with_shutdown(config: Config) -> Result<()> {
         let grpc_access_token = config.grpc_access_token.clone();
         let watcher = coordinator.watcher();
         let coordinator_for_grpc = coordinator.clone();
-        let shutdown_token = shutdown_token.clone();
         let _ = lifecycle_manager.handle().spawn_spec(
             ServiceSpec::new("gRPC HTTP server")
                 .shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
-            move |_ctx| {
+            move |ctx| {
                 create_grpc_http_server_future(
                     grpc_listen_address,
                     grpc_access_token.clone(),
                     watcher.clone(),
                     coordinator_for_grpc.clone(),
-                    shutdown_token.clone(),
+                    ctx.service_shutdown_token(),
                 )
             },
         );
@@ -243,17 +244,16 @@ pub async fn serve_with_shutdown(config: Config) -> Result<()> {
         let grpc_access_token = config.grpc_access_token.clone();
         let watcher = coordinator.watcher();
         let coordinator_for_grpc = coordinator.clone();
-        let shutdown_token = shutdown_token.clone();
         let _ = lifecycle_manager.handle().spawn_spec(
             ServiceSpec::new("gRPC local socket server")
                 .shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
-            move |_ctx| {
+            move |ctx| {
                 create_grpc_local_socket_server_future(
                     grpc_local_socket.clone(),
                     grpc_access_token.clone(),
                     watcher.clone(),
                     coordinator_for_grpc.clone(),
-                    shutdown_token.clone(),
+                    ctx.service_shutdown_token(),
                 )
             },
         );
@@ -261,28 +261,26 @@ pub async fn serve_with_shutdown(config: Config) -> Result<()> {
 
     if config.metrics.enable {
         let metrics = Metrics::new()?;
-        let shutdown_token = shutdown_token.clone();
         let mut metrics = Some(metrics);
         let listen_address = config.metrics.listen_address;
         let _ = lifecycle_manager.handle().spawn_spec(
             ServiceSpec::new("Metrics server").shutdown(ShutdownSpec::phase(ShutdownPhase::SINK)),
-            move |_ctx| {
+            move |ctx| {
                 let metrics = metrics.take().expect("metrics server factory called once");
-                create_metrics_server_future(listen_address, metrics, shutdown_token.clone())
+                create_metrics_server_future(listen_address, metrics, ctx.service_shutdown_token())
             },
         );
     }
 
     {
-        let shutdown_token_for_watcher = shutdown_token.clone();
         let mut watcher_worker = Some(clipboard_watcher_worker);
         let _ = lifecycle_manager.handle().spawn_spec(
             ServiceSpec::new("Clipboard Watcher worker")
                 .shutdown(ShutdownSpec::phase(ShutdownPhase::WORKER)),
-            move |_ctx| {
+            move |ctx| {
                 let worker =
                     watcher_worker.take().expect("clipboard watcher worker factory called once");
-                create_clipboard_watcher_worker_future(worker, shutdown_token_for_watcher.clone())
+                create_clipboard_watcher_worker_future(worker, ctx.service_shutdown_token())
             },
         );
     }
@@ -293,10 +291,11 @@ pub async fn serve_with_shutdown(config: Config) -> Result<()> {
         let _ = lifecycle_manager.handle().spawn_spec(
             ServiceSpec::new("Clipboard worker")
                 .shutdown(ShutdownSpec::phase(ShutdownPhase::WORKER)),
-            move |_ctx| {
+            move |ctx| {
                 create_clipboard_worker_future(
                     coordinator_for_worker.clone(),
                     handle_for_worker.clone(),
+                    ctx.service_shutdown_token(),
                 )
             },
         );
@@ -338,6 +337,34 @@ fn build_grpc_router(
         ))
 }
 
+async fn bind_unix_listener(path: &Path) -> Result<UnixListener> {
+    let bind_err = match UnixListener::bind(path) {
+        Ok(listener) => return Ok(listener),
+        Err(err) => err,
+    };
+    let context = || error::CreateUnixListenerSnafu { socket_path: path.to_path_buf() };
+
+    if bind_err.kind() != std::io::ErrorKind::AddrInUse {
+        return Err(bind_err).context(context());
+    }
+
+    // After an unclean shutdown the socket file may remain without a live
+    // listener.
+    match tokio::net::UnixStream::connect(path).await {
+        Err(connect_err)
+            if matches!(
+                connect_err.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            ) =>
+        {
+            tracing::warn!("Remove stale Unix domain socket `{}`", path.display());
+            tokio::fs::remove_file(path).await.context(context())?;
+            UnixListener::bind(path).context(context())
+        }
+        _ => Err(bind_err).context(context()),
+    }
+}
+
 fn create_grpc_local_socket_server_future(
     local_socket: PathBuf,
     grpc_access_token: Option<String>,
@@ -355,9 +382,7 @@ fn create_grpc_local_socket_server_future(
             return ExitStatus::FatalError(err);
         }
 
-        let uds_stream = match UnixListener::bind(&local_socket)
-            .context(error::CreateUnixListenerSnafu { socket_path: local_socket.clone() })
-        {
+        let uds_stream = match bind_unix_listener(&local_socket).await {
             Ok(uds) => UnixListenerStream::new(uds),
             Err(err) => return ExitStatus::FatalError(err),
         };
@@ -372,7 +397,7 @@ fn create_grpc_local_socket_server_future(
             build_grpc_router(grpc_access_token, clipboard_watcher, coordinator, shutdown_token)
                 .serve_with_incoming_shutdown(uds_stream, shutdown_signal)
                 .await
-                .context(error::StartTonicServerSnafu);
+                .context(error::StartTonicLocalServerSnafu { socket_path: local_socket.clone() });
 
         match result {
             Ok(()) => {
@@ -466,7 +491,7 @@ fn create_grpc_http_server_future(
             build_grpc_router(grpc_access_token, clipboard_watcher, coordinator, shutdown_token)
                 .serve_with_shutdown(listen_address, shutdown_signal)
                 .await
-                .context(error::StartTonicServerSnafu);
+                .context(error::StartTonicServerSnafu { listen_address });
 
         match result {
             Ok(()) => {
@@ -482,9 +507,10 @@ fn create_grpc_http_server_future(
 fn create_clipboard_worker_future(
     coordinator: Coordinator,
     handle: Handle<Error>,
+    shutdown_token: CancellationToken,
 ) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     async move {
-        match coordinator.run(handle).await {
+        match coordinator.run(handle, shutdown_token).await {
             Ok(()) => {
                 tracing::info!("Clipboard worker is shut down gracefully");
                 ExitStatus::Success
@@ -557,4 +583,29 @@ async fn serve_dbus(
     shutdown_token.cancelled().await;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind_unix_listener;
+
+    #[tokio::test]
+    async fn bind_unix_listener_removes_stale_socket() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("grpc.sock");
+        drop(tokio::net::UnixListener::bind(&path).expect("bind initial socket"));
+
+        let _listener = bind_unix_listener(&path).await.expect("rebind stale socket");
+        assert!(path.exists());
+    }
+
+    #[tokio::test]
+    async fn bind_unix_listener_keeps_live_socket() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("grpc.sock");
+        let _listener = tokio::net::UnixListener::bind(&path).expect("bind initial socket");
+
+        assert!(bind_unix_listener(&path).await.is_err());
+        assert!(path.exists());
+    }
 }

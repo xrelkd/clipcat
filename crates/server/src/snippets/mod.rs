@@ -106,10 +106,12 @@ async fn load(config: &config::SnippetConfig) -> HashMap<ClipEntry, Option<PathB
         config::SnippetConfig::Directory { name, path } => {
             tracing::trace!("Load snippet `{name}` from directory `{}`", path.display());
             let contents = futures::future::join_all(
-                clipcat_base::utils::fs::read_dir_recursively_async(&path)
-                    .await
-                    .into_iter()
-                    .map(async |file| (tokio::fs::read(&file).await.ok(), file)),
+                clipcat_base::utils::fs::read_dir_recursively_async(&path).await.into_iter().map(
+                    async |file| {
+                        let content = tokio::fs::read(&file).await.ok();
+                        (content, file)
+                    },
+                ),
             )
             .await
             .into_iter()

@@ -11,6 +11,7 @@ use std::{
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use lifeline::Handle;
 use tokio::{sync::broadcast, task::JoinSet};
+use tokio_util::sync::CancellationToken;
 
 pub use self::config::Config;
 use crate::{
@@ -241,7 +242,11 @@ impl Coordinator {
         reason = "Event loop keeps control flow explicit; splitting would fragment shutdown/flush \
                   logic"
     )]
-    pub async fn run(&self, handle: Handle<Error>) -> crate::Result<()> {
+    pub async fn run(
+        &self,
+        handle: Handle<Error>,
+        shutdown_token: CancellationToken,
+    ) -> crate::Result<()> {
         let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
         let mut tasks = JoinSet::new();
         let mut snippet_event_receiver = self.snippet_manager.subscribe();
@@ -284,7 +289,7 @@ impl Coordinator {
         }));
 
         drop(tasks.spawn({
-            let shutdown_token = handle.shutdown_token();
+            let shutdown_token = shutdown_token.clone();
             let flush_interval = self.config.history_flush_interval;
             async move {
                 let mut timer = tokio::time::interval(flush_interval);
