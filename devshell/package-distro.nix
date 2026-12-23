@@ -42,6 +42,12 @@ stdenv.mkDerivation {
 
     cp -r ${clipcat}/share/. $out/share/
 
+    desktop_file="$out/share/applications/clipcat-gui.desktop"
+    if [ -f "$desktop_file" ]; then
+      substituteInPlace "$desktop_file" \
+        --replace-fail "Exec=${clipcat}/bin/clipcat-gui" "Exec=clipcat-gui"
+    fi
+
     runHook postInstall
   '';
 
