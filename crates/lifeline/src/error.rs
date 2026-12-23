@@ -4,6 +4,9 @@ use std::{fmt, io};
 #[derive(Debug)]
 pub enum Error<E = std::convert::Infallible> {
     /// Joining a spawned task failed.
+    ///
+    /// Reserved for task-join failures; the runtime currently awaits tasks
+    /// through a `JoinSet` and does not construct this variant.
     JoinTask {
         /// Name of the task.
         name: String,

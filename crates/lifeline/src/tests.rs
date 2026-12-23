@@ -208,7 +208,7 @@ async fn restart_policy_restarts_failed_task() {
 async fn staged_shutdown_cancels_ingress_before_worker() {
     let manager = LifecycleManager::<Infallible>::builder()
         .without_signals()
-        .staged_shutdown(true)
+        .staged_shutdown()
         .build::<Infallible>();
     let handle = manager.handle();
     let order: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));

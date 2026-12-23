@@ -1,3 +1,11 @@
+//! Lifecycle and graceful-shutdown manager for Tokio services.
+//!
+//! See the [crate README](https://github.com/clipcat/clipcat/blob/develop/crates/lifeline/README.md)
+//! for a guide to shutdown tokens, staged shutdown, restarts, and
+//! observability.
+
+#![doc = include_str!("../README.md")]
+
 mod clock;
 mod error;
 mod event;

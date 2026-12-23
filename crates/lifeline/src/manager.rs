@@ -60,39 +60,75 @@ pub enum RuntimeMessage<E> {
 }
 
 /// Builder for [`LifecycleManager`].
-pub struct Builder {
+///
+/// The `STAGED` const parameter is determined by [`Builder::staged_shutdown`]
+/// and carried into [`LifecycleManager`] and [`Handle`] so that
+/// [`Handle::spawn`] is not available for staged lifecycles.
+pub struct Builder<const STAGED: bool = false> {
     #[cfg(unix)]
     pub(crate) signals: Vec<UnixSignal>,
     clock: ArcClock,
     shutdown_timeout: Option<Duration>,
-    staged_shutdown: bool,
 }
 
-impl Default for Builder {
+impl Default for Builder<false> {
     fn default() -> Self {
         Self {
             #[cfg(unix)]
             signals: vec![UnixSignal::interrupt(), UnixSignal::terminate()],
             clock: Arc::new(TokioClock),
             shutdown_timeout: None,
-            staged_shutdown: false,
         }
     }
 }
 
-impl std::fmt::Debug for Builder {
+impl<const STAGED: bool> std::fmt::Debug for Builder<STAGED> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Builder")
             .field("shutdown_timeout", &self.shutdown_timeout)
+            .field("staged_shutdown", &STAGED)
             .finish_non_exhaustive()
     }
 }
 
-impl Builder {
+impl Builder<false> {
     /// Creates a builder with default signals (`SIGINT`, `SIGTERM` on Unix).
     #[must_use]
     pub fn new() -> Self { Self::default() }
 
+    /// Enables staged shutdown by [`ShutdownPhase`].
+    ///
+    /// This changes the builder's type to `Builder<true>`, which builds a
+    /// `LifecycleManager<E, true>` whose `Handle` only exposes `spawn_spec`.
+    /// Every long-running service must observe
+    /// [`ServiceContext::service_shutdown_token`]; observing the root
+    /// [`Handle::shutdown_token`] instead will deadlock staged shutdown.
+    ///
+    /// Because `spawn` is only implemented for `Handle<E, false>`, attempting
+    /// to use it on a staged handle is a compile error:
+    ///
+    /// ```compile_fail
+    /// use std::convert::Infallible;
+    /// use lifeline::{ExitStatus, LifecycleManager};
+    ///
+    /// let manager = LifecycleManager::<Infallible>::builder()
+    ///     .staged_shutdown()
+    ///     .build();
+    /// let handle = manager.handle();
+    /// let _ = handle.spawn("worker", async { ExitStatus::Success });
+    /// ```
+    #[must_use]
+    pub fn staged_shutdown(self) -> Builder<true> {
+        Builder {
+            #[cfg(unix)]
+            signals: self.signals,
+            clock: self.clock,
+            shutdown_timeout: self.shutdown_timeout,
+        }
+    }
+}
+
+impl<const STAGED: bool> Builder<STAGED> {
     /// Replaces the configured Unix signals.
     #[cfg(unix)]
     #[must_use]
@@ -120,19 +156,13 @@ impl Builder {
     }
 
     /// Sets a global shutdown timeout. `None` waits forever.
+    ///
+    /// When the deadline is exceeded, remaining task watchers are aborted and
+    /// the root token is cancelled. This is a safety net, not a substitute for
+    /// services responding to their shutdown token.
     #[must_use]
     pub const fn shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = Some(timeout);
-        self
-    }
-
-    /// Enables staged shutdown by service phase.
-    ///
-    /// When disabled (default), global shutdown cancels the root token
-    /// immediately, preserving legacy behavior.
-    #[must_use]
-    pub const fn staged_shutdown(mut self, enabled: bool) -> Self {
-        self.staged_shutdown = enabled;
         self
     }
 
@@ -145,7 +175,7 @@ impl Builder {
 
     /// Builds a [`LifecycleManager`].
     #[must_use]
-    pub fn build<E>(self) -> LifecycleManager<E>
+    pub fn build<E>(self) -> LifecycleManager<E, STAGED>
     where
         E: Send + 'static,
     {
@@ -168,23 +198,23 @@ impl Builder {
             #[cfg(unix)]
             signals: self.signals,
             shutdown_timeout: self.shutdown_timeout,
-            staged_shutdown: self.staged_shutdown,
         }
     }
 }
 
 /// Manages task lifecycles and graceful shutdown.
-pub struct LifecycleManager<E = std::convert::Infallible> {
-    handle: Handle<E>,
+///
+/// `STAGED` is `true` when built from [`Builder::staged_shutdown`].
+pub struct LifecycleManager<E = std::convert::Infallible, const STAGED: bool = false> {
+    handle: Handle<E, STAGED>,
     rx: mpsc::UnboundedReceiver<RuntimeMessage<E>>,
     health: Arc<health::HealthRegistry>,
     #[cfg(unix)]
     pub(crate) signals: Vec<UnixSignal>,
     shutdown_timeout: Option<Duration>,
-    staged_shutdown: bool,
 }
 
-impl<E> std::fmt::Debug for LifecycleManager<E> {
+impl<E, const STAGED: bool> std::fmt::Debug for LifecycleManager<E, STAGED> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LifecycleManager").finish_non_exhaustive()
     }
@@ -205,7 +235,7 @@ struct RunningTask<E> {
     factory: ServiceFactory<E>,
 }
 
-impl<E> LifecycleManager<E>
+impl<E> LifecycleManager<E, false>
 where
     E: Send + 'static,
 {
@@ -217,11 +247,7 @@ where
     #[must_use]
     pub fn builder() -> Builder { Builder::new() }
 
-    /// Returns a cloneable handle.
-    #[must_use]
-    pub fn handle(&self) -> Handle<E> { self.handle.clone() }
-
-    /// Spawns a named task.
+    /// Spawns a named one-shot task on a non-staged lifecycle.
     pub fn spawn<F>(&self, name: impl Into<String>, fut: F) -> &Self
     where
         F: Future<Output = ExitStatus<E>> + Send + 'static,
@@ -229,6 +255,15 @@ where
         let _unused = self.handle.spawn(name, fut);
         self
     }
+}
+
+impl<E, const STAGED: bool> LifecycleManager<E, STAGED>
+where
+    E: Send + 'static,
+{
+    /// Returns a cloneable handle.
+    #[must_use]
+    pub fn handle(&self) -> Handle<E, STAGED> { self.handle.clone() }
 
     /// Spawns a service described by [`ServiceSpec`] using a reusable factory.
     pub fn spawn_spec<F>(&self, spec: ServiceSpec, factory: F) -> &Self
@@ -245,10 +280,13 @@ where
 
     /// Runs until shutdown is triggered and all managed tasks have exited.
     ///
+    /// Without `shutdown_timeout`, a task that ignores cancellation will keep
+    /// `serve()` from returning forever.
+    ///
     /// # Errors
     ///
-    /// Returns an error if signal installation fails, a task join fails,
-    /// or a task reports an error.
+    /// Returns an error if signal installation fails or a task reports an
+    /// error (fatal tasks, or critical `ExitStatus::Error` when not restarted).
     #[expect(
         clippy::too_many_lines,
         reason = "Lifecycle event loop coordinates spawn/shutdown/restart in one place for clarity"
@@ -263,7 +301,7 @@ where
         let signals = self.signals;
         let health = Arc::clone(&self.health);
         let shutdown_timeout = self.shutdown_timeout;
-        let staged_shutdown = self.staged_shutdown;
+        let staged_shutdown = STAGED;
         let next_id = Arc::clone(&self.handle.next_id);
         drop(self.handle);
 

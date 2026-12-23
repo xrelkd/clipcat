@@ -23,7 +23,9 @@ pub enum TaskState {
     Failed,
     /// Exited with a fatal error.
     Fatal,
-    /// Cancelled by shutdown.
+    /// Reserved for cancellation reporting. Currently tasks cancelled by
+    /// shutdown report [`Self::Succeeded`] when they return
+    /// [`crate::ExitStatus::Success`].
     Cancelled,
 }
 

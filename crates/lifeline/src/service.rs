@@ -18,13 +18,22 @@ pub enum ServiceKind {
     Supervisor,
 }
 
-/// Whether task failure should tear down the whole runtime.
+/// Whether a task's non-fatal error is surfaced by [`LifecycleManager::serve`].
+///
+/// Criticality does not control global shutdown: only
+/// [`ExitStatus::FatalError`] triggers graceful shutdown, regardless of this
+/// value.
+///
+/// [`LifecycleManager::serve`]: crate::LifecycleManager::serve
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Criticality {
-    /// Failure triggers global shutdown.
+    /// An [`ExitStatus::Error`] (when not restarted) is returned from
+    /// `serve()` as [`crate::Error::Task`] after the runtime finishes shutting
+    /// down.
     #[default]
     Critical,
-    /// Failure is reported but does not trigger global shutdown.
+    /// An [`ExitStatus::Error`] is logged and recorded in health, but is not
+    /// returned as a `serve()` error.
     NonCritical,
 }
 
@@ -124,29 +133,16 @@ impl Default for ShutdownPhase {
 }
 
 /// Shutdown behavior for a service.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ShutdownSpec {
-    /// Phase/group used for staged shutdown.
+    /// Phase/group used for staged shutdown. Lower phases are cancelled first.
     pub phase: ShutdownPhase,
-    /// Timeout before the runtime marks the task as hung during shutdown.
-    pub timeout: Option<Duration>,
-}
-
-impl Default for ShutdownSpec {
-    fn default() -> Self { Self { phase: ShutdownPhase::WORKER, timeout: None } }
 }
 
 impl ShutdownSpec {
     /// Creates a shutdown spec with a phase.
     #[must_use]
-    pub const fn phase(phase: ShutdownPhase) -> Self { Self { phase, timeout: None } }
-
-    /// Sets timeout.
-    #[must_use]
-    pub const fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = Some(timeout);
-        self
-    }
+    pub const fn phase(phase: ShutdownPhase) -> Self { Self { phase } }
 }
 
 /// Static specification for a managed service.
@@ -235,11 +231,20 @@ impl ServiceContext {
         Self { shutdown_token, service_shutdown_token, health, clock }
     }
 
-    /// Returns the global shutdown token.
+    /// Returns the global (root) shutdown token.
+    ///
+    /// In staged mode this token is only cancelled after all phases complete,
+    /// so long-running services should observe
+    /// [`Self::service_shutdown_token`] instead.
     #[must_use]
     pub fn shutdown_token(&self) -> CancellationToken { self.shutdown_token.clone() }
 
     /// Returns this service's shutdown token (phase-aware staged shutdown).
+    ///
+    /// In classic mode this is a child of the root token and is cancelled at
+    /// the same time. In staged mode it is cancelled when this service's
+    /// [`ShutdownPhase`] becomes the earliest active phase; a fresh child token
+    /// is created on every spawn/restart.
     #[must_use]
     pub fn service_shutdown_token(&self) -> CancellationToken {
         self.service_shutdown_token.clone()
