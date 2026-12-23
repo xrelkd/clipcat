@@ -30,6 +30,7 @@ members = [
   "crates/metrics",
   "crates/proto",
   "crates/server",
+  "crates/lifeline",
 ]
 
 [workspace.dependencies]
@@ -48,7 +49,7 @@ toml       = "1.1"
 
 async-trait = "0.1"
 futures = "0.3"
-sigfinn = "0.2"
+lifeline = { path = "./crates/lifeline" }
 tokio = { version = "1", features = [
   "fs",
   "io-std",

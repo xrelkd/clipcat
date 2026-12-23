@@ -25,10 +25,11 @@ use std::{net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc};
 
 use clipcat_proto::{ClipsServer, SystemServer, WatcherServer};
 use futures::FutureExt;
-use sigfinn::{ExitStatus, Handle, LifecycleManager, Shutdown};
+use lifeline::{ExitStatus, Handle, LifecycleManager};
 use snafu::ResultExt;
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
+use tokio_util::sync::CancellationToken;
 
 pub use self::{
     config::Config,
@@ -169,11 +170,13 @@ pub async fn serve_with_shutdown(
     };
 
     let lifecycle_manager = LifecycleManager::<Error>::new();
+    let handle = lifecycle_manager.handle();
+    let shutdown_token = handle.shutdown_token();
 
     if desktop_notification_config.enable {
-        let _handle = lifecycle_manager.spawn(
+        let _ = lifecycle_manager.spawn(
             "Desktop notification worker",
-            create_desktop_notification_worker_future(notification_worker),
+            create_desktop_notification_worker_future(notification_worker, shutdown_token.clone()),
         );
     }
 
@@ -187,9 +190,14 @@ pub async fn serve_with_shutdown(
         ))
     ))]
     if dbus.enable {
-        let _handle = lifecycle_manager.spawn(
+        let _ = lifecycle_manager.spawn(
             "D-Bus",
-            create_dbus_service_future(coordinator.watcher(), coordinator.clone(), dbus.identifier),
+            create_dbus_service_future(
+                coordinator.watcher(),
+                coordinator.clone(),
+                dbus.identifier,
+                shutdown_token.clone(),
+            ),
         );
     }
 
@@ -197,25 +205,27 @@ pub async fn serve_with_shutdown(
     drop(dbus);
 
     if let Some(grpc_listen_address) = grpc_listen_address {
-        let _handle = lifecycle_manager.spawn(
+        let _ = lifecycle_manager.spawn(
             "gRPC HTTP server",
             create_grpc_http_server_future(
                 grpc_listen_address,
                 grpc_access_token.clone(),
                 coordinator.watcher(),
                 coordinator.clone(),
+                shutdown_token.clone(),
             ),
         );
     }
 
     if let Some(grpc_local_socket) = grpc_local_socket {
-        let _handle = lifecycle_manager.spawn(
+        let _ = lifecycle_manager.spawn(
             "gRPC local socket server",
             create_grpc_local_socket_server_future(
                 grpc_local_socket,
                 grpc_access_token,
                 coordinator.watcher(),
                 coordinator.clone(),
+                shutdown_token.clone(),
             ),
         );
     }
@@ -223,18 +233,22 @@ pub async fn serve_with_shutdown(
     if metrics_config.enable {
         let metrics = Metrics::new()?;
 
-        let _handle = lifecycle_manager.spawn(
+        let _ = lifecycle_manager.spawn(
             "Metrics server",
-            create_metrics_server_future(metrics_config.listen_address, metrics),
+            create_metrics_server_future(
+                metrics_config.listen_address,
+                metrics,
+                shutdown_token.clone(),
+            ),
         );
     }
 
-    let handle = lifecycle_manager.spawn(
+    let _ = lifecycle_manager.spawn(
         "Clipboard Watcher worker",
-        create_clipboard_watcher_worker_future(clipboard_watcher_worker),
+        create_clipboard_watcher_worker_future(clipboard_watcher_worker, shutdown_token),
     );
 
-    let _handle = lifecycle_manager.spawn(
+    let _ = lifecycle_manager.spawn(
         "Clipboard worker",
         create_clipboard_worker_future(
             coordinator,
@@ -246,9 +260,13 @@ pub async fn serve_with_shutdown(
 
     notification.on_started();
 
-    if let Ok(Err(err)) = lifecycle_manager.serve().await {
+    if let Err(err) = lifecycle_manager.serve().await {
         tracing::error!("{err}");
-        Err(err)
+        Err(match err {
+            lifeline::Error::FatalTask { error, .. } | lifeline::Error::Task { error, .. } => error,
+            lifeline::Error::UnixSignal { signal, source } => Error::UnixSignal { signal, source },
+            lifeline::Error::JoinTask { name, source } => Error::JoinTask { name, source },
+        })
     } else {
         drop(snippets_watcher);
         Ok(())
@@ -260,66 +278,60 @@ fn create_grpc_local_socket_server_future(
     grpc_access_token: Option<String>,
     clipboard_watcher: ClipboardWatcher,
     coordinator: Coordinator,
-) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
-    move |signal| {
-        async move {
-            tracing::info!("Listen Clipcat gRPC endpoint on {}", local_socket.display());
-            if let Some(local_socket_parent) = local_socket.parent()
-                && let Err(err) = tokio::fs::create_dir_all(&local_socket_parent)
-                    .await
-                    .context(error::CreateUnixListenerSnafu { socket_path: local_socket.clone() })
-            {
-                return ExitStatus::FatalError(err);
-            }
-
-            let uds_stream = match UnixListener::bind(&local_socket)
-                .context(error::CreateUnixListenerSnafu { socket_path: local_socket.clone() })
-            {
-                Ok(uds) => UnixListenerStream::new(uds),
-                Err(err) => return ExitStatus::FatalError(err),
-            };
-
-            let interceptor = grpc::Interceptor::new(grpc_access_token);
-            let shutdown_token = tokio_util::sync::CancellationToken::new();
-            let shutdown_signal = {
-                let shutdown_token = shutdown_token.clone();
-                async move {
-                    signal.await;
-                    shutdown_token.cancel();
-                }
-            };
-            let result = tonic::transport::Server::builder()
-                .add_service(SystemServer::with_interceptor(
-                    grpc::SystemService::new(),
-                    interceptor.clone(),
-                ))
-                .add_service(WatcherServer::with_interceptor(
-                    grpc::WatcherService::new(clipboard_watcher),
-                    interceptor.clone(),
-                ))
-                .add_service(ClipsServer::with_interceptor(
-                    grpc::ClipsService::new(coordinator, shutdown_token),
-                    interceptor,
-                ))
-                .serve_with_incoming_shutdown(uds_stream, shutdown_signal)
+    shutdown_token: CancellationToken,
+) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
+    async move {
+        tracing::info!("Listen Clipcat gRPC endpoint on {}", local_socket.display());
+        if let Some(local_socket_parent) = local_socket.parent()
+            && let Err(err) = tokio::fs::create_dir_all(&local_socket_parent)
                 .await
-                .context(error::StartTonicServerSnafu);
-
-            match result {
-                Ok(()) => {
-                    tracing::info!(
-                        "Remove Unix domain socket `{path}`",
-                        path = local_socket.display()
-                    );
-                    drop(tokio::fs::remove_file(local_socket).await);
-                    tracing::info!("gRPC local socket server is shut down gracefully");
-                    ExitStatus::Success
-                }
-                Err(err) => ExitStatus::FatalError(err),
-            }
+                .context(error::CreateUnixListenerSnafu { socket_path: local_socket.clone() })
+        {
+            return ExitStatus::FatalError(err);
         }
-        .boxed()
+
+        let uds_stream = match UnixListener::bind(&local_socket)
+            .context(error::CreateUnixListenerSnafu { socket_path: local_socket.clone() })
+        {
+            Ok(uds) => UnixListenerStream::new(uds),
+            Err(err) => return ExitStatus::FatalError(err),
+        };
+
+        let interceptor = grpc::Interceptor::new(grpc_access_token);
+        let shutdown_signal = {
+            let shutdown_token = shutdown_token.clone();
+            async move {
+                shutdown_token.cancelled().await;
+            }
+        };
+        let result = tonic::transport::Server::builder()
+            .add_service(SystemServer::with_interceptor(
+                grpc::SystemService::new(),
+                interceptor.clone(),
+            ))
+            .add_service(WatcherServer::with_interceptor(
+                grpc::WatcherService::new(clipboard_watcher),
+                interceptor.clone(),
+            ))
+            .add_service(ClipsServer::with_interceptor(
+                grpc::ClipsService::new(coordinator, shutdown_token),
+                interceptor,
+            ))
+            .serve_with_incoming_shutdown(uds_stream, shutdown_signal)
+            .await
+            .context(error::StartTonicServerSnafu);
+
+        match result {
+            Ok(()) => {
+                tracing::info!("Remove Unix domain socket `{path}`", path = local_socket.display());
+                drop(tokio::fs::remove_file(local_socket).await);
+                tracing::info!("gRPC local socket server is shut down gracefully");
+                ExitStatus::Success
+            }
+            Err(err) => ExitStatus::FatalError(err),
+        }
     }
+    .boxed()
 }
 
 #[cfg(all(
@@ -335,69 +347,50 @@ fn create_dbus_service_future(
     clipboard_watcher: ClipboardWatcher,
     coordinator: Coordinator,
     identifier: Option<String>,
-) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
-    move |signal| {
-        async move {
-            match serve_dbus(clipboard_watcher, coordinator, identifier, signal).await {
-                Ok(()) => {
-                    tracing::info!("D-Bus service is shut down gracefully");
-                    ExitStatus::Success
-                }
-                Err(err) => ExitStatus::FatalError(err),
+    shutdown_token: CancellationToken,
+) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
+    async move {
+        match serve_dbus(clipboard_watcher, coordinator, identifier, shutdown_token).await {
+            Ok(()) => {
+                tracing::info!("D-Bus service is shut down gracefully");
+                ExitStatus::Success
             }
+            Err(err) => ExitStatus::FatalError(err),
         }
-        .boxed()
     }
+    .boxed()
 }
 
 fn create_desktop_notification_worker_future(
     worker: notification::NotificationWorker,
-) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
-    move |signal| {
-        async move {
-            tracing::info!("Desktop notification worker is started");
-            let shutdown_token = tokio_util::sync::CancellationToken::new();
-            drop(tokio::spawn({
-                let shutdown_token = shutdown_token.clone();
-                async move {
-                    signal.await;
-                    shutdown_token.cancel();
-                }
-            }));
-            worker.serve(shutdown_token).await;
-            tracing::info!("Desktop notification worker is shut down gracefully");
-            ExitStatus::Success
-        }
-        .boxed()
+    shutdown_token: CancellationToken,
+) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
+    async move {
+        tracing::info!("Desktop notification worker is started");
+        worker.serve(shutdown_token.clone()).await;
+        tracing::info!("Desktop notification worker is shut down gracefully");
+        ExitStatus::Success
     }
+    .boxed()
 }
 
 fn create_clipboard_watcher_worker_future(
     worker: ClipboardWatcherWorker,
-) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
-    move |signal| {
-        async move {
-            tracing::info!("Clipboard Watcher worker is started");
-            let shutdown_token = tokio_util::sync::CancellationToken::new();
-            drop(tokio::spawn({
-                let shutdown_token = shutdown_token.clone();
-                async move {
-                    signal.await;
-                    shutdown_token.cancel();
-                }
-            }));
-            let result =
-                worker.serve(shutdown_token).await.context(error::ServeClipboardWatcherWorkerSnafu);
-            match result {
-                Ok(()) => {
-                    tracing::info!("Clipboard Watcher worker is shut down gracefully");
-                    ExitStatus::Success
-                }
-                Err(err) => ExitStatus::FatalError(err),
+    shutdown_token: CancellationToken,
+) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
+    async move {
+        tracing::info!("Clipboard Watcher worker is started");
+        let result =
+            worker.serve(shutdown_token).await.context(error::ServeClipboardWatcherWorkerSnafu);
+        match result {
+            Ok(()) => {
+                tracing::info!("Clipboard Watcher worker is shut down gracefully");
+                ExitStatus::Success
             }
+            Err(err) => ExitStatus::FatalError(err),
         }
-        .boxed()
     }
+    .boxed()
 }
 
 fn create_grpc_http_server_future(
@@ -405,47 +398,44 @@ fn create_grpc_http_server_future(
     grpc_access_token: Option<String>,
     clipboard_watcher: ClipboardWatcher,
     coordinator: Coordinator,
-) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
-    move |signal| {
-        async move {
-            tracing::info!("Listen Clipcat gRPC endpoint on {listen_address}");
+    shutdown_token: CancellationToken,
+) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
+    async move {
+        tracing::info!("Listen Clipcat gRPC endpoint on {listen_address}");
 
-            let interceptor = grpc::Interceptor::new(grpc_access_token);
-            let shutdown_token = tokio_util::sync::CancellationToken::new();
-            let shutdown_signal = {
-                let shutdown_token = shutdown_token.clone();
-                async move {
-                    signal.await;
-                    shutdown_token.cancel();
-                }
-            };
-            let result = tonic::transport::Server::builder()
-                .add_service(SystemServer::with_interceptor(
-                    grpc::SystemService::new(),
-                    interceptor.clone(),
-                ))
-                .add_service(WatcherServer::with_interceptor(
-                    grpc::WatcherService::new(clipboard_watcher),
-                    interceptor.clone(),
-                ))
-                .add_service(ClipsServer::with_interceptor(
-                    grpc::ClipsService::new(coordinator, shutdown_token),
-                    interceptor,
-                ))
-                .serve_with_shutdown(listen_address, shutdown_signal)
-                .await
-                .context(error::StartTonicServerSnafu);
-
-            match result {
-                Ok(()) => {
-                    tracing::info!("gRPC HTTP server is shut down gracefully");
-                    ExitStatus::Success
-                }
-                Err(err) => ExitStatus::FatalError(err),
+        let interceptor = grpc::Interceptor::new(grpc_access_token);
+        let shutdown_signal = {
+            let shutdown_token = shutdown_token.clone();
+            async move {
+                shutdown_token.cancelled().await;
             }
+        };
+        let result = tonic::transport::Server::builder()
+            .add_service(SystemServer::with_interceptor(
+                grpc::SystemService::new(),
+                interceptor.clone(),
+            ))
+            .add_service(WatcherServer::with_interceptor(
+                grpc::WatcherService::new(clipboard_watcher),
+                interceptor.clone(),
+            ))
+            .add_service(ClipsServer::with_interceptor(
+                grpc::ClipsService::new(coordinator, shutdown_token),
+                interceptor,
+            ))
+            .serve_with_shutdown(listen_address, shutdown_signal)
+            .await
+            .context(error::StartTonicServerSnafu);
+
+        match result {
+            Ok(()) => {
+                tracing::info!("gRPC HTTP server is shut down gracefully");
+                ExitStatus::Success
+            }
+            Err(err) => ExitStatus::FatalError(err),
         }
-        .boxed()
     }
+    .boxed()
 }
 
 fn create_clipboard_worker_future(
@@ -453,71 +443,45 @@ fn create_clipboard_worker_future(
     synchronize_selection_with_clipboard: bool,
     snippet_event_receiver: SnippetWatcherEventReceiver,
     handle: Handle<Error>,
-) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
-    move |shutdown_signal| {
-        async move {
-            let shutdown_token = tokio_util::sync::CancellationToken::new();
-            drop(tokio::spawn({
-                let shutdown_token = shutdown_token.clone();
-                async move {
-                    shutdown_signal.await;
-                    shutdown_token.cancel();
-                }
-            }));
-            match serve_worker(
-                coordinator,
-                synchronize_selection_with_clipboard,
-                snippet_event_receiver,
-                handle,
-                shutdown_token,
-            )
+) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
+    async move {
+        match coordinator
+            .run(synchronize_selection_with_clipboard, snippet_event_receiver, handle)
             .await
-            {
-                Ok(()) => {
-                    tracing::info!("Clipboard worker is shut down gracefully");
-                    ExitStatus::Success
-                }
-                Err(err) => ExitStatus::FatalError(err),
+        {
+            Ok(()) => {
+                tracing::info!("Clipboard worker is shut down gracefully");
+                ExitStatus::Success
             }
+            Err(err) => ExitStatus::FatalError(err),
         }
-        .boxed()
     }
+    .boxed()
 }
 
 fn create_metrics_server_future<Metrics>(
     listen_address: SocketAddr,
     metrics: Metrics,
-) -> impl FnOnce(Shutdown) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>>
+    shutdown_token: CancellationToken,
+) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>>
 where
     Metrics: clipcat_metrics::Metrics + 'static,
 {
-    move |signal| {
-        async move {
-            tracing::info!("Listen metrics endpoint on {listen_address}");
-            let result =
-                clipcat_metrics::start_metrics_server(listen_address, metrics, signal).await;
-            match result {
-                Ok(()) => {
-                    tracing::info!("Metrics server is shut down gracefully");
-                    ExitStatus::Success
-                }
-                Err(err) => ExitStatus::FatalError(Error::from(err)),
+    async move {
+        tracing::info!("Listen metrics endpoint on {listen_address}");
+        let result = clipcat_metrics::start_metrics_server(listen_address, metrics, async move {
+            shutdown_token.cancelled().await;
+        })
+        .await;
+        match result {
+            Ok(()) => {
+                tracing::info!("Metrics server is shut down gracefully");
+                ExitStatus::Success
             }
+            Err(err) => ExitStatus::FatalError(Error::from(err)),
         }
-        .boxed()
     }
-}
-
-async fn serve_worker(
-    coordinator: Coordinator,
-    synchronize_selection_with_clipboard: bool,
-    snippet_event_receiver: SnippetWatcherEventReceiver,
-    handle: Handle<Error>,
-    shutdown_token: tokio_util::sync::CancellationToken,
-) -> Result<()> {
-    coordinator
-        .run(synchronize_selection_with_clipboard, snippet_event_receiver, handle, shutdown_token)
-        .await
+    .boxed()
 }
 
 #[cfg(all(
@@ -533,7 +497,7 @@ async fn serve_dbus(
     clipboard_watcher: ClipboardWatcher,
     coordinator: Coordinator,
     identifier: Option<String>,
-    signal: Shutdown,
+    shutdown_token: CancellationToken,
 ) -> Result<()> {
     let dbus_service_name = identifier.map_or_else(
         || clipcat_base::DBUS_SERVICE_NAME.to_string(),
@@ -554,7 +518,7 @@ async fn serve_dbus(
         .await?;
 
     tracing::info!("D-Bus service is created");
-    signal.await;
+    shutdown_token.cancelled().await;
 
     Ok(())
 }

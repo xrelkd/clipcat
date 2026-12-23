@@ -39,6 +39,12 @@ pub enum Error {
 
     #[snafu(display("{source}"))]
     Metrics { source: clipcat_metrics::Error },
+
+    #[snafu(display("Failed to install Unix signal listener for {signal}: {source}"))]
+    UnixSignal { signal: &'static str, source: std::io::Error },
+
+    #[snafu(display("Failed to join task `{name}`: {source}"))]
+    JoinTask { name: String, source: tokio::task::JoinError },
 }
 
 impl From<zbus::Error> for Error {
