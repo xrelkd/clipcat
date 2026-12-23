@@ -7,10 +7,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[snafu(visibility(pub))]
 pub enum Error {
     /// The system tray could not be spawned.
-    #[snafu(display("Could not spawn system tray, error: {source}"))]
+    #[snafu(display("Could not spawn system tray, error: {message}"))]
     SpawnTray {
-        /// Underlying ksni error.
-        source: ksni::Error,
+        /// Human-readable error message.
+        message: String,
     },
 
     /// Clipboard subscription failed.

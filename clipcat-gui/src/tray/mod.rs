@@ -1,19 +1,17 @@
-mod config;
+pub mod config;
 pub mod error;
-mod event;
-mod menu;
+pub mod event;
 
 use std::time::Duration;
 
-use ksni::TrayMethods as _;
 use snafu::ResultExt;
 use tokio::sync::mpsc as tokio_mpsc;
 
 pub use self::{
     config::Config,
     error::{Error, Result},
+    event::Event,
 };
-use self::{event::Event, menu::ClipcatTray};
 use crate::{
     cli::ManagerPage,
     daemon::{
@@ -22,30 +20,53 @@ use crate::{
     },
 };
 
+/// Platform-specific tray backend.
+pub trait Backend: Send + Sync {
+    /// Backend handle type.
+    type Handle: Send;
+
+    /// Spawns the tray backend.
+    fn spawn(
+        &self,
+        tx: tokio_mpsc::UnboundedSender<Event>,
+    ) -> impl Future<Output = std::result::Result<Self::Handle, String>> + Send;
+
+    /// Replaces the current clip list shown by the tray.
+    fn set_clips(
+        handle: &Self::Handle,
+        clips: Vec<clipcat_base::ClipEntryMetadata>,
+    ) -> impl Future<Output = ()> + Send;
+
+    /// Applies a single clip event to the tray state.
+    fn apply_event(
+        handle: &Self::Handle,
+        event: clipcat_client::ClipEvent,
+    ) -> impl Future<Output = ()> + Send;
+
+    /// Shuts down the tray backend.
+    fn shutdown(handle: Self::Handle) -> impl Future<Output = ()> + Send;
+}
+
 /// Runs the tray mode event loop.
 ///
 /// # Errors
 ///
 /// Returns an error if the tray cannot be initialized.
-pub async fn run(config: Config) -> Result<()> {
+pub async fn run<B>(config: Config, backend: B) -> Result<()>
+where
+    B: Backend,
+{
     let monitor_config = MonitorConfig::from_tray_config(&config);
     let mut daemon_monitor = DaemonMonitor::ensure_running(&monitor_config).await?;
     tracing::info!("clipcatd ownership: {}", daemon_monitor.ownership().as_str());
 
     let (event_tx, mut event_rx) = tokio_mpsc::unbounded_channel::<Event>();
 
-    let tray = ClipcatTray {
-        clips: Vec::new(),
-        preview_length: config.daemon.preview_length,
-        menu_length: config.menu_length,
-        event_tx: event_tx.clone(),
-    };
-
-    let handle = match tray.spawn().await.context(error::SpawnTraySnafu) {
+    let handle = match backend.spawn(event_tx.clone()).await {
         Ok(handle) => handle,
-        Err(err) => {
+        Err(message) => {
             daemon_monitor.shutdown().await;
-            return Err(err);
+            return Err(Error::SpawnTray { message });
         }
     };
 
@@ -58,13 +79,13 @@ pub async fn run(config: Config) -> Result<()> {
     while let Some(event) = event_rx.recv().await {
         match event {
             Event::Refresh | Event::SubscriptionDisconnected => match client.list().await {
-                Ok(clips) => update_state(&handle, clips).await,
+                Ok(clips) => B::set_clips(&handle, clips).await,
                 Err(err) => {
                     tracing::warn!("Failed to fetch clips: {err}");
                 }
             },
             Event::ClipSubscription(clip_event) => {
-                apply_clip_event(&handle, clip_event).await;
+                B::apply_event(&handle, clip_event).await;
             }
             Event::PromoteClip { id } => match client.promote(id).await {
                 Ok(()) => {
@@ -80,13 +101,15 @@ pub async fn run(config: Config) -> Result<()> {
             }
             Event::Quit => {
                 tracing::info!("Quit requested from tray menu");
-                handle.shutdown().await;
-                break;
+                B::shutdown(handle).await;
+                daemon_monitor.shutdown().await;
+                return Ok(());
             }
             Event::Shutdown => {
                 tracing::info!("Shutdown signal received, exiting tray");
-                handle.shutdown().await;
-                break;
+                B::shutdown(handle).await;
+                daemon_monitor.shutdown().await;
+                return Ok(());
             }
         }
     }
@@ -176,8 +199,6 @@ async fn subscribe_once(
         .await
         .map_err(|err| Error::SubscribeClips { message: err.to_string() })?;
 
-    // Resync after (re)connect to avoid missing events around subscription
-    // setup.
     if event_tx.send(Event::Refresh).is_err() {
         return Ok(());
     }
@@ -190,42 +211,6 @@ async fn subscribe_once(
     }
 
     Err(Error::SubscribeClips { message: String::from("subscription stream ended") })
-}
-
-async fn update_state(
-    handle: &ksni::Handle<ClipcatTray>,
-    clips: Vec<clipcat_base::ClipEntryMetadata>,
-) {
-    let _ = handle
-        .update(|tray: &mut ClipcatTray| {
-            tray.clips = clips;
-        })
-        .await;
-}
-
-async fn apply_clip_event(handle: &ksni::Handle<ClipcatTray>, event: clipcat_client::ClipEvent) {
-    let _ = handle
-        .update(|tray: &mut ClipcatTray| match event {
-            clipcat_client::ClipEvent::Inserted { metadata } => {
-                tray.clips.retain(|clip| clip.id != metadata.id);
-                tray.clips.insert(0, metadata);
-            }
-            clipcat_client::ClipEvent::Removed { id } => {
-                tray.clips.retain(|clip| clip.id != id);
-            }
-            clipcat_client::ClipEvent::BatchRemoved { ids } => {
-                tray.clips.retain(|clip| !ids.contains(&clip.id));
-            }
-            clipcat_client::ClipEvent::Cleared => {
-                tray.clips.clear();
-            }
-            clipcat_client::ClipEvent::Marked { .. } => {}
-            clipcat_client::ClipEvent::Replaced { old_id, new_metadata } => {
-                tray.clips.retain(|clip| clip.id != old_id && clip.id != new_metadata.id);
-                tray.clips.insert(0, new_metadata);
-            }
-        })
-        .await;
 }
 
 fn spawn_manager_process(page: ManagerPage) {

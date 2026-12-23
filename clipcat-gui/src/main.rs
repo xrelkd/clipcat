@@ -1,16 +1,10 @@
-#[cfg(target_os = "linux")]
 mod cli;
-#[cfg(target_os = "linux")]
 mod config;
-#[cfg(target_os = "linux")]
 mod daemon;
-#[cfg(target_os = "linux")]
 mod error;
-#[cfg(target_os = "linux")]
 mod manager;
-#[cfg(target_os = "linux")]
+mod platform;
 mod single_instance;
-#[cfg(target_os = "linux")]
 mod tray;
 
 #[cfg(target_os = "linux")]
@@ -22,7 +16,12 @@ mod shadow {
 }
 
 #[cfg(target_os = "macos")]
-mod macos;
+mod macos {
+    pub fn main() {
+        eprintln!("clipcat-gui: macOS GUI is not implemented yet.");
+        std::process::exit(1);
+    }
+}
 
 #[cfg(target_os = "linux")]
 fn main() {

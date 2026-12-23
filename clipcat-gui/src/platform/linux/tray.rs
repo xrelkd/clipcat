@@ -1,15 +1,18 @@
 use clipcat_base::ClipEntryMetadata;
-use ksni::menu::{MenuItem, StandardItem};
+use ksni::{
+    TrayMethods as _,
+    menu::{MenuItem, StandardItem},
+};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::tray::event::Event;
+use crate::tray::{self, Event};
 
 const EMBEDDED_TRAY_ICON_PNG: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../assets/icons/hicolor/128x128/apps/clipcat.png"
 ));
 
-/// System tray state and menu rendering for `clipcat-gui`.
+/// System tray state and menu rendering for Linux (ksni/StatusNotifierItem).
 pub struct ClipcatTray {
     /// Cached clip metadata shown in the tray menu.
     pub clips: Vec<ClipEntryMetadata>,
@@ -145,4 +148,67 @@ fn make_label(clip: &ClipEntryMetadata, preview_length: usize) -> String {
     } else {
         truncated
     }
+}
+
+/// Linux tray backend (ksni).
+#[derive(Clone, Debug)]
+pub struct LinuxTrayBackend {
+    preview_length: usize,
+    menu_length: usize,
+}
+
+impl LinuxTrayBackend {
+    #[must_use]
+    pub const fn new(config: &tray::Config) -> Self {
+        Self { preview_length: config.daemon.preview_length, menu_length: config.menu_length }
+    }
+}
+
+impl tray::Backend for LinuxTrayBackend {
+    type Handle = ksni::Handle<ClipcatTray>;
+
+    async fn spawn(&self, tx: UnboundedSender<Event>) -> Result<Self::Handle, String> {
+        let tray = ClipcatTray {
+            clips: Vec::new(),
+            preview_length: self.preview_length,
+            menu_length: self.menu_length,
+            event_tx: tx,
+        };
+        tray.spawn().await.map_err(|err| err.to_string())
+    }
+
+    async fn set_clips(handle: &Self::Handle, clips: Vec<ClipEntryMetadata>) {
+        let _ = handle
+            .update(|tray: &mut ClipcatTray| {
+                tray.clips = clips;
+            })
+            .await;
+    }
+
+    async fn apply_event(handle: &Self::Handle, event: clipcat_client::ClipEvent) {
+        let _ = handle
+            .update(|tray: &mut ClipcatTray| match event {
+                clipcat_client::ClipEvent::Inserted { metadata } => {
+                    tray.clips.retain(|clip| clip.id != metadata.id);
+                    tray.clips.insert(0, metadata);
+                }
+                clipcat_client::ClipEvent::Removed { id } => {
+                    tray.clips.retain(|clip| clip.id != id);
+                }
+                clipcat_client::ClipEvent::BatchRemoved { ids } => {
+                    tray.clips.retain(|clip| !ids.contains(&clip.id));
+                }
+                clipcat_client::ClipEvent::Cleared => {
+                    tray.clips.clear();
+                }
+                clipcat_client::ClipEvent::Marked { .. } => {}
+                clipcat_client::ClipEvent::Replaced { old_id, new_metadata } => {
+                    tray.clips.retain(|clip| clip.id != old_id && clip.id != new_metadata.id);
+                    tray.clips.insert(0, new_metadata);
+                }
+            })
+            .await;
+    }
+
+    async fn shutdown(handle: Self::Handle) { handle.shutdown().await; }
 }
