@@ -5,7 +5,7 @@ mod signal;
 
 use std::pin::Pin;
 
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(unix)]
@@ -197,6 +197,7 @@ where
         let mut task_error: Option<Error<E>> = None;
         let mut active_tasks: usize = 0;
         let mut spawned_count: usize = 0;
+        let mut watchers = JoinSet::new();
 
         while let Some(event) = rx.recv().await {
             match event {
@@ -208,7 +209,7 @@ where
                     tracing::debug!("Spawning task `{name}`");
                     active_tasks += 1;
                     spawned_count += 1;
-                    spawn_task(name, fut, tx.clone());
+                    spawn_task(name, fut, tx.clone(), &mut watchers);
                 }
                 Event::ShutdownRequested { reason } => {
                     if shutdown_reason.is_none() {
@@ -240,6 +241,12 @@ where
                 }
             }
 
+            while let Some(res) = watchers.try_join_next() {
+                if let Err(err) = res {
+                    tracing::warn!("Lifecycle watcher task failed: {err}");
+                }
+            }
+
             if shutdown_reason.is_some() && active_tasks == 0 {
                 break;
             }
@@ -250,6 +257,11 @@ where
         }
 
         shutdown_token.cancel();
+        while let Some(res) = watchers.join_next().await {
+            if let Err(err) = res {
+                tracing::warn!("Lifecycle watcher task failed: {err}");
+            }
+        }
 
         if let Some(err) = task_error {
             return Err(err);
@@ -259,8 +271,12 @@ where
     }
 }
 
-fn spawn_task<E>(name: String, fut: BoxFuture<E>, tx: mpsc::UnboundedSender<Event<E>>)
-where
+fn spawn_task<E>(
+    name: String,
+    fut: BoxFuture<E>,
+    tx: mpsc::UnboundedSender<Event<E>>,
+    watchers: &mut JoinSet<()>,
+) where
     E: Send + 'static,
 {
     let task_name = name.clone();
@@ -269,7 +285,7 @@ where
         Completed { name: task_name, status }
     });
 
-    drop(tokio::spawn(async move {
+    drop(watchers.spawn(async move {
         match join.await {
             Ok(Completed { name, status }) => {
                 drop(tx.send(Event::TaskCompleted { name, status }));
