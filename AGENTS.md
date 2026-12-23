@@ -14,7 +14,7 @@ Guidance for agentic coding assistants in this Clipcat repo.
 - Recommended: `nix develop` (or `direnv allow` via `.envrc`) before running Rust commands.
 - CI-style commands: `nix develop --command cargo fmt --all -- --check`, `nix develop --command cargo clippy-all`, `nix develop --command cargo nextest-all --release`.
 - In the Nix devshell, prefer wrappers when available: `cargo-clippy-all`, `cargo-nextest-all`, `cargo-test-all` (they include the right workspace flags; Linux tests run under a clipboard/X11/Wayland test wrapper).
-- If Nix is unavailable, use system toolchain: Rust `stable` (see `rust-toolchain.toml`, MSRV in `Cargo.toml` is 1.95) + `cargo-nextest` + `protobuf` (`protoc`) + `pkg-config`. On Linux, clipboard tests may require `xvfb-run`/a Wayland session; use the Nix devshell if local setup is painful.
+- If Nix is unavailable, use system toolchain: Rust `stable` (see `rust-toolchain.toml`, MSRV in `Cargo.toml` is 1.99) + `cargo-nextest` + `protobuf` (`protoc`) + `pkg-config`. On Linux, clipboard tests may require `xvfb-run`/a Wayland session; use the Nix devshell if local setup is painful.
 
 ## Build / Test / Lint Commands
 
@@ -76,7 +76,7 @@ cargo nextest run
 
 If not using Nix, install manually:
 
-- Rust 1.95+ (check `rust-toolchain.toml`)
+- Rust 1.99+ (check `rust-toolchain.toml`)
 - cargo-nextest
 - protobuf compiler (protoc)
 - For tests on Linux: xvfb-run
