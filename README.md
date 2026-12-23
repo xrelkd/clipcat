@@ -30,6 +30,7 @@
 - [Configuration](#configuration)
 - [Integration](#integration)
 - [Programs in this Repository](#programs-in-this-repository)
+- [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -972,6 +973,42 @@ systemctl --user status clipcat.service
 > - `--no-secondary`: Don't watch the secondary selection
 >
 > Example: `clipcat-notify --no-primary` to only watch the clipboard selection.
+
+## Troubleshooting
+
+<details>
+<summary>GNOME Wayland: <code>clipcatd</code> watcher fails to start</summary>
+
+On GNOME Wayland sessions, `clipcatd` may log errors like:
+
+```text
+Wayland watcher init failed (clipboard kind: ...): A required Wayland protocol (ext-data-control, or wlr-data-control version 1) is not supported by the compositor ...
+```
+
+This is a compositor limitation (GNOME Mutter does not expose these data-control protocols), not a missing library.
+
+Workarounds:
+
+- Force the X11 backend (works when XWayland provides `DISPLAY`):
+
+  ```bash
+  export CLIPCAT_CLIPBOARD_BACKEND=x11
+  clipcatd
+  ```
+
+  For a `systemd --user` service, add an override with `systemctl --user edit clipcat.service`:
+
+  ```ini
+  [Service]
+  Environment=CLIPCAT_CLIPBOARD_BACKEND=x11
+  ```
+
+  Then reload and restart the service.
+
+- Or log in to an Xorg session (for example, "Ubuntu on Xorg").
+- Or use a Wayland compositor that supports `ext-data-control` / `wlr-data-control`.
+
+</details>
 
 ## Contributing
 
