@@ -9,7 +9,7 @@ use std::{
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use lifeline::Handle;
-use tokio::sync::broadcast;
+use tokio::{sync::broadcast, task::JoinSet};
 
 use crate::{
     error::Error,
@@ -231,10 +231,6 @@ impl Coordinator {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Event loop coordinates multiple sources; splitting would obscure control flow"
-    )]
     pub async fn run(
         &self,
         synchronize_selection_with_clipboard: bool,
@@ -242,7 +238,8 @@ impl Coordinator {
         handle: Handle<Error>,
     ) -> crate::Result<()> {
         let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
-        let snippets_event_handle = tokio::spawn({
+        let mut tasks = JoinSet::new();
+        drop(tasks.spawn({
             let send = send.clone();
             async move {
                 while let Some(event) = snippet_event_receiver.recv().await {
@@ -253,8 +250,8 @@ impl Coordinator {
                     drop(send.send(event));
                 }
             }
-        });
-        let clip_receiver_handle = tokio::spawn({
+        }));
+        drop(tasks.spawn({
             let send = send.clone();
             let watcher = self.watcher.clone();
             let handle = handle.clone();
@@ -278,30 +275,28 @@ impl Coordinator {
                     }
                 }
             }
-        });
+        }));
 
-        let flush_handle = tokio::spawn({
-            let send = send.clone();
+        drop(tasks.spawn({
+            let shutdown_token = handle.shutdown_token();
             let flush_interval = self.history_flush_interval;
             async move {
                 let mut timer = tokio::time::interval(flush_interval);
                 loop {
-                    let _unused = timer.tick().await;
-                    if send.send(Event::Flush).is_err() {
-                        break;
+                    tokio::select! {
+                        () = shutdown_token.cancelled() => {
+                            drop(send.send(Event::Shutdown));
+                            break;
+                        }
+                        _ = timer.tick() => {
+                            if send.send(Event::Flush).is_err() {
+                                break;
+                            }
+                        }
                     }
                 }
             }
-        });
-
-        let shutdown_handle = tokio::spawn({
-            let send = send.clone();
-            let shutdown_token = handle.shutdown_token();
-            async move {
-                shutdown_token.cancelled().await;
-                drop(send.send(Event::Shutdown));
-            }
-        });
+        }));
 
         while let Some(event) = recv.recv().await {
             match event {
@@ -344,10 +339,8 @@ impl Coordinator {
         }
         tracing::info!("Clips are stored in `{path}`", path = self.history_path().display());
 
-        snippets_event_handle.abort();
-        clip_receiver_handle.abort();
-        shutdown_handle.abort();
-        flush_handle.abort();
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
 
         Ok(())
     }
