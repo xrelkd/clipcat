@@ -99,6 +99,15 @@ impl Client {
         self.request_blocking(|reply| Command::Update { id, data, mime, reply })
     }
 
+    /// Inserts a new clip, blocking the current thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker is unavailable or the request fails.
+    pub fn insert_blocking(&self, data: Vec<u8>, mime: mime::Mime) -> Result<u64, Error> {
+        self.request_blocking(|reply| Command::Insert { data, mime, reply })
+    }
+
     pub fn get_version_blocking(&self) -> Result<String, Error> {
         self.request_blocking(|reply| Command::GetVersion { reply })
     }
@@ -220,6 +229,9 @@ async fn run_worker(config: ClientConfig, mut rx: mpsc::UnboundedReceiver<Comman
             Command::Update { id, data, mime, reply } => {
                 drop(reply.send(handle_update(&config, &mut client, id, data, mime).await));
             }
+            Command::Insert { data, mime, reply } => {
+                drop(reply.send(handle_insert(&config, &mut client, data, mime).await));
+            }
             Command::GetVersion { reply } => {
                 drop(reply.send(handle_get_version(&config, &mut client).await));
             }
@@ -315,6 +327,15 @@ async fn handle_update(
     mime: mime::Mime,
 ) -> Result<(bool, u64), Error> {
     rpc!(config, client, "update clip", |grpc| grpc.update(id, &data, mime))
+}
+
+async fn handle_insert(
+    config: &ClientConfig,
+    client: &mut Option<GrpcClient>,
+    data: Vec<u8>,
+    mime: mime::Mime,
+) -> Result<u64, Error> {
+    rpc!(config, client, "insert clip", |grpc| grpc.insert_clipboard(&data, mime))
 }
 
 async fn handle_get_version(

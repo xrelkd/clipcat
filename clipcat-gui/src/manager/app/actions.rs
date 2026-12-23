@@ -4,10 +4,13 @@ use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use clipcat_client::ClipEvent;
 use eframe::egui;
 
-use crate::manager::{
-    app::{ClipSortKey, EditState, ManagerApp, PendingSave, SaveJobResult, SortDirection},
-    preview::{PreviewContent, PreviewData, PreviewImage},
-    save_dialog,
+use crate::{
+    cli::ManagerPage,
+    manager::{
+        app::{ClipSortKey, EditState, ManagerApp, PendingSave, SaveJobResult, SortDirection},
+        preview::{PreviewContent, PreviewData, PreviewImage},
+        save_dialog,
+    },
 };
 
 impl ManagerApp {
@@ -489,14 +492,22 @@ impl ManagerApp {
 
     pub(super) fn apply_control_commands(&mut self, ctx: &egui::Context) {
         let mut focus = false;
+        let mut switched_to_status = false;
         while let Ok(command) = self.control_rx.try_recv() {
             match command {
                 crate::manager::control::ControlCommand::Show { page } => {
+                    if self.page != page && page == ManagerPage::Status {
+                        switched_to_status = true;
+                    }
                     self.page = page;
                     self.show_help = false;
                     focus = true;
                 }
             }
+        }
+
+        if switched_to_status {
+            self.refresh_daemon_status();
         }
 
         if focus {

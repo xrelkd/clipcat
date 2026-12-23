@@ -96,13 +96,17 @@ impl ManagerApp {
             daemon_status,
             ui_state,
         };
-        match app.client.get_version_blocking() {
-            Ok(version) => {
-                app.daemon_status.daemon_version = Some(version);
-                app.daemon_status.last_error = None;
-            }
-            Err(err) => {
-                app.daemon_status.last_error = Some(err.to_string());
+        if app.page == ManagerPage::Status {
+            app.refresh_daemon_status();
+        } else {
+            match app.client.get_version_blocking() {
+                Ok(version) => {
+                    app.daemon_status.daemon_version = Some(version);
+                    app.daemon_status.last_error = None;
+                }
+                Err(err) => {
+                    app.daemon_status.last_error = Some(err.to_string());
+                }
             }
         }
         app
@@ -113,7 +117,7 @@ impl ManagerApp {
         else {
             return;
         };
-        if size.x >= 680.0 && size.y >= 420.0 {
+        if size.x >= 680.0 && size.y >= 520.0 {
             self.ui_state.window_width = Some(size.x);
             self.ui_state.window_height = Some(size.y);
         }
