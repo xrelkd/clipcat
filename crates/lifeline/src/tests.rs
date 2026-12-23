@@ -1,8 +1,8 @@
 use std::{
     convert::Infallible,
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -10,8 +10,11 @@ use std::{
 use tokio::time::timeout;
 
 #[cfg(unix)]
-use super::UnixSignal;
-use super::{Error, ExitStatus, LifecycleManager};
+use crate::UnixSignal;
+use crate::{
+    BackoffPolicy, Error, ExitStatus, HealthSnapshot, LifecycleManager, RestartPolicy, ServiceSpec,
+    ShutdownPhase, ShutdownSpec, TaskState,
+};
 
 #[tokio::test]
 async fn serves_and_exits_after_manual_shutdown() {
@@ -147,4 +150,102 @@ fn builder_supports_custom_unix_signals() {
 
     let manager = LifecycleManager::<Infallible>::builder().without_signals().build::<Infallible>();
     assert_eq!(manager.signals.len(), 0);
+}
+
+#[tokio::test]
+async fn health_snapshot_tracks_task_states() {
+    let manager = LifecycleManager::<Infallible>::builder().without_signals().build::<Infallible>();
+    let handle = manager.handle();
+    let token = handle.shutdown_token();
+    let _unused = handle.spawn_spec(ServiceSpec::new("worker"), move |_ctx| {
+        let token = token.clone();
+        Box::pin(async move {
+            token.cancelled().await;
+            ExitStatus::Success
+        })
+    });
+
+    let serve_handle = handle.clone();
+    let serve = tokio::spawn(async move { manager.serve().await });
+
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let snap: HealthSnapshot = serve_handle.health_snapshot();
+    let task = snap.get_by_name("worker").expect("worker snapshot");
+    assert_eq!(task.state, TaskState::Running);
+
+    serve_handle.shutdown();
+    let result =
+        timeout(Duration::from_secs(2), serve).await.expect("serve completes").expect("join");
+    result.expect("serve ok");
+}
+
+#[tokio::test]
+async fn restart_policy_restarts_failed_task() {
+    let manager =
+        LifecycleManager::<&'static str>::builder().without_signals().build::<&'static str>();
+    let handle = manager.handle();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts2 = Arc::clone(&attempts);
+
+    let spec = ServiceSpec::new("flaky").restart(RestartPolicy::on_failure(
+        Some(2),
+        BackoffPolicy::constant(Duration::from_millis(20)),
+    ));
+    let _unused = handle.spawn_spec(spec, move |_ctx| {
+        let attempts = Arc::clone(&attempts2);
+        Box::pin(async move {
+            let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
+            if n < 3 { ExitStatus::Error("boom") } else { ExitStatus::Success }
+        })
+    });
+
+    let result = timeout(Duration::from_secs(2), manager.serve()).await.expect("join timeout");
+    assert!(result.is_ok());
+    assert_eq!(attempts.load(Ordering::Relaxed), 3);
+}
+
+#[tokio::test]
+async fn staged_shutdown_cancels_ingress_before_worker() {
+    let manager = LifecycleManager::<Infallible>::builder()
+        .without_signals()
+        .staged_shutdown(true)
+        .build::<Infallible>();
+    let handle = manager.handle();
+    let order: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let ingress_order = Arc::clone(&order);
+    let ingress_spec =
+        ServiceSpec::new("grpc").shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS));
+    let _unused = handle.spawn_spec(ingress_spec, move |ctx| {
+        let order = Arc::clone(&ingress_order);
+        Box::pin(async move {
+            ctx.service_shutdown_token().cancelled().await;
+            order.lock().unwrap().push("grpc".to_owned());
+            ExitStatus::Success
+        })
+    });
+
+    let worker_order = Arc::clone(&order);
+    let worker_spec =
+        ServiceSpec::new("worker").shutdown(ShutdownSpec::phase(ShutdownPhase::WORKER));
+    let _unused = handle.spawn_spec(worker_spec, move |ctx| {
+        let order = Arc::clone(&worker_order);
+        Box::pin(async move {
+            ctx.service_shutdown_token().cancelled().await;
+            // wait a bit to let ingress record first
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            order.lock().unwrap().push("worker".to_owned());
+            ExitStatus::Success
+        })
+    });
+
+    let h = manager.handle();
+    drop(tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        h.shutdown();
+    }));
+
+    timeout(Duration::from_secs(2), manager.serve()).await.expect("serve completes").expect("ok");
+    let order = order.lock().unwrap().clone();
+    assert_eq!(order.first().map(String::as_str), Some("grpc"));
 }
