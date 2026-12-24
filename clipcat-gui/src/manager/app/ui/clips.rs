@@ -538,12 +538,10 @@ impl ManagerApp {
                 Self::render_metadata_row(ui, "Kind", metadata.kind.as_str());
                 if let Some(snippet) = metadata.category.snippet() {
                     let source = match snippet.source_kind {
-                        clipcat_base::SnippetSourceKind::InlineConfig => "Snippet (inline config)",
-                        clipcat_base::SnippetSourceKind::ConfigFile => "Snippet (config file)",
-                        clipcat_base::SnippetSourceKind::ConfigDirectory => {
-                            "Snippet (config directory)"
-                        }
-                        clipcat_base::SnippetSourceKind::ManagedFile => "Snippet (managed file)",
+                        clipcat_base::SnippetSourceKind::Inline => "Snippet (inline)",
+                        clipcat_base::SnippetSourceKind::File => "Snippet (file)",
+                        clipcat_base::SnippetSourceKind::Directory => "Snippet (directory)",
+                        clipcat_base::SnippetSourceKind::ManagedFile => "Snippet (managed)",
                         clipcat_base::SnippetSourceKind::Unknown => "Snippet",
                     };
                     Self::render_metadata_row(ui, "Source", source);
