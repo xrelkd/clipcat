@@ -316,6 +316,11 @@ impl ManagerApp {
             self.status = String::from("Only text clips can be edited");
             return;
         }
+        if metadata.snippet.is_some() {
+            self.status =
+                String::from("Snippet editing is file-backed; edit the snippet file directly");
+            return;
+        }
         if self.edit_state.as_ref().is_some_and(|state| state.id == id) {
             return;
         }
@@ -746,6 +751,8 @@ mod tests {
             timestamp,
             mime: mime::TEXT_PLAIN_UTF_8,
             preview: String::from(preview),
+            origin: 0i32.into(),
+            snippet: None,
         }
     }
 

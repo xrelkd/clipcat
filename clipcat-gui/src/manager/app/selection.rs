@@ -167,6 +167,8 @@ mod tests {
                 timestamp,
                 mime: mime::TEXT_PLAIN_UTF_8,
                 preview: format!("clip-{id}"),
+                origin: 0i32.into(),
+                snippet: None,
             })
             .collect()
     }
