@@ -352,9 +352,8 @@ impl ManagerApp {
             let (_id, _rect) = ui.allocate_space(egui::vec2(36.0, 32.0));
         }
 
-        if clip.origin == clipcat_base::ClipOrigin::Snippet {
-            let label =
-                if clip.snippet.as_ref().is_some_and(|s| !s.writable) { "S🔒" } else { "S" };
+        if let Some(snippet) = clip.category.snippet() {
+            let label = if snippet.writable { "S" } else { "S🔒" };
             drop(ui.add_sized(
                 [28.0, 32.0],
                 egui::Label::new(egui::RichText::new(label).small().strong()),
@@ -537,35 +536,28 @@ impl ManagerApp {
                 Self::render_metadata_row(ui, "Type", type_name);
                 Self::render_metadata_row(ui, "MIME", metadata.mime.as_ref());
                 Self::render_metadata_row(ui, "Kind", metadata.kind.as_str());
-                if metadata.origin == clipcat_base::ClipOrigin::Snippet {
-                    let source =
-                        metadata.snippet.as_ref().map_or("Snippet", |s| match s.source_kind {
-                            clipcat_base::SnippetSourceKind::InlineConfig => {
-                                "Snippet (inline config)"
-                            }
-                            clipcat_base::SnippetSourceKind::ConfigFile => "Snippet (config file)",
-                            clipcat_base::SnippetSourceKind::ConfigDirectory => {
-                                "Snippet (config directory)"
-                            }
-                            clipcat_base::SnippetSourceKind::ManagedFile => {
-                                "Snippet (managed file)"
-                            }
-                            clipcat_base::SnippetSourceKind::Unknown => "Snippet",
-                        });
+                if let Some(snippet) = metadata.category.snippet() {
+                    let source = match snippet.source_kind {
+                        clipcat_base::SnippetSourceKind::InlineConfig => "Snippet (inline config)",
+                        clipcat_base::SnippetSourceKind::ConfigFile => "Snippet (config file)",
+                        clipcat_base::SnippetSourceKind::ConfigDirectory => {
+                            "Snippet (config directory)"
+                        }
+                        clipcat_base::SnippetSourceKind::ManagedFile => "Snippet (managed file)",
+                        clipcat_base::SnippetSourceKind::Unknown => "Snippet",
+                    };
                     Self::render_metadata_row(ui, "Source", source);
-                    if let Some(snippet) = &metadata.snippet {
-                        if !snippet.name.is_empty() {
-                            Self::render_metadata_row(ui, "Name", &snippet.name);
-                        }
-                        if let Some(path) = &snippet.path {
-                            Self::render_metadata_row(ui, "Path", &path.to_string_lossy());
-                        }
-                        Self::render_metadata_row(
-                            ui,
-                            "Writable",
-                            if snippet.writable { "Yes" } else { "No (read-only)" },
-                        );
+                    if !snippet.name.is_empty() {
+                        Self::render_metadata_row(ui, "Name", &snippet.name);
                     }
+                    if let Some(path) = &snippet.path {
+                        Self::render_metadata_row(ui, "Path", &path.to_string_lossy());
+                    }
+                    Self::render_metadata_row(
+                        ui,
+                        "Writable",
+                        if snippet.writable { "Yes" } else { "No (read-only)" },
+                    );
                 }
                 if let Some(dimensions) = dimensions {
                     Self::render_metadata_row(ui, "Dimensions", &dimensions);
