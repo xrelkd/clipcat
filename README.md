@@ -115,6 +115,8 @@ No configuration file is required for the default setup.
 > When `clipcat-gui` auto-starts `clipcatd`, the daemon is managed by the GUI process and stops when the tray exits.
 > If you want `clipcatd` to keep running independently (for example, across GUI restarts or via login session management), run `clipcatd` as a user service. See [Deployment](docs/DEPLOYMENT.md).
 
+Next: see [GUI (clipcat-gui)](#gui-clipcat-gui) for features/shortcuts, or [docs/GUI.md](docs/GUI.md) for the full GUI reference.
+
 ### For CLI / `clipcat-menu` users (rofi/dmenu workflow)
 
 Prefer the terminal or a launcher like rofi/dmenu? This workflow is fully supported:
@@ -128,6 +130,8 @@ clipcat-menu remove
 
 If you already use `clipcat-menu` with rofi/dmenu keybindings, your setup keeps working as before.
 `clipcat-gui` is an additional client, not a replacement.
+
+Next: see [Usage](#usage) for the detailed CLI workflow, [Command Line Interface](#command-line-interface) for commands, and [Configuration](#configuration) for advanced settings.
 
 ## Architecture
 
