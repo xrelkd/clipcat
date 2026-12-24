@@ -72,7 +72,8 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
     )
     .context(error::CreatePlatformClipboardSnafu)?;
 
-    let snippet_manager = snippets::SnippetManager::start(&config.snippets).await?;
+    let snippet_manager =
+        snippets::SnippetManager::start(&config.snippets, config.snippet_directory.clone()).await?;
     let initial_clips = snippet_manager.initial_clips().await;
 
     let snippet_count = initial_clips.len();

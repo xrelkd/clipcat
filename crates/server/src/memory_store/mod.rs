@@ -40,6 +40,10 @@ impl MemoryStore {
 
     pub async fn import(&self, clips: &[ClipEntry]) { self.state.lock().await.import(clips); }
 
+    pub async fn insert_snippet(&self, entry: ClipEntry) -> u64 {
+        self.state.lock().await.insert_snippet(entry)
+    }
+
     pub async fn insert_snippets(&self, snippets: &[ClipEntry]) {
         self.state.lock().await.insert_snippets(snippets);
     }
@@ -64,10 +68,6 @@ impl MemoryStore {
 
     #[cfg(test)]
     pub async fn is_empty(&self) -> bool { self.state.lock().await.is_empty() }
-
-    pub async fn remove_snippet(&self, id: u64) -> bool {
-        self.state.lock().await.remove_snippet(id)
-    }
 
     pub async fn remove(&self, id: u64) -> bool { self.state.lock().await.remove(id) }
 

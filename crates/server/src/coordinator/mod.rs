@@ -78,9 +78,21 @@ impl Coordinator {
         self.store.insert_snippets(snippets).await;
     }
 
-    #[inline]
     pub async fn list(&self, preview_length: usize) -> Vec<ClipEntryMetadata> {
-        self.store.list(preview_length).await
+        let mut list = self.store.list(preview_length).await;
+        for meta in &mut list {
+            if meta.origin == clipcat_base::ClipOrigin::Snippet
+                && let Some(record) = self.snippet_manager.record(meta.id).await
+            {
+                meta.snippet = Some(clipcat_base::ClipSnippetInfo {
+                    name: record.name,
+                    path: record.path,
+                    writable: record.writable,
+                    source_kind: record.source_kind,
+                });
+            }
+        }
+        list
     }
 
     #[inline]
@@ -94,23 +106,38 @@ impl Coordinator {
     #[inline]
     pub async fn len(&self) -> usize { self.store.len().await }
 
-    pub async fn insert(&self, data: ClipEntry) -> Result<u64, crate::persistence::Error> {
-        self.notify_inserted(&data);
-        let id = self.store.insert(data.clone()).await;
+    pub async fn insert(
+        &self,
+        entry: ClipEntry,
+        snippet_name: Option<String>,
+    ) -> Result<u64, Error> {
+        if let Some(name) = snippet_name.filter(|n| !n.trim().is_empty()) {
+            let data = entry.encoded().unwrap_or_default();
+            let mime = entry.mime();
+            let (entry, _record) =
+                self.snippet_manager.add_managed_snippet(Some(name), &data, &mime).await?;
+            let id = self.store.insert_snippet(entry).await;
+            return Ok(id);
+        }
+
+        self.notify_inserted(&entry);
+        let id = self.store.insert(entry.clone()).await;
         if !self.store.is_snippet(id).await {
-            self.history.put(&data).await?;
+            self.history.put(&entry).await.map_err(|source| Error::PersistHistory { source })?;
         }
         Ok(id)
     }
 
-    #[inline]
-    pub async fn remove(&self, id: u64) -> bool {
+    pub async fn remove(&self, id: u64) -> Result<bool, Error> {
+        if self.store.is_snippet(id).await {
+            return self.remove_snippet(id).await;
+        }
         let removed = self.store.remove(id).await;
         if removed && let Err(err) = self.history.remove(id).await {
             tracing::warn!("Failed to persist clipboard removal, id {id}, error: {err}");
             self.dirty.store(true, Ordering::Release);
         }
-        removed
+        Ok(removed)
     }
 
     pub async fn batch_remove(&self, ids: &[u64]) -> Vec<u64> {
@@ -153,8 +180,13 @@ impl Coordinator {
         Ok(false)
     }
 
-    #[inline]
-    pub async fn remove_snippet(&self, id: u64) -> bool { self.store.remove_snippet(id).await }
+    async fn remove_snippet(&self, id: u64) -> Result<bool, Error> {
+        let removed = self.snippet_manager.remove_snippet(id).await?;
+        if removed {
+            let _ = self.store.remove(id).await;
+        }
+        Ok(removed)
+    }
 
     #[inline]
     pub async fn flush(&self) -> Result<(), crate::persistence::Error> {
@@ -318,7 +350,7 @@ impl Coordinator {
                     }
                 }
                 Event::RemoveSnippet(clip_id) => {
-                    let _ = self.remove_snippet(clip_id).await;
+                    drop(self.remove_snippet(clip_id).await);
                 }
                 Event::NewSnippet(snippet) => {
                     self.insert_snippets(&[snippet]).await;
@@ -330,7 +362,7 @@ impl Coordinator {
                         basic_info = clip.basic_information()
                     );
 
-                    match self.insert(clip.clone()).await {
+                    match self.insert(clip.clone(), None).await {
                         Ok(id) => {
                             if self.config.synchronize_selection_with_clipboard {
                                 self.sync_clip_across_clipboards(id, clip.kind()).await;

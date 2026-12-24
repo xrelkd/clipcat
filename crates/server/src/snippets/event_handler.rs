@@ -82,10 +82,13 @@ impl notify::EventHandler for EventHandler {
     fn handle_event(&mut self, event: notify::Result<Event>) {
         match event {
             Ok(event) => match event.kind {
-                EventKind::Modify(event::ModifyKind::Data(_)) => {
+                EventKind::Create(event::CreateKind::File)
+                | EventKind::Modify(event::ModifyKind::Data(_) | event::ModifyKind::Name(_)) => {
                     self.on_snippet_modified(event.paths);
                 }
-                EventKind::Remove(event::RemoveKind::File) => self.on_snippet_removed(event.paths),
+                EventKind::Remove(event::RemoveKind::File | event::RemoveKind::Any) => {
+                    self.on_snippet_removed(event.paths);
+                }
                 _ => {}
             },
             Err(err) => tracing::warn!("Error occurs while watching file system, error: {err:?}"),

@@ -32,6 +32,9 @@ pub enum Error {
     #[snafu(display("Could not create HistoryRepository, error: {source}"))]
     CreateHistoryRepository { source: crate::persistence::Error },
 
+    #[snafu(display("Could not persist history, error: {source}"))]
+    PersistHistory { source: crate::persistence::Error },
+
     #[snafu(display("Could not create file watcher, error: {source}"))]
     CreateFileWatcher { source: notify::Error },
 
@@ -49,6 +52,30 @@ pub enum Error {
 
     #[snafu(display("Could not generate clip filter, error: {source}"))]
     GenerateClipFilter { source: crate::watcher::ClipboardWatcherOptionsError },
+
+    #[snafu(display("Could not create managed snippet directory `{}`, error: {source}", path.display()))]
+    CreateManagedSnippetDirectory { path: PathBuf, source: std::io::Error },
+
+    #[snafu(display("Could not write snippet file `{}`, error: {source}", path.display()))]
+    WriteSnippetFile { path: PathBuf, source: std::io::Error },
+
+    #[snafu(display("Could not remove snippet file `{}`, error: {source}", path.display()))]
+    RemoveSnippetFile { path: PathBuf, source: std::io::Error },
+
+    #[snafu(display("Snippet content is empty"))]
+    EmptySnippetContent,
+
+    #[snafu(display("Snippet content is not valid UTF-8, error: {source}"))]
+    InvalidSnippetUtf8 { source: simdutf8::basic::Utf8Error },
+
+    #[snafu(display("Snippet content is invalid"))]
+    InvalidSnippetContent,
+
+    #[snafu(display("Unsupported snippet MIME type: {mime}"))]
+    UnsupportedSnippetMime { mime: String },
+
+    #[snafu(display("Snippet `{name}` is not removable"))]
+    SnippetNotRemovable { name: String },
 
     #[snafu(display("{source}"))]
     Metrics { source: clipcat_metrics::Error },

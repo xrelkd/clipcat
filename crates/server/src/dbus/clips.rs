@@ -28,11 +28,11 @@ impl ClipsService {
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
         let mime = mime::Mime::from_str(mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
+        let entry =
+            clipcat_base::ClipEntry::new(data, &mime, kind.into(), None).unwrap_or_default();
         let id = self
             .service
-            .insert(
-                clipcat_base::ClipEntry::new(data, &mime, kind.into(), None).unwrap_or_default(),
-            )
+            .insert(entry, None)
             .await
             .map_err(|err| Error::Failed(format!("Failed to insert clip: {err}")))?;
         if let Err(err) = self.service.mark(id, kind.into()).await {
@@ -47,12 +47,12 @@ impl ClipsService {
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
         let kind = clipcat_base::ClipboardKind::Clipboard;
+        let entry =
+            clipcat_base::ClipEntry::new(data.as_bytes(), &mime::TEXT_PLAIN_UTF_8, kind, None)
+                .unwrap_or_default();
         let id = self
             .service
-            .insert(
-                clipcat_base::ClipEntry::new(data.as_bytes(), &mime::TEXT_PLAIN_UTF_8, kind, None)
-                    .unwrap_or_default(),
-            )
+            .insert(entry, None)
             .await
             .map_err(|err| Error::Failed(format!("Failed to insert clip: {err}")))?;
         if let Err(err) = self.service.mark(id, kind).await {
@@ -76,7 +76,10 @@ impl ClipsService {
         metrics::dbus::REQUESTS_TOTAL.inc();
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
-        Ok(self.service.remove(id).await)
+        self.service
+            .remove(id)
+            .await
+            .map_err(|err| Error::Failed(format!("Failed to remove clip: {err}")))
     }
 
     async fn batch_remove(&self, ids: Vec<u64>) -> Result<Vec<u64>> {

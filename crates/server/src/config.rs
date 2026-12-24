@@ -28,6 +28,8 @@ pub struct Config {
 
     pub history_file_path: PathBuf,
 
+    pub snippet_directory: PathBuf,
+
     pub history_flush_interval: Duration,
 
     pub watcher: ClipboardWatcherOptions,

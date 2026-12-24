@@ -67,8 +67,23 @@ impl ClipStoreState {
     pub(super) fn import(&mut self, clips: &[ClipEntry]) { self.import_iter(clips.iter()); }
 
     pub(super) fn import_iter<'a>(&mut self, clips_iter: impl Iterator<Item = &'a ClipEntry>) {
+        // Keep existing snippets; only replace non-snippet history entries.
+        let snippet_entries: Vec<ClipEntry> = self
+            .clips
+            .values()
+            .filter(|clip| self.snippet_ids.contains(&clip.id()))
+            .cloned()
+            .collect();
+
         self.clips.clear();
         self.timestamp_to_id.clear();
+        self.current_clips = [None; ClipboardKind::MAX_LENGTH];
+
+        for clip in snippet_entries {
+            let (id, timestamp) = (clip.id(), clip.timestamp());
+            let _ = self.timestamp_to_id.insert(timestamp, id);
+            drop(self.clips.insert(id, clip));
+        }
         for clip in clips_iter {
             let (id, timestamp) = (clip.id(), clip.timestamp());
             let _ = self.timestamp_to_id.insert(timestamp, id);
@@ -89,6 +104,15 @@ impl ClipStoreState {
         self.remove_oldest();
     }
 
+    pub(super) fn insert_snippet(&mut self, entry: ClipEntry) -> u64 {
+        let (id, timestamp) = (entry.id(), entry.timestamp());
+        let _ = self.timestamp_to_id.insert(timestamp, id);
+        drop(self.clips.insert(id, entry));
+        let _unused = self.snippet_ids.insert(id);
+        self.remove_oldest();
+        id
+    }
+
     pub(super) fn export(&self, with_snippets: bool) -> Vec<ClipEntry> {
         self.iter()
             .filter(|entry| {
@@ -100,7 +124,15 @@ impl ClipStoreState {
     }
 
     pub(super) fn list(&self, preview_length: usize) -> Vec<ClipEntryMetadata> {
-        self.iter().map(|entry| entry.metadata(Some(preview_length))).collect()
+        self.iter()
+            .map(|entry| {
+                let mut meta = entry.metadata(Some(preview_length));
+                if self.is_snippet(meta.id) {
+                    meta.origin = clipcat_base::ClipOrigin::Snippet;
+                }
+                meta
+            })
+            .collect()
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &ClipEntry> { self.clips.values() }
@@ -178,20 +210,8 @@ impl ClipStoreState {
         }
     }
 
-    pub(super) fn remove_snippet(&mut self, id: u64) -> bool {
-        if self.snippet_ids.remove(&id) {
-            let removed = self.clips.remove(&id).is_some();
-            if removed {
-                let _unused = self.clip_sender.send(ClipStoreEvent::Removed { id });
-            }
-            removed
-        } else {
-            false
-        }
-    }
-
     pub(super) fn remove(&mut self, id: u64) -> bool {
-        let removed = self.remove_inner(id).is_some();
+        let removed = self.remove_inner(id, true).is_some();
         if removed {
             let _unused = self.clip_sender.send(ClipStoreEvent::Removed { id });
         }
@@ -201,7 +221,7 @@ impl ClipStoreState {
     pub(super) fn remove_batch(&mut self, ids: &[u64]) -> Vec<u64> {
         let mut removed = Vec::new();
         for &id in ids {
-            if self.remove_inner(id).is_some() {
+            if self.remove_inner(id, false).is_some() {
                 removed.push(id);
             }
         }
@@ -212,14 +232,18 @@ impl ClipStoreState {
         removed
     }
 
-    fn remove_inner(&mut self, id: u64) -> Option<ClipEntry> {
-        if self.snippet_ids.contains(&id) {
+    fn remove_inner(&mut self, id: u64, allow_snippet: bool) -> Option<ClipEntry> {
+        let is_snippet = self.snippet_ids.contains(&id);
+        if is_snippet && !allow_snippet {
             return None;
         }
-
-        for kind in ClipboardKind::all_kinds().map(usize::from) {
-            if Some(id) == self.current_clips[kind] {
-                self.current_clips[kind] = None;
+        if is_snippet {
+            let _ = self.snippet_ids.remove(&id);
+        } else {
+            for kind in ClipboardKind::all_kinds().map(usize::from) {
+                if Some(id) == self.current_clips[kind] {
+                    self.current_clips[kind] = None;
+                }
             }
         }
 
@@ -227,6 +251,7 @@ impl ClipStoreState {
             let _id = self.timestamp_to_id.remove(&clip.timestamp());
             Some(clip)
         } else {
+            let _ = self.snippet_ids.remove(&id);
             None
         }
     }
@@ -251,7 +276,7 @@ impl ClipStoreState {
             return (false, old_id);
         };
 
-        drop(self.remove_inner(old_id));
+        drop(self.remove_inner(old_id, false));
         let new_id = new_entry.id();
         let _ = self.insert_inner(new_entry.clone(), false);
         let _unused = self.clip_sender.send(ClipStoreEvent::Replaced { old_id, new_entry });

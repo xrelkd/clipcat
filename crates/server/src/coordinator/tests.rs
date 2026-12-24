@@ -29,8 +29,8 @@ async fn build_coordinator(
     );
     let store =
         MemoryStore::new(platform_clipboard.clone(), crate::memory_store::Config::default());
-    let persistence = Persistence::new(dir.path()).await.unwrap();
-    let snippet_manager = SnippetManager::start(&[]).await.unwrap();
+    let persistence = Persistence::new(dir.path().join("history")).await.unwrap();
+    let snippet_manager = SnippetManager::start(&[], dir.path().join("snippets")).await.unwrap();
     let coordinator = Coordinator::new(
         store,
         persistence,
@@ -51,7 +51,7 @@ async fn insert_persists_non_snippet_and_lists_it() {
     let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
 
     let clip = make_text("hello");
-    let id = coordinator.insert(clip.clone()).await.unwrap();
+    let id = coordinator.insert(clip.clone(), None).await.unwrap();
 
     let got = coordinator.get(id).await.unwrap();
     assert_eq!(got.as_utf8_string(), "hello");
@@ -87,11 +87,11 @@ async fn remove_and_batch_remove_update_store_and_history() {
     let clip_a = make_text("a");
     let clip_b = make_text("b");
     let clip_c = make_text("c");
-    let id_a = coordinator.insert(clip_a).await.unwrap();
-    let id_b = coordinator.insert(clip_b).await.unwrap();
-    let id_c = coordinator.insert(clip_c).await.unwrap();
+    let id_a = coordinator.insert(clip_a, None).await.unwrap();
+    let id_b = coordinator.insert(clip_b, None).await.unwrap();
+    let id_c = coordinator.insert(clip_c, None).await.unwrap();
 
-    assert!(coordinator.remove(id_a).await);
+    assert!(coordinator.remove(id_a).await.unwrap());
     let remaining = coordinator.list(64).await;
     assert_eq!(remaining.len(), 2);
     assert!(remaining.iter().all(|m| m.id != id_a));
@@ -108,8 +108,8 @@ async fn remove_and_batch_remove_update_store_and_history() {
 async fn clear_empties_store_and_history() {
     let dir = tempfile::tempdir().unwrap();
     let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-    let _unused = coordinator.insert(make_text("a")).await.unwrap();
-    let _unused = coordinator.insert(make_text("b")).await.unwrap();
+    let _unused = coordinator.insert(make_text("a"), None).await.unwrap();
+    let _unused = coordinator.insert(make_text("b"), None).await.unwrap();
 
     coordinator.clear().await.unwrap();
     assert_eq!(coordinator.len().await, 0);
@@ -123,7 +123,7 @@ async fn replace_updates_content_and_flush_persists() {
     let dir = tempfile::tempdir().unwrap();
     let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
     let old = make_text("old");
-    let old_id = coordinator.insert(old).await.unwrap();
+    let old_id = coordinator.insert(old, None).await.unwrap();
 
     let (ok, new_id) = coordinator.replace(old_id, b"new", &mime::TEXT_PLAIN_UTF_8).await;
     assert!(ok);
@@ -141,7 +141,7 @@ async fn replace_updates_content_and_flush_persists() {
 async fn mark_returns_true_for_existing_clip() {
     let dir = tempfile::tempdir().unwrap();
     let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-    let id = coordinator.insert(make_text("mark-me")).await.unwrap();
+    let id = coordinator.insert(make_text("mark-me"), None).await.unwrap();
 
     let marked = coordinator.mark(id, ClipboardKind::Clipboard).await.unwrap();
     assert!(marked);
@@ -159,19 +159,20 @@ async fn mark_returns_false_for_missing_clip() {
 }
 
 #[tokio::test]
-async fn remove_snippet_removes_only_snippets() {
+async fn remove_handles_snippets_and_regular_clips() {
     let dir = tempfile::tempdir().unwrap();
     let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-    let snippet = make_text("snippet");
     let regular = make_text("regular");
-    let snippet_id = snippet.id();
-    let regular_id = coordinator.insert(regular).await.unwrap();
-    coordinator.insert_snippets(&[snippet]).await;
+    let regular_id = coordinator.insert(regular, None).await.unwrap();
 
-    assert!(!coordinator.remove_snippet(regular_id).await);
-    assert!(coordinator.remove_snippet(snippet_id).await);
+    let snippet_id =
+        coordinator.insert(make_text("snippet"), Some("my-snippet".to_owned())).await.unwrap();
+
+    assert!(coordinator.remove(snippet_id).await.unwrap());
     assert!(coordinator.get(snippet_id).await.is_none());
-    assert!(coordinator.get(regular_id).await.is_some());
+
+    assert!(coordinator.remove(regular_id).await.unwrap());
+    assert!(coordinator.get(regular_id).await.is_none());
 }
 
 #[tokio::test]
@@ -179,7 +180,7 @@ async fn sync_clipboard_to_primary_when_enabled() {
     let dir = tempfile::tempdir().unwrap();
     let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
     let clip = make_text("hello");
-    let id = coordinator.insert(clip).await.unwrap();
+    let id = coordinator.insert(clip, None).await.unwrap();
 
     coordinator.sync_clip_across_clipboards(id, ClipboardKind::Clipboard).await;
 
@@ -192,7 +193,7 @@ async fn sync_primary_to_clipboard_when_enabled() {
     let dir = tempfile::tempdir().unwrap();
     let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
     let clip = ClipEntry::from_string("from-primary", ClipboardKind::Primary);
-    let id = coordinator.insert(clip).await.unwrap();
+    let id = coordinator.insert(clip, None).await.unwrap();
 
     coordinator.sync_clip_across_clipboards(id, ClipboardKind::Primary).await;
 

@@ -68,16 +68,17 @@ impl proto::Clips for ClipsService {
         &self,
         request: Request<proto::InsertRequest>,
     ) -> Result<Response<proto::InsertResponse>, Status> {
-        let proto::InsertRequest { data, mime, kind } = request.into_inner();
+        let proto::InsertRequest { data, mime, kind, snippet_name } = request.into_inner();
         let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
+        let kind = clipcat_base::ClipboardKind::from(kind);
+        let is_snippet = snippet_name.as_ref().is_some_and(|n| !n.trim().is_empty());
+        let entry = clipcat_base::ClipEntry::new(&data, &mime, kind, None).unwrap_or_default();
         let id = self
             .service
-            .insert(
-                clipcat_base::ClipEntry::new(&data, &mime, kind.into(), None).unwrap_or_default(),
-            )
+            .insert(entry, snippet_name)
             .await
             .map_err(|err| Status::internal(format!("Failed to insert clip: {err}")))?;
-        if let Err(err) = self.service.mark(id, kind.into()).await {
+        if !is_snippet && let Err(err) = self.service.mark(id, kind).await {
             tracing::warn!("Failed to mark inserted clip {id}: {err}");
         }
         Ok(Response::new(proto::InsertResponse { id }))
@@ -88,7 +89,11 @@ impl proto::Clips for ClipsService {
         request: Request<proto::RemoveRequest>,
     ) -> Result<Response<proto::RemoveResponse>, Status> {
         let id = request.into_inner().id;
-        let ok = self.service.remove(id).await;
+        let ok = self
+            .service
+            .remove(id)
+            .await
+            .map_err(|err| Status::internal(format!("Failed to remove clip/snippet: {err}")))?;
         Ok(Response::new(proto::RemoveResponse { ok }))
     }
 
