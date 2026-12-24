@@ -415,6 +415,7 @@ impl ManagerApp {
         let compare = |a: &ClipEntryMetadata, b: &ClipEntryMetadata| {
             let ordering = match sort_key {
                 ClipSortKey::Timestamp => a.timestamp.cmp(&b.timestamp),
+                ClipSortKey::Index => a.id.cmp(&b.id),
                 ClipSortKey::Type => a
                     .mime
                     .essence_str()
@@ -432,7 +433,8 @@ impl ManagerApp {
                     .cmp(&b.preview.trim().to_lowercase())
                     .then_with(|| a.mime.essence_str().cmp(b.mime.essence_str()))
                     .then_with(|| a.timestamp.cmp(&b.timestamp)),
-            };
+            }
+            .then_with(|| a.id.cmp(&b.id));
             match sort_direction {
                 SortDirection::Ascending => ordering,
                 SortDirection::Descending => ordering.reverse(),
@@ -619,5 +621,56 @@ fn run_save_job(
         save_dialog::SavePathSelection::Unavailable { tried } => {
             SaveJobResult::Unavailable { tried }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clipcat_base::ClipboardKind;
+    use time::macros::datetime;
+
+    use super::{ClipEntryMetadata, ClipSortKey, ManagerApp, SortDirection};
+
+    fn metadata(id: u64, timestamp: time::OffsetDateTime, preview: &str) -> ClipEntryMetadata {
+        ClipEntryMetadata {
+            id,
+            kind: ClipboardKind::Clipboard,
+            timestamp,
+            mime: mime::TEXT_PLAIN_UTF_8,
+            preview: String::from(preview),
+        }
+    }
+
+    #[test]
+    fn sort_by_index_orders_by_clip_id() {
+        let mut clips = vec![
+            metadata(3, datetime!(2026-01-01 00:00:03 UTC), "c"),
+            metadata(1, datetime!(2026-01-01 00:00:01 UTC), "a"),
+            metadata(2, datetime!(2026-01-01 00:00:02 UTC), "b"),
+        ];
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Index, SortDirection::Ascending);
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Index, SortDirection::Descending);
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![3, 2, 1]);
+    }
+
+    #[test]
+    fn sort_by_index_ignores_timestamps() {
+        let mut clips = vec![
+            metadata(1, datetime!(2026-01-03 00:00:00 UTC), "new"),
+            metadata(3, datetime!(2026-01-01 00:00:00 UTC), "old"),
+            metadata(2, datetime!(2026-01-02 00:00:00 UTC), "mid"),
+        ];
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Index, SortDirection::Ascending);
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn sort_by_timestamp_breaks_equal_timestamp_ties_by_id() {
+        let timestamp = datetime!(2026-01-01 00:00:00 UTC);
+        let mut clips = vec![metadata(5, timestamp, "five"), metadata(2, timestamp, "two")];
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Timestamp, SortDirection::Ascending);
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![2, 5]);
     }
 }

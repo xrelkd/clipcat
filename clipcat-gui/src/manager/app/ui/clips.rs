@@ -180,7 +180,12 @@ impl ManagerApp {
                 .selected_text(self.sort_key.label())
                 .width(96.0)
                 .show_ui(ui, |ui| {
-                    for key in [ClipSortKey::Timestamp, ClipSortKey::Type, ClipSortKey::Content] {
+                    for key in [
+                        ClipSortKey::Timestamp,
+                        ClipSortKey::Index,
+                        ClipSortKey::Type,
+                        ClipSortKey::Content,
+                    ] {
                         drop(ui.selectable_value(&mut self.sort_key, key, key.label()));
                     }
                 }),

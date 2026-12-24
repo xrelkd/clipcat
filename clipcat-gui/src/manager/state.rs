@@ -68,6 +68,7 @@ impl ManagerUiState {
 pub(super) enum ClipSortKey {
     #[default]
     Timestamp,
+    Index,
     Type,
     Content,
 }
@@ -76,6 +77,7 @@ impl ClipSortKey {
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Timestamp => "Timestamp",
+            Self::Index => "Index",
             Self::Type => "Type",
             Self::Content => "Content",
         }
