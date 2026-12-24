@@ -11,7 +11,7 @@ use crate::{
             ClipSortKey, EditState, ManagerApp, PendingSave, SaveJobResult, SortDirection,
             selection,
         },
-        preview::{ImageZoomState, PreviewContent, PreviewData, PreviewImage},
+        preview::{PreviewContent, PreviewData, PreviewImage},
         save_dialog,
     },
 };
@@ -56,38 +56,35 @@ impl ManagerApp {
 
     pub(super) fn select_single(&mut self, id: u64) {
         selection::select_single(&mut self.selected, &mut self.multi_selected, id);
-        self.prune_image_zoom();
+        self.reset_image_zoom();
     }
 
     pub(super) fn toggle_selected(&mut self, id: u64) {
         selection::toggle(&mut self.selected, &mut self.multi_selected, id);
-        self.prune_image_zoom();
+        self.reset_image_zoom();
     }
 
     pub(super) fn select_range(&mut self, to: u64, clips: &[ClipEntryMetadata]) {
         selection::select_range(&mut self.selected, &mut self.multi_selected, to, clips);
-        self.prune_image_zoom();
+        self.reset_image_zoom();
     }
 
     pub(super) fn extend_selection(&mut self, delta: isize, clips: &[ClipEntryMetadata]) {
         selection::extend_range(&mut self.selected, &mut self.multi_selected, clips, delta);
-        self.prune_image_zoom();
+        self.reset_image_zoom();
     }
 
     pub(super) fn select_all(&mut self, clips: &[ClipEntryMetadata]) {
         selection::select_all(&mut self.selected, &mut self.multi_selected, clips);
-        self.prune_image_zoom();
+        self.reset_image_zoom();
     }
 
     pub(super) fn clear_multi_selection(&mut self) {
         selection::clear_multi(&mut self.selected, &mut self.multi_selected, &self.clips);
-        self.prune_image_zoom();
+        self.reset_image_zoom();
     }
 
     pub(super) fn prune_image_zoom(&mut self) {
-        if self.image_zoom.is_none() {
-            return;
-        }
         let is_image = self.selected.is_some_and(|id| {
             self.clips.iter().any(|clip| clip.id == id && clip.mime.type_() == mime::IMAGE)
         });
@@ -95,6 +92,8 @@ impl ManagerApp {
             self.image_zoom = None;
         }
     }
+
+    pub(super) const fn reset_image_zoom(&mut self) { self.image_zoom = None; }
 
     pub(super) fn promote_selected(&mut self) -> bool {
         if self.is_multi_selecting() {
@@ -150,6 +149,17 @@ impl ManagerApp {
                 self.status = format!("Failed to remove clips: {err}");
             }
         }
+    }
+
+    pub(super) fn can_combine_selection(&self) -> bool {
+        let ids = self.ordered_selection(&self.clips);
+        ids.len() >= 2
+            && ids.into_iter().all(|id| {
+                self.clips
+                    .iter()
+                    .find(|clip| clip.id == id)
+                    .is_some_and(|clip| clip.mime.type_() == mime::TEXT)
+            })
     }
 
     pub(super) fn combine_selected(&mut self) {
@@ -410,44 +420,6 @@ impl ManagerApp {
         }
     }
 
-    pub(super) fn toggle_image_zoom(&mut self, ctx: &egui::Context) {
-        if self.image_zoom.is_some() {
-            self.image_zoom = None;
-            return;
-        }
-        if self.is_multi_selecting() {
-            self.status = String::from("Select one image clip to enlarge");
-            return;
-        }
-        let Some(selected) = self.selected else {
-            self.status = String::from("No clip selected");
-            return;
-        };
-        let is_image = self
-            .clips
-            .iter()
-            .find(|clip| clip.id == selected)
-            .is_some_and(|clip| clip.mime.type_() == mime::IMAGE);
-        if !is_image {
-            self.status = String::from("Only image clips can be enlarged");
-            return;
-        }
-        if !self.previews.contains_key(&selected) {
-            self.ensure_preview(ctx, selected);
-        }
-        match self.previews.get(&selected) {
-            Some(PreviewData { content: PreviewContent::Image(_), .. }) => {
-                self.image_zoom = Some(ImageZoomState::default());
-            }
-            Some(PreviewData { content: PreviewContent::Unavailable(err), .. }) => {
-                self.status = format!("Cannot enlarge image: {err}");
-            }
-            _ => {
-                self.status = String::from("Image preview is not available");
-            }
-        }
-    }
-
     pub(super) fn ensure_preview(&mut self, ctx: &egui::Context, id: u64) {
         if self.previews.contains_key(&id) {
             return;
@@ -583,7 +555,7 @@ impl ManagerApp {
         } else {
             self.selected = None;
             self.multi_selected.clear();
-            self.prune_image_zoom();
+            self.reset_image_zoom();
         }
     }
 
@@ -593,7 +565,7 @@ impl ManagerApp {
         } else {
             self.selected = None;
             self.multi_selected.clear();
-            self.prune_image_zoom();
+            self.reset_image_zoom();
         }
     }
 

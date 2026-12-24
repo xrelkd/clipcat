@@ -31,17 +31,6 @@ pub(super) struct PreviewData {
     pub(super) image_dimensions: Option<[usize; 2]>,
 }
 
-pub(super) fn render_image_preview(ui: &mut egui::Ui, image: &PreviewImage) -> egui::Response {
-    let max_width = ui.available_width().max(100.0);
-    let max_height = ui.available_height().max(120.0);
-    let image_widget = egui::Image::new(&image.texture)
-        .fit_to_original_size(1.0)
-        .max_size(egui::vec2(max_width, max_height))
-        .corner_radius(4.0)
-        .sense(egui::Sense::click());
-    ui.add(image_widget)
-}
-
 pub(super) fn zoom_scale_for(state: ImageZoomState, zoom_delta: f32, alt_scroll: f32) -> f32 {
     let factor =
         if alt_scroll == 0.0 { zoom_delta } else { alt_scroll.mul_add(0.005, 1.0).clamp(0.5, 2.0) };
@@ -58,7 +47,11 @@ pub(super) fn render_zoomed_image_preview(
             .events
             .iter()
             .filter_map(|event| match event {
-                egui::Event::MouseWheel { delta, modifiers, .. } if modifiers.alt => Some(delta.y),
+                egui::Event::MouseWheel { delta, modifiers, .. }
+                    if modifiers.alt || modifiers.ctrl || modifiers.command =>
+                {
+                    Some(delta.y)
+                }
                 _ => None,
             })
             .sum();

@@ -17,7 +17,6 @@ pub(super) struct InputAction {
     delete: bool,
     save: bool,
     edit_toggle: bool,
-    toggle_zoom: bool,
     toggle_help: bool,
     toggle_select: bool,
     select_all: bool,
@@ -38,15 +37,7 @@ impl ManagerApp {
         let editing = self.is_editing();
         let action = Self::read_input_action(ctx, editing);
 
-        if action.toggle_zoom {
-            self.toggle_image_zoom(ctx);
-            return false;
-        }
         if action.close {
-            if self.image_zoom.is_some() {
-                self.image_zoom = None;
-                return false;
-            }
             if self.show_help {
                 self.show_help = false;
                 return false;
@@ -169,7 +160,6 @@ impl ManagerApp {
                     egui::Key::Escape => action.close = true,
                     egui::Key::W if ctrl_or_cmd => action.force_close = true,
                     egui::Key::Q if can_vim => action.close = true,
-                    egui::Key::Enter if modifiers.alt && !ctrl_or_cmd => action.toggle_zoom = true,
                     egui::Key::Enter if plain => action.enter = true,
                     egui::Key::ArrowDown | egui::Key::J if plain => action.delta += 1,
                     egui::Key::ArrowUp | egui::Key::K if plain => action.delta -= 1,

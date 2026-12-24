@@ -4,10 +4,7 @@ use time::{UtcOffset, format_description::well_known::Rfc3339};
 
 use crate::manager::{
     app::{ClipSortKey, ClipTypeFilter, ImageZoomState, ManagerApp, SortDirection},
-    preview::{
-        PreviewContent, PreviewData, render_image_preview, render_zoomed_image_preview,
-        zoom_scale_for,
-    },
+    preview::{PreviewContent, PreviewData, render_zoomed_image_preview, zoom_scale_for},
 };
 
 impl ManagerApp {
@@ -33,11 +30,7 @@ impl ManagerApp {
 
                     let total_width = ui.available_width().max(1.0);
                     let gap = 12.0;
-                    let left_width = if self.image_zoom.is_some() {
-                        220.0_f32.min((total_width - gap) * 0.35)
-                    } else {
-                        (total_width * 0.42).clamp(300.0, 420.0)
-                    };
+                    let left_width = (total_width * 0.42).clamp(300.0, 420.0);
                     let right_width = (total_width - left_width - gap).max(260.0);
                     let body_height = ui.available_height().max(120.0);
 
@@ -378,87 +371,20 @@ impl ManagerApp {
         }
     }
 
-    pub(in crate::manager::app) fn render_preview_toolbar(&mut self, ui: &mut egui::Ui) {
-        drop(ui.horizontal(|ui| {
-            drop(ui.heading("Preview"));
-            drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let has_image = self.selected.is_some_and(|id| {
-                    matches!(
-                        self.previews.get(&id),
-                        Some(PreviewData { content: PreviewContent::Image(_), .. })
-                    )
-                });
-                if has_image {
-                    let zoom_label = if self.image_zoom.is_some() { "Fit" } else { "Enlarge" };
-                    if ui
-                        .small_button(zoom_label)
-                        .on_hover_text("Toggle image zoom in preview pane (Alt+Enter)")
-                        .clicked()
-                    {
-                        self.image_zoom = if self.image_zoom.is_some() {
-                            None
-                        } else {
-                            Some(ImageZoomState::default())
-                        };
-                    }
-                }
-                if let Some(state) = self.image_zoom.as_mut() {
-                    if ui.small_button("Reset").on_hover_text("Reset zoom to 100%").clicked() {
-                        state.scale = 1.0;
-                    }
-                    drop(ui.label(format!("{:.0}%", state.scale * 100.0)));
-                    if ui.small_button("+").clicked() {
-                        state.scale = zoom_scale_for(*state, 1.25, 0.0);
-                    }
-                    if ui.small_button("−").clicked() {
-                        state.scale = zoom_scale_for(*state, 1.0 / 1.25, 0.0);
-                    }
-                }
-            }));
-        }));
-    }
-
-    pub(in crate::manager::app) fn render_zoomed_preview(&mut self, ui: &mut egui::Ui) {
-        let Some(selected) = self.selected else {
-            return;
-        };
-        let Some(metadata) = self.clips.iter().find(|clip| clip.id == selected).cloned() else {
-            return;
-        };
-        let loaded = self.previews.get(&selected).cloned();
-        Self::render_preview_metadata(ui, &metadata, loaded.as_ref());
-        ui.add_space(6.0);
-        drop(ui.separator());
-        ui.add_space(6.0);
-        drop(ui.small("Alt/Ctrl+scroll to zoom, scroll bars to pan, Esc to fit"));
-
-        if let (Some(PreviewData { content: PreviewContent::Image(image), .. }), Some(state)) =
-            (loaded, self.image_zoom.as_mut())
-        {
-            render_zoomed_image_preview(ui, &image, state);
-        }
-    }
-
+    #[expect(
+        clippy::too_many_lines,
+        reason = "preview pane renders metadata, controls, and content states"
+    )]
     pub(in crate::manager::app) fn render_preview(&mut self, ui: &mut egui::Ui) {
         let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8));
         let _frame = frame.show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            self.render_preview_toolbar(ui);
+            drop(ui.horizontal(|ui| {
+                drop(ui.heading("Preview"));
+            }));
             ui.add_space(4.0);
             drop(ui.separator());
             ui.add_space(4.0);
-
-            let zoomed = self.image_zoom.is_some()
-                && self.selected.is_some_and(|id| {
-                    matches!(
-                        self.previews.get(&id),
-                        Some(PreviewData { content: PreviewContent::Image(_), .. })
-                    )
-                });
-            if zoomed {
-                self.render_zoomed_preview(ui);
-                return;
-            }
 
             let _preview = egui::ScrollArea::vertical()
                 .id_salt("clip-preview")
@@ -524,9 +450,28 @@ impl ManagerApp {
                                 self.render_text_preview(ui, selected, &text);
                             }
                             Some(PreviewData { content: PreviewContent::Image(image), .. }) => {
-                                if render_image_preview(ui, &image).double_clicked() {
-                                    self.image_zoom = Some(ImageZoomState::default());
-                                }
+                                let state =
+                                    self.image_zoom.get_or_insert_with(ImageZoomState::default);
+                                drop(ui.horizontal(|ui| {
+                                    if ui.small_button("-").clicked() {
+                                        state.scale = zoom_scale_for(*state, 1.0 / 1.25, 0.0);
+                                    }
+                                    drop(ui.label(format!("{:.0}%", state.scale * 100.0)));
+                                    if ui.small_button("+").clicked() {
+                                        state.scale = zoom_scale_for(*state, 1.25, 0.0);
+                                    }
+                                    if ui.small_button("Reset").clicked() {
+                                        state.scale = 1.0;
+                                    }
+                                    drop(ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            drop(ui.small("Alt/Ctrl+scroll to zoom"));
+                                        },
+                                    ));
+                                }));
+                                ui.add_space(6.0);
+                                render_zoomed_image_preview(ui, &image, state);
                             }
                             Some(PreviewData {
                                 content: PreviewContent::Unavailable(err), ..
@@ -709,8 +654,13 @@ impl ManagerApp {
                 self.toggle_edit(ctx);
             }
 
-            let combine = Self::action_button(ui, None, "Combine", selection_count >= 2, false)
-                .on_hover_text("Combine selected text clips into one clip (Ctrl+K)");
+            let can_combine = self.can_combine_selection();
+            let combine = Self::action_button(ui, None, "Combine", can_combine, false)
+                .on_hover_text(if selection_count >= 2 && !can_combine {
+                    "Only text clips can be combined"
+                } else {
+                    "Combine selected text clips into one clip (Ctrl+K)"
+                });
             if combine.clicked() {
                 self.combine_selected();
             }
@@ -755,10 +705,9 @@ impl ManagerApp {
                     .show(ui, |ui| {
                         for (key, action) in [
                             ("Enter", "Promote selected clip"),
-                            ("Alt+Enter / double-click", "Zoom image in preview pane"),
-                            ("Alt/Ctrl+scroll", "Zoom enlarged image preview"),
+                            ("Ctrl+scroll / Alt+scroll", "Zoom image preview"),
                             ("Ctrl+E / i", "Edit text clip / save & exit edit"),
-                            ("Esc", "Cancel edit/zoom/selection, or close manager"),
+                            ("Esc", "Cancel edit/selection, or close manager"),
                             ("Ctrl+W / q", "Close manager"),
                             ("Ctrl+S", "Save selected clip as file"),
                             ("Del / Ctrl+D / x", "Delete selected clip(s)"),
