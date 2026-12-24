@@ -476,7 +476,8 @@ impl Session {
 
     async fn insert(&self, kinds: Vec<ClipboardKind>, data: &str) -> Result<i32, Error> {
         for kind in normalize_kinds(kinds) {
-            let _id = self.client.insert(data.as_bytes(), mime::TEXT_PLAIN_UTF_8, kind).await?;
+            let _id =
+                self.client.insert(data.as_bytes(), mime::TEXT_PLAIN_UTF_8, kind, None).await?;
         }
         Ok(0)
     }
@@ -489,7 +490,7 @@ impl Session {
     ) -> Result<i32, Error> {
         let (data, mime) = load_file_or_read_stdin(file_path, mime).await?;
         for kind in normalize_kinds(kinds) {
-            let _id = self.client.insert(&data, mime.clone(), kind).await?;
+            let _id = self.client.insert(&data, mime.clone(), kind, None).await?;
         }
         Ok(0)
     }
