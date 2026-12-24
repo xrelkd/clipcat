@@ -133,7 +133,10 @@ impl ClipsService {
         let _histogram_timer = metrics::dbus::REQUEST_DURATION_SECONDS.start_timer();
 
         let mime = mime::Mime::from_str(mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        Ok(self.service.replace(id, data, &mime).await)
+        self.service
+            .replace(id, data, &mime)
+            .await
+            .map_err(|err| Error::Failed(format!("Failed to update clip: {err}")))
     }
 
     async fn mark(&self, id: u64, kind: dbus_variant::ClipboardKind) -> Result<bool> {

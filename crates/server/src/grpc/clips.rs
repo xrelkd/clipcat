@@ -35,12 +35,11 @@ fn store_event_to_proto(event: ClipStoreEvent, preview_length: usize) -> proto::
                 kind: proto::ClipboardKind::from(kind) as i32,
             })
         }
-        ClipStoreEvent::Replaced { old_id, new_entry } => {
+        ClipStoreEvent::Replaced { old_id, new_entry, category } => {
             proto::subscribe_event::Kind::Replaced(proto::ClipReplaced {
                 old_id,
                 new_metadata: Some(proto::ClipEntryMetadata::from(
-                    new_entry
-                        .metadata(Some(preview_length), clipcat_base::ClipEntryCategory::Normal),
+                    new_entry.metadata(Some(preview_length), category),
                 )),
             })
         }
@@ -188,7 +187,19 @@ impl proto::Clips for ClipsService {
     ) -> Result<Response<proto::UpdateResponse>, Status> {
         let proto::UpdateRequest { id, data, mime } = request.into_inner();
         let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        let (ok, new_id) = self.service.replace(id, &data, &mime).await;
+        let (ok, new_id) =
+            self.service.replace(id, &data, &mime).await.map_err(|err| match err {
+                crate::error::Error::ClipNotFound { .. } => Status::not_found(err.to_string()),
+                crate::error::Error::SnippetNotEditable { .. }
+                | crate::error::Error::SnippetImageEditUnsupported
+                | crate::error::Error::UnsupportedSnippetMime { .. }
+                | crate::error::Error::EmptySnippetContent
+                | crate::error::Error::InvalidSnippetUtf8 { .. }
+                | crate::error::Error::InvalidSnippetContent => {
+                    Status::invalid_argument(err.to_string())
+                }
+                _ => Status::internal(format!("Failed to update clip: {err}")),
+            })?;
         Ok(Response::new(proto::UpdateResponse { ok, new_id }))
     }
 

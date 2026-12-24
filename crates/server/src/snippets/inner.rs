@@ -138,6 +138,55 @@ impl SnippetManagerInner {
         Ok(LoadedSnippet { entry: clip, meta: record })
     }
 
+    pub(super) async fn update_snippet(
+        &self,
+        id: u64,
+        content: &[u8],
+        mime: &mime::Mime,
+    ) -> Result<LoadedSnippet, Error> {
+        if content.is_empty() {
+            return Err(Error::EmptySnippetContent);
+        }
+        if mime.type_() != mime::TEXT {
+            return Err(Error::SnippetImageEditUnsupported);
+        }
+        let normalized_mime = Self::normalize_supported_mime(mime, content)?;
+
+        let record = { self.records.read().await.get(&id).cloned() };
+        let Some(record) = record else {
+            return Err(Error::ClipNotFound { id });
+        };
+        if !record.writable {
+            return Err(Error::SnippetNotEditable { name: record.name });
+        }
+
+        if let Some(path) = &record.path {
+            let mut file = tokio::fs::File::create(path)
+                .await
+                .with_context(|_| error::WriteSnippetFileSnafu { path: path.clone() })?;
+            file.write_all(content)
+                .await
+                .with_context(|_| error::WriteSnippetFileSnafu { path: path.clone() })?;
+            file.flush()
+                .await
+                .with_context(|_| error::WriteSnippetFileSnafu { path: path.clone() })?;
+        }
+
+        let clip = ClipEntry::new(
+            content,
+            &normalized_mime,
+            clipcat_base::ClipboardKind::Clipboard,
+            Some(OffsetDateTime::now_utc()),
+        )
+        .map_err(|_| Error::InvalidSnippetContent)?;
+
+        let mut records = self.records.write().await;
+        drop(records.remove(&id));
+        drop(records.insert(clip.id(), record.clone()));
+
+        Ok(LoadedSnippet { entry: clip, meta: record })
+    }
+
     pub(super) async fn remove_snippet(&self, id: u64) -> Result<bool, Error> {
         let record = { self.records.read().await.get(&id).cloned() };
         let Some(record) = record else { return Ok(false) };

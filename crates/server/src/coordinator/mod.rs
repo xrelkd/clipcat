@@ -194,12 +194,44 @@ impl Coordinator {
         Ok(())
     }
 
-    pub async fn replace(&self, old_id: u64, data: &[u8], mime: &mime::Mime) -> (bool, u64) {
+    pub async fn replace(
+        &self,
+        old_id: u64,
+        data: &[u8],
+        mime: &mime::Mime,
+    ) -> Result<(bool, u64), Error> {
+        if self.store.is_snippet(old_id).await {
+            return self.replace_snippet(old_id, data, mime).await;
+        }
         let (ok, new_id) = self.store.replace(old_id, data, mime).await;
         if ok {
             self.dirty.store(true, Ordering::Release);
         }
-        (ok, new_id)
+        Ok((ok, new_id))
+    }
+
+    async fn replace_snippet(
+        &self,
+        old_id: u64,
+        data: &[u8],
+        mime: &mime::Mime,
+    ) -> Result<(bool, u64), Error> {
+        let Some(old_clip) = self.store.get(old_id).await else {
+            return Err(Error::ClipNotFound { id: old_id });
+        };
+        if old_clip.mime().type_() == mime::IMAGE {
+            // Requested policy: do not support image snippet editing.
+            // Also reject editing an image snippet even if a text payload is
+            // sent.
+            return Err(Error::SnippetImageEditUnsupported);
+        }
+        if mime.type_() != mime::TEXT {
+            return Err(Error::SnippetImageEditUnsupported);
+        }
+
+        let snippet = self.snippet_manager.update_snippet(old_id, data, mime).await?;
+        let (ok, new_id) = self.store.replace_snippet(old_id, snippet).await;
+        Ok((ok, new_id))
     }
 
     pub async fn mark(

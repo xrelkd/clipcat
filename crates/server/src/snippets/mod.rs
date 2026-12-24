@@ -43,6 +43,18 @@ impl SnippetManager {
         self.inner.add_managed_snippet(name, content, mime).await
     }
 
+    /// Updates a writable text snippet's content.
+    ///
+    /// # Errors
+    pub async fn update_snippet(
+        &self,
+        id: u64,
+        content: &[u8],
+        mime: &mime::Mime,
+    ) -> Result<LoadedSnippet, Error> {
+        self.inner.update_snippet(id, content, mime).await
+    }
+
     /// Removes a managed snippet file. Returns false if not found or not
     /// removable.
     ///

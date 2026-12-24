@@ -77,6 +77,12 @@ pub enum Error {
     #[snafu(display("Snippet `{name}` is not removable"))]
     SnippetNotRemovable { name: String },
 
+    #[snafu(display("Snippet `{name}` is not editable"))]
+    SnippetNotEditable { name: String },
+
+    #[snafu(display("Editing image snippets is not supported"))]
+    SnippetImageEditUnsupported,
+
     #[snafu(display("Clip {id} was not found"))]
     ClipNotFound { id: u64 },
 

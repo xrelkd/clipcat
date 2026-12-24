@@ -137,7 +137,7 @@ async fn replace_updates_content_and_flush_persists() {
     let old = make_text("old");
     let old_id = coordinator.insert_normal(old).await.unwrap();
 
-    let (ok, new_id) = coordinator.replace(old_id, b"new", &mime::TEXT_PLAIN_UTF_8).await;
+    let (ok, new_id) = coordinator.replace(old_id, b"new", &mime::TEXT_PLAIN_UTF_8).await.unwrap();
     assert!(ok);
     assert_ne!(old_id, new_id);
     assert_eq!(coordinator.get(new_id).await.unwrap().as_utf8_string(), "new");
@@ -169,6 +169,25 @@ async fn mark_returns_false_for_missing_clip() {
     let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
     let marked = coordinator.mark(999_999, ClipboardKind::Clipboard).await.unwrap();
     assert!(!marked);
+}
+
+#[tokio::test]
+async fn replace_writable_text_snippet_updates_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+    let id = coordinator.insert_normal(make_text("hello")).await.unwrap();
+    let snippet_id = coordinator.promote_to_snippet(id, Some("s".to_owned())).await.unwrap();
+
+    let (ok, new_id) =
+        coordinator.replace(snippet_id, b"updated", &mime::TEXT_PLAIN_UTF_8).await.unwrap();
+    assert!(ok);
+    let updated = coordinator.get(new_id).await.unwrap();
+    assert_eq!(updated.as_utf8_string(), "updated");
+
+    let listed = coordinator.list(64).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, new_id);
+    assert!(listed[0].category.is_snippet());
 }
 
 #[tokio::test]

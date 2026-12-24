@@ -19,7 +19,7 @@ pub enum ClipStoreEvent {
     BatchRemoved { ids: Vec<u64> },
     Cleared,
     Marked { id: u64, kind: ClipboardKind },
-    Replaced { old_id: u64, new_entry: ClipEntry },
+    Replaced { old_id: u64, new_entry: ClipEntry, category: clipcat_base::ClipEntryCategory },
 }
 
 #[derive(Clone)]
@@ -79,6 +79,10 @@ impl MemoryStore {
 
     pub async fn replace(&self, old_id: u64, data: &[u8], mime: &mime::Mime) -> (bool, u64) {
         self.state.lock().await.replace(old_id, data, mime)
+    }
+
+    pub async fn replace_snippet(&self, old_id: u64, snippet: LoadedSnippet) -> (bool, u64) {
+        self.state.lock().await.replace_snippet(old_id, snippet)
     }
 
     pub async fn mark(
@@ -378,7 +382,8 @@ mod tests {
 
         let received = rx.try_recv().expect("subscriber should receive replace event");
         match received {
-            ClipStoreEvent::Replaced { old_id: got_old_id, new_entry } => {
+            ClipStoreEvent::Replaced { old_id: got_old_id, new_entry, category } => {
+                assert_eq!(category, clipcat_base::ClipEntryCategory::Normal);
                 assert_eq!(got_old_id, old_id);
                 assert_eq!(new_entry.id(), new_id);
                 assert_eq!(new_entry.as_bytes(), b"transformed");

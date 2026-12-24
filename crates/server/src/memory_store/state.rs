@@ -289,7 +289,39 @@ impl ClipStoreState {
         drop(self.remove_inner(old_id, false));
         let new_id = new_entry.id();
         let _ = self.insert_inner(new_entry.clone(), false);
-        let _unused = self.clip_sender.send(ClipStoreEvent::Replaced { old_id, new_entry });
+        let _unused = self.clip_sender.send(ClipStoreEvent::Replaced {
+            old_id,
+            new_entry,
+            category: ClipEntryCategory::Normal,
+        });
+        (true, new_id)
+    }
+
+    pub(super) fn replace_snippet(&mut self, old_id: u64, snippet: LoadedSnippet) -> (bool, u64) {
+        if !self.snippet_meta.contains_key(&old_id) {
+            return (false, old_id);
+        }
+
+        let Some(_old_clip) = self.clips.get(&old_id).cloned() else {
+            return (false, old_id);
+        };
+
+        let new_entry = snippet.entry.clone();
+        let new_id = new_entry.id();
+        let category = ClipEntryCategory::Snippet(snippet.meta.clone());
+
+        // Remove old snippet entry (including meta).
+        drop(self.remove_inner(old_id, true));
+        drop(self.snippet_meta.remove(&old_id));
+
+        let (id, timestamp) = (new_entry.id(), new_entry.timestamp());
+        let _ = self.timestamp_to_id.insert(timestamp, id);
+        drop(self.clips.insert(id, new_entry.clone()));
+        drop(self.snippet_meta.insert(id, snippet.meta));
+        self.remove_oldest();
+
+        let _unused =
+            self.clip_sender.send(ClipStoreEvent::Replaced { old_id, new_entry, category });
         (true, new_id)
     }
 
