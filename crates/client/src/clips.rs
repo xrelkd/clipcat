@@ -87,6 +87,7 @@ pub trait Clips {
         data: &[u8],
         mime: mime::Mime,
         clipboard_kind: ClipboardKind,
+        snippet_name: Option<String>,
     ) -> Result<u64, InsertClipError>;
 
     async fn insert_clipboard(
@@ -94,11 +95,11 @@ pub trait Clips {
         data: &[u8],
         mime: mime::Mime,
     ) -> Result<u64, InsertClipError> {
-        self.insert(data, mime, ClipboardKind::Clipboard).await
+        self.insert(data, mime, ClipboardKind::Clipboard, None).await
     }
 
     async fn insert_primary(&self, data: &[u8], mime: mime::Mime) -> Result<u64, InsertClipError> {
-        self.insert(data, mime, ClipboardKind::Primary).await
+        self.insert(data, mime, ClipboardKind::Primary, None).await
     }
 
     async fn length(&self) -> Result<usize, GetLengthError>;
@@ -179,6 +180,7 @@ impl Clips for Client {
         data: &[u8],
         mime: mime::Mime,
         clipboard_kind: ClipboardKind,
+        snippet_name: Option<String>,
     ) -> Result<u64, InsertClipError> {
         let proto::InsertResponse { id } =
             proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
@@ -187,6 +189,7 @@ impl Clips for Client {
                     kind: clipboard_kind.into(),
                     data: data.to_owned(),
                     mime: mime.essence_str().to_owned(),
+                    snippet_name,
                 }))
                 .await
                 .map_err(|source| InsertClipError::Status { source })?
