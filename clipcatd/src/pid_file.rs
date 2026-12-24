@@ -22,6 +22,10 @@ impl PidFile {
 
     #[inline]
     pub fn create(&self) -> Result<(), Error> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)
+                .context(CreatePidFileSnafu { file_path: self.path.clone() })?;
+        }
         tracing::info!("Create PID file `{}`", self.path.display());
         std::fs::write(&self.path, std::process::id().to_string())
             .context(CreatePidFileSnafu { file_path: self.path.clone() })?;
@@ -29,9 +33,10 @@ impl PidFile {
     }
 
     #[inline]
-    pub fn remove(self) -> Result<(), Error> {
+    pub fn remove(&self) -> Result<(), Error> {
         tracing::info!("Remove PID file `{}`", self.path.display());
-        std::fs::remove_file(&self.path).context(RemovePidFileSnafu { file_path: self.path })
+        std::fs::remove_file(&self.path)
+            .context(RemovePidFileSnafu { file_path: self.path.clone() })
     }
 }
 

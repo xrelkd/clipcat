@@ -1,23 +1,25 @@
+mod config;
+
 use std::{
     path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
-use sigfinn::Handle;
-use tokio::sync::broadcast;
+use lifeline::Handle;
+use tokio::{sync::broadcast, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
+pub use self::config::Config;
 use crate::{
     error::Error,
     memory_store::{ClipStoreEvent, Error as MemoryStoreError, MemoryStore},
     notification::Notification,
     persistence::Persistence,
-    snippets::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
+    snippets::{SnippetManager, SnippetWatcherEvent},
     watcher::ClipboardWatcher,
 };
 
@@ -26,9 +28,10 @@ pub struct Coordinator {
     store: MemoryStore,
     history: Persistence,
     dirty: Arc<AtomicBool>,
-    history_flush_interval: Duration,
     watcher: ClipboardWatcher,
     notification: Notification,
+    snippet_manager: SnippetManager,
+    config: Config,
 }
 
 enum Event {
@@ -45,15 +48,17 @@ impl Coordinator {
         history: Persistence,
         watcher: ClipboardWatcher,
         notification: Notification,
-        history_flush_interval: Duration,
+        snippet_manager: SnippetManager,
+        config: Config,
     ) -> Self {
         Self {
             store,
             history,
             dirty: Arc::new(AtomicBool::new(false)),
-            history_flush_interval,
             watcher,
             notification,
+            snippet_manager,
+            config,
         }
     }
 
@@ -232,15 +237,20 @@ impl Coordinator {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Event loop keeps control flow explicit; splitting would fragment shutdown/flush \
+                  logic"
+    )]
     pub async fn run(
         &self,
-        synchronize_selection_with_clipboard: bool,
-        mut snippet_event_receiver: SnippetWatcherEventReceiver,
-        handle: Handle<Error>,
+        handle: Handle<Error, true>,
         shutdown_token: CancellationToken,
     ) -> crate::Result<()> {
         let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
-        let snippets_event_handle = tokio::spawn({
+        let mut tasks = JoinSet::new();
+        let mut snippet_event_receiver = self.snippet_manager.subscribe();
+        drop(tasks.spawn({
             let send = send.clone();
             async move {
                 while let Some(event) = snippet_event_receiver.recv().await {
@@ -251,10 +261,11 @@ impl Coordinator {
                     drop(send.send(event));
                 }
             }
-        });
-        let clip_receiver_handle = tokio::spawn({
+        }));
+        drop(tasks.spawn({
             let send = send.clone();
             let watcher = self.watcher.clone();
+            let handle = handle.clone();
             async move {
                 let mut clip_recv = watcher.subscribe();
                 loop {
@@ -275,29 +286,28 @@ impl Coordinator {
                     }
                 }
             }
-        });
+        }));
 
-        let flush_handle = tokio::spawn({
-            let send = send.clone();
-            let flush_interval = self.history_flush_interval;
+        drop(tasks.spawn({
+            let shutdown_token = shutdown_token.clone();
+            let flush_interval = self.config.history_flush_interval;
             async move {
                 let mut timer = tokio::time::interval(flush_interval);
                 loop {
-                    let _unused = timer.tick().await;
-                    if send.send(Event::Flush).is_err() {
-                        break;
+                    tokio::select! {
+                        () = shutdown_token.cancelled() => {
+                            drop(send.send(Event::Shutdown));
+                            break;
+                        }
+                        _ = timer.tick() => {
+                            if send.send(Event::Flush).is_err() {
+                                break;
+                            }
+                        }
                     }
                 }
             }
-        });
-
-        let shutdown_handle = tokio::spawn({
-            let send = send.clone();
-            async move {
-                shutdown_token.cancelled().await;
-                drop(send.send(Event::Shutdown));
-            }
-        });
+        }));
 
         while let Some(event) = recv.recv().await {
             match event {
@@ -322,7 +332,7 @@ impl Coordinator {
 
                     match self.insert(clip.clone()).await {
                         Ok(id) => {
-                            if synchronize_selection_with_clipboard {
+                            if self.config.synchronize_selection_with_clipboard {
                                 self.sync_clip_across_clipboards(id, clip.kind()).await;
                             }
                         }
@@ -340,205 +350,12 @@ impl Coordinator {
         }
         tracing::info!("Clips are stored in `{path}`", path = self.history_path().display());
 
-        snippets_event_handle.abort();
-        clip_receiver_handle.abort();
-        shutdown_handle.abort();
-        flush_handle.abort();
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
 
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{sync::Arc, time::Duration};
-
-    use clipcat_base::{ClipEntry, ClipboardKind};
-
-    use super::Coordinator;
-    use crate::{
-        memory_store::MemoryStore,
-        notification::Notification,
-        persistence::Persistence,
-        platform_clipboard::LocalPlatformClipboard,
-        watcher::{ClipboardWatcher, ClipboardWatcherOptions},
-    };
-
-    fn make_text(text: &str) -> ClipEntry { ClipEntry::from_string(text, ClipboardKind::Clipboard) }
-
-    async fn build_coordinator(
-        dir: &tempfile::TempDir,
-    ) -> (Coordinator, Arc<LocalPlatformClipboard>, ClipboardWatcherOptions) {
-        let (notification, _worker) = Notification::new_dummy();
-        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
-        let opts = ClipboardWatcherOptions::default();
-        let clip_filter = Arc::new(opts.generate_clip_filter().unwrap());
-        let (watcher, _watcher_worker) = ClipboardWatcher::new(
-            platform_clipboard.clone(),
-            opts.clone(),
-            clip_filter,
-            notification.clone(),
-        );
-        let store =
-            MemoryStore::new(platform_clipboard.clone(), crate::memory_store::Config::default());
-        let persistence = Persistence::new(dir.path()).await.unwrap();
-        let coordinator =
-            Coordinator::new(store, persistence, watcher, notification, Duration::from_millis(100));
-        (coordinator, platform_clipboard, opts)
-    }
-
-    #[tokio::test]
-    async fn insert_persists_non_snippet_and_lists_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-
-        let clip = make_text("hello");
-        let id = coordinator.insert(clip.clone()).await.unwrap();
-
-        let got = coordinator.get(id).await.unwrap();
-        assert_eq!(got.as_utf8_string(), "hello");
-        assert_eq!(coordinator.len().await, 1);
-
-        let listed = coordinator.list(64).await;
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, id);
-
-        let persisted = Persistence::new(dir.path()).await.unwrap().load().await.unwrap();
-        assert_eq!(persisted.len(), 1);
-        assert_eq!(persisted[0].id(), id);
-    }
-
-    #[tokio::test]
-    async fn insert_snippets_are_not_persisted_to_history() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-        let snippet = make_text("snippet");
-
-        coordinator.insert_snippets(std::slice::from_ref(&snippet)).await;
-        assert_eq!(coordinator.len().await, 1);
-        assert!(coordinator.get(snippet.id()).await.is_some());
-
-        let persisted = Persistence::new(dir.path()).await.unwrap().load().await.unwrap();
-        assert_eq!(persisted, Vec::<ClipEntry>::new());
-    }
-
-    #[tokio::test]
-    async fn remove_and_batch_remove_update_store_and_history() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-        let clip_a = make_text("a");
-        let clip_b = make_text("b");
-        let clip_c = make_text("c");
-        let id_a = coordinator.insert(clip_a).await.unwrap();
-        let id_b = coordinator.insert(clip_b).await.unwrap();
-        let id_c = coordinator.insert(clip_c).await.unwrap();
-
-        assert!(coordinator.remove(id_a).await);
-        let remaining = coordinator.list(64).await;
-        assert_eq!(remaining.len(), 2);
-        assert!(remaining.iter().all(|m| m.id != id_a));
-
-        let removed = coordinator.batch_remove(&[id_b, 999, id_c]).await;
-        assert_eq!(removed, vec![id_b, id_c]);
-        assert_eq!(coordinator.len().await, 0);
-
-        let persisted = Persistence::new(dir.path()).await.unwrap().load().await.unwrap();
-        assert_eq!(persisted, Vec::<ClipEntry>::new());
-    }
-
-    #[tokio::test]
-    async fn clear_empties_store_and_history() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-        let _unused = coordinator.insert(make_text("a")).await.unwrap();
-        let _unused = coordinator.insert(make_text("b")).await.unwrap();
-
-        coordinator.clear().await.unwrap();
-        assert_eq!(coordinator.len().await, 0);
-
-        let persisted = Persistence::new(dir.path()).await.unwrap().load().await.unwrap();
-        assert_eq!(persisted, Vec::<ClipEntry>::new());
-    }
-
-    #[tokio::test]
-    async fn replace_updates_content_and_flush_persists() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-        let old = make_text("old");
-        let old_id = coordinator.insert(old).await.unwrap();
-
-        let (ok, new_id) = coordinator.replace(old_id, b"new", &mime::TEXT_PLAIN_UTF_8).await;
-        assert!(ok);
-        assert_ne!(old_id, new_id);
-        assert_eq!(coordinator.get(new_id).await.unwrap().as_utf8_string(), "new");
-        assert!(coordinator.get(old_id).await.is_none());
-
-        coordinator.flush().await.unwrap();
-        let persisted = Persistence::new(dir.path()).await.unwrap().load().await.unwrap();
-        assert_eq!(persisted.len(), 1);
-        assert_eq!(persisted[0].as_utf8_string(), "new");
-    }
-
-    #[tokio::test]
-    async fn mark_returns_true_for_existing_clip() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-        let id = coordinator.insert(make_text("mark-me")).await.unwrap();
-
-        let marked = coordinator.mark(id, ClipboardKind::Clipboard).await.unwrap();
-        assert!(marked);
-
-        let current = coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
-        assert_eq!(current.id(), id);
-    }
-
-    #[tokio::test]
-    async fn mark_returns_false_for_missing_clip() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-        let marked = coordinator.mark(999_999, ClipboardKind::Clipboard).await.unwrap();
-        assert!(!marked);
-    }
-
-    #[tokio::test]
-    async fn remove_snippet_removes_only_snippets() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-        let snippet = make_text("snippet");
-        let regular = make_text("regular");
-        let snippet_id = snippet.id();
-        let regular_id = coordinator.insert(regular).await.unwrap();
-        coordinator.insert_snippets(&[snippet]).await;
-
-        assert!(!coordinator.remove_snippet(regular_id).await);
-        assert!(coordinator.remove_snippet(snippet_id).await);
-        assert!(coordinator.get(snippet_id).await.is_none());
-        assert!(coordinator.get(regular_id).await.is_some());
-    }
-
-    #[tokio::test]
-    async fn sync_clipboard_to_primary_when_enabled() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-        let clip = make_text("hello");
-        let id = coordinator.insert(clip).await.unwrap();
-
-        coordinator.sync_clip_across_clipboards(id, ClipboardKind::Clipboard).await;
-
-        let current = coordinator.get_current_clip(ClipboardKind::Primary).await.unwrap();
-        assert_eq!(current.id(), id);
-    }
-
-    #[tokio::test]
-    async fn sync_primary_to_clipboard_when_enabled() {
-        let dir = tempfile::tempdir().unwrap();
-        let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
-        let clip = ClipEntry::from_string("from-primary", ClipboardKind::Primary);
-        let id = coordinator.insert(clip).await.unwrap();
-
-        coordinator.sync_clip_across_clipboards(id, ClipboardKind::Primary).await;
-
-        let current = coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
-        assert_eq!(current.id(), id);
-    }
-}
+mod tests;

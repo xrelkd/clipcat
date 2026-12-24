@@ -1,0 +1,35 @@
+[package]
+name                   = "lifeline"
+description            = "Lifecycle and graceful-shutdown manager for Tokio services"
+version.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+license.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+categories.workspace   = true
+keywords.workspace     = true
+
+[dependencies]
+tracing = { workspace = true }
+
+tokio = { workspace = true, features = [
+  "macros",
+  "rt",
+  "signal",
+  "sync",
+  "time",
+] }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+
+[lints]
+workspace = true

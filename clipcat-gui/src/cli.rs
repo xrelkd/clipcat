@@ -306,8 +306,19 @@ fn run_tray_mode(
         tray_config.autostart_daemon = autostart;
     }
     let runtime = tokio::runtime::Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
-    runtime.block_on(tray::run(tray_config))?;
+    runtime.block_on(run_tray(tray_config))?;
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn run_tray(config: tray::Config) -> Result<(), Error> {
+    let backend = crate::platform::linux::tray::LinuxTrayBackend::new(&config);
+    tray::run(config, backend).await.map_err(Error::from)
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn run_tray(_config: tray::Config) -> Result<(), Error> {
+    Err(Error::UnsupportedPlatform { feature: "tray mode" })
 }
 
 fn try_activate_running_manager(page: ManagerPage) -> Result<bool, Error> {

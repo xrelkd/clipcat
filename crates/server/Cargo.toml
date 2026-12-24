@@ -22,7 +22,7 @@ serde_json = { workspace = true }
 
 async-trait  = { workspace = true }
 futures      = { workspace = true }
-sigfinn      = { workspace = true }
+lifeline     = { workspace = true }
 tokio        = { workspace = true }
 tokio-stream = { workspace = true }
 tokio-util   = { workspace = true }

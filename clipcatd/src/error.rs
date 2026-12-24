@@ -32,8 +32,11 @@ pub enum Error {
     #[snafu(display("Failed to daemonize, error: {source}"))]
     Daemonize { source: daemonize::Error },
 
-    #[snafu(display("Failed to send `SIGTERM` to PID `{pid}`"))]
-    SendSignalTermination { pid: libc::pid_t },
+    #[snafu(display("Failed to send signal `{signal}` to PID `{pid}`"))]
+    SendSignal { pid: libc::pid_t, signal: libc::c_int },
+
+    #[snafu(display("Previous instance (PID: {pid}) did not exit during replacement"))]
+    ReplaceTimeout { pid: libc::pid_t },
 }
 
 impl From<daemonize::Error> for Error {
@@ -68,7 +71,8 @@ impl CommandError for Error {
             | Self::InitConfig { .. }
             | Self::ConfigFileExists { .. }
             | Self::Daemonize { .. }
-            | Self::SendSignalTermination { .. }
+            | Self::SendSignal { .. }
+            | Self::ReplaceTimeout { .. }
             | Self::PidFile { .. } => exitcode::IOERR,
         }
     }

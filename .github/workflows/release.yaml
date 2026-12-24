@@ -16,8 +16,6 @@ env:
   MAINTAINER: "xrelkd <46590321+xrelkd@users.noreply.github.com>"
   PACKAGE_NAME: "clipcat"
   PACKAGE_DESCRIPTION: "Clipboard manager written in Rust Programming Language"
-  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
-  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
 
 jobs:
   release:
@@ -30,7 +28,7 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt update
-          sudo apt install -y --fix-missing --no-install-recommends musl-tools protobuf-compiler libprotobuf-dev
+          sudo apt install -y --fix-missing --no-install-recommends protobuf-compiler libprotobuf-dev
 
       - name: Install Nix
         uses: cachix/install-nix-action@v32
@@ -44,8 +42,6 @@ jobs:
           nix build .#deb-aarch64 --no-link
           nix build .#rpm-x86_64 --no-link
           nix build .#rpm-aarch64 --no-link
-          nix build .#apk-x86_64 --no-link
-          nix build .#apk-aarch64 --no-link
 
       - name: Build tarballs (non-tag)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -75,12 +71,6 @@ jobs:
 
           RPM_A64=$(nix build .#rpm-aarch64 --no-link --print-out-paths)
           cp "$RPM_A64"/*.rpm dist/
-
-          APK_X86=$(nix build .#apk-x86_64 --no-link --print-out-paths)
-          cp "$APK_X86"/*.apk dist/
-
-          APK_A64=$(nix build .#apk-aarch64 --no-link --print-out-paths)
-          cp "$APK_A64"/*.apk dist/
 
       - name: Collect tarballs (non-tag)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}

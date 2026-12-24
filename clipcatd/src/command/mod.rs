@@ -1,4 +1,12 @@
-use std::{io::Write, net::IpAddr, path::PathBuf, time::Duration};
+#[cfg(test)]
+mod tests;
+
+use std::{
+    io::Write,
+    net::IpAddr,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use clap::{CommandFactory, Parser, Subcommand};
 use snafu::ResultExt;
@@ -256,34 +264,20 @@ fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
     Ok(())
 }
 
+const REPLACE_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const REPLACE_SIGTERM_TIMEOUT: Duration = Duration::from_secs(15);
+const REPLACE_SIGKILL_TIMEOUT: Duration = Duration::from_secs(3);
+
 fn run_clipcatd(config: Config, replace: bool) -> Result<(), Error> {
     let pid_file = PidFile::from(config.pid_file.clone());
-    if pid_file.exists() {
-        let pid = pid_file.try_load()?;
-        if replace {
-            if let Err(err) = kill_other(pid) {
-                tracing::warn!(
-                    "Error occurs while trying to terminate another instance, error: {err}"
-                );
-            }
-
-            let polling_interval = Duration::from_millis(200);
-            while pid_file.exists() {
-                tracing::warn!(
-                    "PID file `{path}` exists, another instance (PID: {pid}) is still running, \
-                     sleep for {dur}ms",
-                    path = pid_file.path().display(),
-                    dur = polling_interval.as_millis()
-                );
-                // sleep for a while
-                std::thread::sleep(polling_interval);
-            }
-        } else {
+    if let Some(pid) = existing_clipcatd_pid(&pid_file)? {
+        if !replace {
             tracing::warn!(
                 "Another instance (PID: {pid}) is running, please terminate `{pid}` first"
             );
             return Ok(());
         }
+        terminate_instance(pid, &pid_file)?;
     }
 
     if config.daemonize {
@@ -317,83 +311,129 @@ fn run_clipcatd(config: Config, replace: bool) -> Result<(), Error> {
     exit_status
 }
 
+fn existing_clipcatd_pid(pid_file: &PidFile) -> Result<Option<libc::pid_t>, Error> {
+    if !pid_file.exists() {
+        return Ok(None);
+    }
+
+    let pid = pid_file.try_load()?;
+    if is_running_clipcatd(pid) {
+        return Ok(Some(pid));
+    }
+
+    tracing::warn!(
+        "PID file `{path}` contains a stale PID {pid}, removing it",
+        path = pid_file.path().display()
+    );
+    pid_file.remove()?;
+    Ok(None)
+}
+
+fn terminate_instance(pid: libc::pid_t, pid_file: &PidFile) -> Result<(), Error> {
+    tracing::info!("Try to terminate another instance (PID: {pid})");
+    send_signal(pid, libc::SIGTERM)?;
+
+    if wait_for_instance_exit(pid, pid_file, REPLACE_SIGTERM_TIMEOUT) {
+        remove_pid_file_if_exists(pid_file)?;
+        return Ok(());
+    }
+
+    tracing::warn!(
+        "Previous instance (PID: {pid}) did not exit within {}s, sending SIGKILL",
+        REPLACE_SIGTERM_TIMEOUT.as_secs()
+    );
+    send_signal(pid, libc::SIGKILL)?;
+
+    if !wait_for_instance_exit(pid, pid_file, REPLACE_SIGKILL_TIMEOUT) {
+        return Err(Error::ReplaceTimeout { pid });
+    }
+    remove_pid_file_if_exists(pid_file)
+}
+
+fn wait_for_instance_exit(pid: libc::pid_t, pid_file: &PidFile, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if !is_running_clipcatd(pid) {
+            return true;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        tracing::warn!(
+            "PID file `{path}` exists, another instance (PID: {pid}) is still running, sleep for \
+             {dur}ms",
+            path = pid_file.path().display(),
+            dur = REPLACE_POLL_INTERVAL.as_millis()
+        );
+        std::thread::sleep(REPLACE_POLL_INTERVAL.min(remaining));
+    }
+}
+
+fn remove_pid_file_if_exists(pid_file: &PidFile) -> Result<(), Error> {
+    if pid_file.exists() {
+        pid_file.remove()?;
+    }
+    Ok(())
+}
+
 #[expect(unsafe_code, reason = "Process signal requires unsafe syscall")]
 #[inline]
-fn kill_other(pid: libc::pid_t) -> Result<(), Error> {
-    tracing::info!("Try to terminate another instance (PID: {pid})");
-    let ret = unsafe { libc::kill(pid, libc::SIGTERM) };
+fn send_signal(pid: libc::pid_t, signal: libc::c_int) -> Result<(), Error> {
+    let ret = unsafe { libc::kill(pid, signal) };
     if ret != 0 {
         match std::io::Error::last_os_error().raw_os_error() {
             Some(libc::ESRCH) => {
-                tracing::warn!("Previous instance (PID: {pid}) did not remove its PID file");
+                tracing::warn!("Previous instance (PID: {pid}) does not exist");
             }
-            _ => return Err(Error::SendSignalTermination { pid }),
+            _ => return Err(Error::SendSignal { pid, signal }),
         }
     }
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use clap::Parser;
+#[expect(unsafe_code, reason = "Process liveness check requires unsafe syscall")]
+#[inline]
+fn is_process_alive(pid: libc::pid_t) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    let ret = unsafe { libc::kill(pid, 0) };
+    ret == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
 
-    use super::{Cli, Commands, ConfigCommand, init_config_file};
-
-    #[test]
-    fn parse_config_show() {
-        let cli = Cli::try_parse_from(["clipcatd", "config", "show"]).unwrap();
-        assert!(matches!(cli.subcommand, Some(Commands::Config { command: ConfigCommand::Show })));
+fn is_running_clipcatd(pid: libc::pid_t) -> bool {
+    if !is_process_alive(pid) {
+        return false;
     }
 
-    #[test]
-    fn parse_config_path() {
-        let cli = Cli::try_parse_from(["clipcatd", "config", "path"]).unwrap();
-        assert!(matches!(cli.subcommand, Some(Commands::Config { command: ConfigCommand::Path })));
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        let Some(after_comm) = stat.rsplit_once(')').map(|(_, rest)| rest) else {
+            return false;
+        };
+        if after_comm.split_whitespace().next() == Some("Z") {
+            return false;
+        }
+
+        let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+            return false;
+        };
+        cmdline.split(|&byte| byte == 0).take(2).enumerate().any(|(index, arg)| {
+            (index == 0 || arg.starts_with(b"/"))
+                && std::str::from_utf8(arg)
+                    .ok()
+                    .and_then(|arg| std::path::Path::new(arg).file_name())
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(clipcat_base::DAEMON_PROGRAM_NAME))
+        })
     }
 
-    #[test]
-    fn parse_config_init_force() {
-        let cli = Cli::try_parse_from(["clipcatd", "config", "init", "--force"]).unwrap();
-        assert!(matches!(
-            cli.subcommand,
-            Some(Commands::Config { command: ConfigCommand::Init { force: true } })
-        ));
-    }
-
-    #[test]
-    fn parse_config_check() {
-        let cli = Cli::try_parse_from(["clipcatd", "config", "check"]).unwrap();
-        assert!(matches!(cli.subcommand, Some(Commands::Config { command: ConfigCommand::Check })));
-    }
-
-    #[test]
-    fn init_config_file_creates_file() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("clipcatd.toml");
-        init_config_file(&path, false).unwrap();
-        let content = std::fs::read(&path).unwrap();
-        assert_eq!(content, crate::config::DEFAULT_CONFIG_TOML);
-    }
-
-    #[test]
-    fn init_config_file_refuses_overwrite_without_force() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("clipcatd.toml");
-        std::fs::write(&path, b"old").unwrap();
-        let err = init_config_file(&path, false).unwrap_err();
-        assert!(err.to_string().contains("already exists"));
-    }
-
-    #[test]
-    fn init_config_file_replaces_symlink() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let target = dir.path().join("target.toml");
-        std::fs::write(&target, b"old").unwrap();
-        let link = dir.path().join("clipcatd.toml");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        init_config_file(&link, true).unwrap();
-        assert!(!std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
-        let content = std::fs::read(&link).unwrap();
-        assert_eq!(content, crate::config::DEFAULT_CONFIG_TOML);
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
     }
 }
