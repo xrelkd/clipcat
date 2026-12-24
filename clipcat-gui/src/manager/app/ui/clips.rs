@@ -645,9 +645,10 @@ impl ManagerApp {
             let multi = self.is_multi_selecting();
             let selection_count = self.selection_count();
             let can_edit = !multi
-                && self
-                    .selected_metadata()
-                    .is_some_and(|metadata| metadata.mime.type_() == mime::TEXT);
+                && self.selected_metadata().is_some_and(|metadata| {
+                    metadata.mime.type_() == mime::TEXT
+                        && metadata.category.snippet().is_none_or(|snippet| snippet.writable)
+                });
 
             let delete_label = if multi { "Delete Selected" } else { "Delete" };
             let delete = Self::action_button(

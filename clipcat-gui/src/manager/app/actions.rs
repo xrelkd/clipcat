@@ -359,11 +359,15 @@ impl ManagerApp {
             self.status = String::from("Only text clips can be edited");
             return;
         }
-        if metadata.category.is_snippet() {
-            self.status = String::from(
-                "Snippet is file-backed; edit the text file or replace the image file directly",
-            );
-            return;
+        if let Some(snippet) = metadata.category.snippet() {
+            if !snippet.writable {
+                self.status = String::from("Snippet is read-only; edit the backing file directly");
+                return;
+            }
+            if metadata.mime.type_() != mime::TEXT {
+                self.status = String::from("Editing image snippets is not supported");
+                return;
+            }
         }
         if self.edit_state.as_ref().is_some_and(|state| state.id == id) {
             return;
