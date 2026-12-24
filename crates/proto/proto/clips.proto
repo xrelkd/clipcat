@@ -16,6 +16,7 @@ service Clips {
   rpc Clear(google.protobuf.Empty) returns (google.protobuf.Empty);
 
   rpc Insert(InsertRequest) returns (InsertResponse);
+  rpc PromoteToSnippet(PromoteToSnippetRequest) returns (PromoteToSnippetResponse);
   rpc Update(UpdateRequest) returns (UpdateResponse);
 
   rpc Mark(MarkRequest) returns (MarkResponse);
@@ -88,6 +89,15 @@ message InsertRequest {
 }
 message InsertResponse {
   uint64 id = 1;
+}
+
+message PromoteToSnippetRequest {
+  uint64 id = 1;
+  optional string name = 2;
+}
+
+message PromoteToSnippetResponse {
+  uint64 new_id = 1;
 }
 
 message GetRequest {
