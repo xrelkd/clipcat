@@ -55,6 +55,19 @@ impl fmt::Display for InsertClipError {
 }
 
 #[derive(Debug)]
+pub enum PromoteClipToSnippetError {
+    Status { source: tonic::Status, id: u64 },
+}
+
+impl fmt::Display for PromoteClipToSnippetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Status { source, .. } => source.fmt(f),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub enum GetClipError {
     Status { source: tonic::Status, id: u64 },
     Empty,

@@ -9,8 +9,8 @@ use crate::{
     Client,
     error::{
         BatchRemoveClipError, ClearClipError, FlushClipError, GetClipError, GetCurrentClipError,
-        GetLengthError, InsertClipError, ListClipError, MarkClipError, RemoveClipError,
-        SubscribeClipError, UpdateClipError,
+        GetLengthError, InsertClipError, ListClipError, MarkClipError, PromoteClipToSnippetError,
+        RemoveClipError, SubscribeClipError, UpdateClipError,
     },
 };
 
@@ -107,6 +107,12 @@ pub trait Clips {
         mime: mime::Mime,
         name: Option<String>,
     ) -> Result<u64, InsertClipError>;
+
+    async fn promote_to_snippet(
+        &self,
+        id: u64,
+        name: Option<String>,
+    ) -> Result<u64, PromoteClipToSnippetError>;
 
     async fn length(&self) -> Result<usize, GetLengthError>;
 
@@ -223,6 +229,21 @@ impl Clips for Client {
                 .map_err(|source| InsertClipError::Status { source })?
                 .into_inner();
         Ok(id)
+    }
+
+    async fn promote_to_snippet(
+        &self,
+        id: u64,
+        name: Option<String>,
+    ) -> Result<u64, PromoteClipToSnippetError> {
+        let proto::PromoteToSnippetResponse { new_id } =
+            proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
+                .max_decoding_message_size(self.max_decoding_message_size)
+                .promote_to_snippet(Request::new(proto::PromoteToSnippetRequest { id, name }))
+                .await
+                .map_err(|source| PromoteClipToSnippetError::Status { source, id })?
+                .into_inner();
+        Ok(new_id)
     }
 
     async fn length(&self) -> Result<usize, GetLengthError> {
