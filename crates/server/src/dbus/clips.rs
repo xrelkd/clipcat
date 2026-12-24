@@ -32,7 +32,7 @@ impl ClipsService {
             clipcat_base::ClipEntry::new(data, &mime, kind.into(), None).unwrap_or_default();
         let id = self
             .service
-            .insert(entry, None)
+            .insert_normal(entry)
             .await
             .map_err(|err| Error::Failed(format!("Failed to insert clip: {err}")))?;
         if let Err(err) = self.service.mark(id, kind.into()).await {
@@ -52,7 +52,7 @@ impl ClipsService {
                 .unwrap_or_default();
         let id = self
             .service
-            .insert(entry, None)
+            .insert_normal(entry)
             .await
             .map_err(|err| Error::Failed(format!("Failed to insert clip: {err}")))?;
         if let Err(err) = self.service.mark(id, kind).await {

@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
+use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipSnippetMeta, ClipboardKind};
 use lifeline::Handle;
 use tokio::{sync::broadcast, task::JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -36,7 +36,7 @@ pub struct Coordinator {
 
 enum Event {
     NewClip(ClipEntry),
-    NewSnippet(ClipEntry),
+    NewSnippet((ClipEntry, ClipSnippetMeta)),
     RemoveSnippet(u64),
     Flush,
     Shutdown,
@@ -73,26 +73,8 @@ impl Coordinator {
     #[inline]
     pub async fn import(&self, clips: &[ClipEntry]) { self.store.import(clips).await; }
 
-    #[inline]
-    pub async fn insert_snippets(&self, snippets: &[ClipEntry]) {
-        self.store.insert_snippets(snippets).await;
-    }
-
     pub async fn list(&self, preview_length: usize) -> Vec<ClipEntryMetadata> {
-        let mut list = self.store.list(preview_length).await;
-        for meta in &mut list {
-            if meta.origin == clipcat_base::ClipOrigin::Snippet
-                && let Some(record) = self.snippet_manager.record(meta.id).await
-            {
-                meta.snippet = Some(clipcat_base::ClipSnippetInfo {
-                    name: record.name,
-                    path: record.path,
-                    writable: record.writable,
-                    source_kind: record.source_kind,
-                });
-            }
-        }
-        list
+        self.store.list(preview_length).await
     }
 
     #[inline]
@@ -106,26 +88,30 @@ impl Coordinator {
     #[inline]
     pub async fn len(&self) -> usize { self.store.len().await }
 
-    pub async fn insert(
-        &self,
-        entry: ClipEntry,
-        snippet_name: Option<String>,
-    ) -> Result<u64, Error> {
-        if let Some(name) = snippet_name.filter(|n| !n.trim().is_empty()) {
-            let data = entry.encoded().unwrap_or_default();
-            let mime = entry.mime();
-            let (entry, _record) =
-                self.snippet_manager.add_managed_snippet(Some(name), &data, &mime).await?;
-            let id = self.store.insert_snippet(entry).await;
-            return Ok(id);
-        }
-
+    pub async fn insert_normal(&self, entry: ClipEntry) -> Result<u64, Error> {
         self.notify_inserted(&entry);
         let id = self.store.insert(entry.clone()).await;
         if !self.store.is_snippet(id).await {
             self.history.put(&entry).await.map_err(|source| Error::PersistHistory { source })?;
         }
         Ok(id)
+    }
+
+    pub async fn insert_snippet(
+        &self,
+        name: Option<String>,
+        data: &[u8],
+        mime: &mime::Mime,
+    ) -> Result<u64, Error> {
+        let name = name.filter(|n| !n.trim().is_empty());
+        let (entry, meta) = self.snippet_manager.add_managed_snippet(name, data, mime).await?;
+        let id = self.store.insert_snippet(entry, meta).await;
+        Ok(id)
+    }
+
+    #[inline]
+    pub async fn insert_snippets(&self, snippets: &[(ClipEntry, ClipSnippetMeta)]) {
+        self.store.insert_snippets(snippets).await;
     }
 
     pub async fn remove(&self, id: u64) -> Result<bool, Error> {
@@ -287,7 +273,7 @@ impl Coordinator {
             async move {
                 while let Some(event) = snippet_event_receiver.recv().await {
                     let event = match event {
-                        SnippetWatcherEvent::Add(clip) => Event::NewSnippet(clip),
+                        SnippetWatcherEvent::Add { clip, meta } => Event::NewSnippet((*clip, meta)),
                         SnippetWatcherEvent::Remove(id) => Event::RemoveSnippet(id),
                     };
                     drop(send.send(event));
@@ -353,7 +339,7 @@ impl Coordinator {
                     drop(self.remove_snippet(clip_id).await);
                 }
                 Event::NewSnippet(snippet) => {
-                    self.insert_snippets(&[snippet]).await;
+                    self.insert_snippets(std::slice::from_ref(&snippet)).await;
                 }
                 Event::NewClip(clip) => {
                     tracing::debug!(
@@ -362,7 +348,7 @@ impl Coordinator {
                         basic_info = clip.basic_information()
                     );
 
-                    match self.insert(clip.clone(), None).await {
+                    match self.insert_normal(clip.clone()).await {
                         Ok(id) => {
                             if self.config.synchronize_selection_with_clipboard {
                                 self.sync_clip_across_clipboards(id, clip.kind()).await;

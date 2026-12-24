@@ -1,9 +1,12 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     sync::Arc,
 };
 
-use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardContent, ClipboardKind};
+use clipcat_base::{
+    ClipEntry, ClipEntryCategory, ClipEntryMetadata, ClipSnippetMeta, ClipboardContent,
+    ClipboardKind,
+};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 
@@ -29,7 +32,7 @@ pub(super) struct ClipStoreState {
 
     timestamp_to_id: BTreeMap<OffsetDateTime, u64>,
 
-    snippet_ids: HashSet<u64>,
+    snippet_meta: HashMap<u64, ClipSnippetMeta>,
 
     clip_sender: broadcast::Sender<ClipStoreEvent>,
 }
@@ -49,7 +52,7 @@ impl ClipStoreState {
             clips: HashMap::new(),
             current_clips: [None; ClipboardKind::MAX_LENGTH],
             timestamp_to_id: BTreeMap::new(),
-            snippet_ids: HashSet::new(),
+            snippet_meta: HashMap::new(),
             clip_sender,
         }
     }
@@ -71,7 +74,7 @@ impl ClipStoreState {
         let snippet_entries: Vec<ClipEntry> = self
             .clips
             .values()
-            .filter(|clip| self.snippet_ids.contains(&clip.id()))
+            .filter(|clip| self.snippet_meta.contains_key(&clip.id()))
             .cloned()
             .collect();
 
@@ -93,22 +96,22 @@ impl ClipStoreState {
         self.remove_oldest();
     }
 
-    pub(super) fn insert_snippets(&mut self, snippets: &[ClipEntry]) {
-        for clip in snippets {
+    pub(super) fn insert_snippets(&mut self, snippets: &[(ClipEntry, ClipSnippetMeta)]) {
+        for (clip, meta) in snippets {
             let (id, timestamp) = (clip.id(), clip.timestamp());
             let _ = self.timestamp_to_id.insert(timestamp, id);
             drop(self.clips.insert(id, clip.clone()));
-            let _unused = self.snippet_ids.insert(id);
+            drop(self.snippet_meta.insert(id, meta.clone()));
         }
 
         self.remove_oldest();
     }
 
-    pub(super) fn insert_snippet(&mut self, entry: ClipEntry) -> u64 {
+    pub(super) fn insert_snippet(&mut self, entry: ClipEntry, meta: ClipSnippetMeta) -> u64 {
         let (id, timestamp) = (entry.id(), entry.timestamp());
         let _ = self.timestamp_to_id.insert(timestamp, id);
         drop(self.clips.insert(id, entry));
-        let _unused = self.snippet_ids.insert(id);
+        drop(self.snippet_meta.insert(id, meta));
         self.remove_oldest();
         id
     }
@@ -126,11 +129,12 @@ impl ClipStoreState {
     pub(super) fn list(&self, preview_length: usize) -> Vec<ClipEntryMetadata> {
         self.iter()
             .map(|entry| {
-                let mut meta = entry.metadata(Some(preview_length));
-                if self.is_snippet(meta.id) {
-                    meta.origin = clipcat_base::ClipOrigin::Snippet;
-                }
-                meta
+                let category = self
+                    .snippet_meta
+                    .get(&entry.id())
+                    .cloned()
+                    .map_or(ClipEntryCategory::Normal, ClipEntryCategory::Snippet);
+                entry.metadata(Some(preview_length), category)
             })
             .collect()
     }
@@ -193,12 +197,12 @@ impl ClipStoreState {
             return;
         }
 
-        let snippet_count = self.snippet_ids.len();
+        let snippet_count = self.snippet_meta.len();
         let now = OffsetDateTime::now_utc();
 
         while self.clips.len() > self.capacity + snippet_count {
             if let Some((timestamp, id)) = self.timestamp_to_id.pop_first() {
-                if self.snippet_ids.contains(&id) {
+                if self.snippet_meta.contains_key(&id) {
                     tracing::trace!("Retain snippet clip and update its timestamp (id: {id})");
                     let _ = self.timestamp_to_id.insert(now, id);
                     let _ = self.clips.get_mut(&id).map(|entry| entry.set_timestamp(now));
@@ -233,12 +237,12 @@ impl ClipStoreState {
     }
 
     fn remove_inner(&mut self, id: u64, allow_snippet: bool) -> Option<ClipEntry> {
-        let is_snippet = self.snippet_ids.contains(&id);
+        let is_snippet = self.snippet_meta.contains_key(&id);
         if is_snippet && !allow_snippet {
             return None;
         }
         if is_snippet {
-            let _ = self.snippet_ids.remove(&id);
+            drop(self.snippet_meta.remove(&id));
         } else {
             for kind in ClipboardKind::all_kinds().map(usize::from) {
                 if Some(id) == self.current_clips[kind] {
@@ -251,15 +255,15 @@ impl ClipStoreState {
             let _id = self.timestamp_to_id.remove(&clip.timestamp());
             Some(clip)
         } else {
-            let _ = self.snippet_ids.remove(&id);
+            drop(self.snippet_meta.remove(&id));
             None
         }
     }
 
     pub(super) fn clear(&mut self) {
-        self.timestamp_to_id.retain(|_, id| self.snippet_ids.contains(id));
+        self.timestamp_to_id.retain(|_, id| self.snippet_meta.contains_key(id));
         self.current_clips = [None; ClipboardKind::MAX_LENGTH];
-        self.clips.retain(|id, _| self.snippet_ids.contains(id));
+        self.clips.retain(|id, _| self.snippet_meta.contains_key(id));
         let _unused = self.clip_sender.send(ClipStoreEvent::Cleared);
     }
 
@@ -267,7 +271,7 @@ impl ClipStoreState {
         let Some(old_clip) = self.clips.get(&old_id).cloned() else {
             return (false, old_id);
         };
-        if self.snippet_ids.contains(&old_id) {
+        if self.snippet_meta.contains_key(&old_id) {
             return (false, old_id);
         }
 
@@ -298,7 +302,7 @@ impl ClipStoreState {
         let _unused = self.clip_sender.send(ClipStoreEvent::Marked { id, kind });
     }
 
-    pub(super) fn is_snippet(&self, id: u64) -> bool { self.snippet_ids.contains(&id) }
+    pub(super) fn is_snippet(&self, id: u64) -> bool { self.snippet_meta.contains_key(&id) }
 }
 
 #[cfg(test)]

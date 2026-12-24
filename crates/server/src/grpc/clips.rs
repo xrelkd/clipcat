@@ -16,7 +16,7 @@ fn store_event_to_proto(event: ClipStoreEvent, preview_length: usize) -> proto::
         ClipStoreEvent::Inserted { entry } => {
             proto::subscribe_event::Kind::Inserted(proto::ClipInserted {
                 metadata: Some(proto::ClipEntryMetadata::from(
-                    entry.metadata(Some(preview_length)),
+                    entry.metadata(Some(preview_length), clipcat_base::ClipEntryCategory::Normal),
                 )),
             })
         }
@@ -39,7 +39,8 @@ fn store_event_to_proto(event: ClipStoreEvent, preview_length: usize) -> proto::
             proto::subscribe_event::Kind::Replaced(proto::ClipReplaced {
                 old_id,
                 new_metadata: Some(proto::ClipEntryMetadata::from(
-                    new_entry.metadata(Some(preview_length)),
+                    new_entry
+                        .metadata(Some(preview_length), clipcat_base::ClipEntryCategory::Normal),
                 )),
             })
         }
@@ -68,19 +69,34 @@ impl proto::Clips for ClipsService {
         &self,
         request: Request<proto::InsertRequest>,
     ) -> Result<Response<proto::InsertResponse>, Status> {
-        let proto::InsertRequest { data, mime, kind, snippet_name } = request.into_inner();
+        let proto::InsertRequest { data, mime, target } = request.into_inner();
         let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        let kind = clipcat_base::ClipboardKind::from(kind);
-        let is_snippet = snippet_name.as_ref().is_some_and(|n| !n.trim().is_empty());
-        let entry = clipcat_base::ClipEntry::new(&data, &mime, kind, None).unwrap_or_default();
-        let id = self
-            .service
-            .insert(entry, snippet_name)
-            .await
-            .map_err(|err| Status::internal(format!("Failed to insert clip: {err}")))?;
-        if !is_snippet && let Err(err) = self.service.mark(id, kind).await {
-            tracing::warn!("Failed to mark inserted clip {id}: {err}");
-        }
+
+        let id = match target {
+            Some(proto::insert_request::Target::Snippet(snippet)) => self
+                .service
+                .insert_snippet(snippet.name, &data, &mime)
+                .await
+                .map_err(|err| Status::internal(format!("Failed to insert snippet: {err}")))?,
+            Some(proto::insert_request::Target::Clipboard(clipboard)) => {
+                let kind = clipcat_base::ClipboardKind::from(clipboard.kind);
+                let entry =
+                    clipcat_base::ClipEntry::new(&data, &mime, kind, None).unwrap_or_default();
+                let id = self
+                    .service
+                    .insert_normal(entry)
+                    .await
+                    .map_err(|err| Status::internal(format!("Failed to insert clip: {err}")))?;
+                if let Err(err) = self.service.mark(id, kind).await {
+                    tracing::warn!("Failed to mark inserted clip {id}: {err}");
+                }
+                id
+            }
+            None => {
+                return Err(Status::invalid_argument("InsertRequest.target is required"));
+            }
+        };
+
         Ok(Response::new(proto::InsertResponse { id }))
     }
 

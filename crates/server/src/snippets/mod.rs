@@ -5,11 +5,8 @@ use std::{path::PathBuf, sync::Arc};
 
 use clipcat_base::ClipEntry;
 
+pub use self::event_handler::{SnippetWatcherEvent, SnippetWatcherEventReceiver};
 use self::inner::SnippetManagerInner;
-pub use self::{
-    event_handler::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
-    inner::SnippetRecord,
-};
 use crate::{config, error::Error};
 
 #[derive(Clone)]
@@ -32,9 +29,9 @@ impl SnippetManager {
     }
 
     /// Loads clips from configured and managed snippet sources.
-    pub async fn initial_clips(&self) -> Vec<ClipEntry> { self.inner.initial_clips().await }
-
-    pub async fn record(&self, id: u64) -> Option<SnippetRecord> { self.inner.record(id).await }
+    pub async fn initial_clips(&self) -> Vec<(ClipEntry, clipcat_base::ClipSnippetMeta)> {
+        self.inner.initial_clips().await
+    }
 
     /// Adds a runtime snippet by writing it to the managed directory.
     ///
@@ -44,7 +41,7 @@ impl SnippetManager {
         name: Option<String>,
         content: &[u8],
         mime: &mime::Mime,
-    ) -> Result<(ClipEntry, SnippetRecord), Error> {
+    ) -> Result<(ClipEntry, clipcat_base::ClipSnippetMeta), Error> {
         self.inner.add_managed_snippet(name, content, mime).await
     }
 

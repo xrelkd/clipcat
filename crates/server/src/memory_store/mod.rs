@@ -4,7 +4,7 @@ mod state;
 
 use std::sync::Arc;
 
-use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
+use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipSnippetMeta, ClipboardKind};
 use snafu::ResultExt;
 use tokio::sync::{Mutex, broadcast};
 
@@ -40,11 +40,11 @@ impl MemoryStore {
 
     pub async fn import(&self, clips: &[ClipEntry]) { self.state.lock().await.import(clips); }
 
-    pub async fn insert_snippet(&self, entry: ClipEntry) -> u64 {
-        self.state.lock().await.insert_snippet(entry)
+    pub async fn insert_snippet(&self, entry: ClipEntry, meta: ClipSnippetMeta) -> u64 {
+        self.state.lock().await.insert_snippet(entry, meta)
     }
 
-    pub async fn insert_snippets(&self, snippets: &[ClipEntry]) {
+    pub async fn insert_snippets(&self, snippets: &[(ClipEntry, ClipSnippetMeta)]) {
         self.state.lock().await.insert_snippets(snippets);
     }
 

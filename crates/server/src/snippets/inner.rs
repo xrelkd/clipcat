@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use clipcat_base::{ClipEntry, SnippetSourceKind};
+use clipcat_base::{ClipEntry, ClipSnippetMeta, SnippetSourceKind};
 use notify::{RecursiveMode, Watcher};
 use snafu::ResultExt;
 use time::OffsetDateTime;
@@ -15,18 +15,10 @@ use tokio::{
 use super::event_handler::EventHandler;
 use crate::{config, error, error::Error};
 
-#[derive(Clone, Debug)]
-pub struct SnippetRecord {
-    pub name: String,
-    pub path: Option<PathBuf>,
-    pub writable: bool,
-    pub source_kind: SnippetSourceKind,
-}
-
 pub(super) struct SnippetManagerInner {
     configs: Vec<config::SnippetConfig>,
     managed_dir: PathBuf,
-    records: RwLock<HashMap<u64, SnippetRecord>>,
+    records: RwLock<HashMap<u64, ClipSnippetMeta>>,
     event_sender: broadcast::Sender<super::SnippetWatcherEvent>,
     _watcher: notify::RecommendedWatcher,
 }
@@ -51,7 +43,7 @@ impl SnippetManagerInner {
         }
         watch_paths.push(managed_dir.clone());
 
-        let mut all_loaded: Vec<(ClipEntry, SnippetRecord)> = Vec::new();
+        let mut all_loaded: Vec<(ClipEntry, ClipSnippetMeta)> = Vec::new();
         for config in configs {
             all_loaded.extend(Self::load_config_snippets(config).await);
         }
@@ -64,7 +56,7 @@ impl SnippetManagerInner {
             }
         }
 
-        let (event_handler, event_sender) = EventHandler::new(file_path_to_id);
+        let (event_handler, event_sender) = EventHandler::new(file_path_to_id, managed_dir.clone());
         let mut watcher =
             notify::recommended_watcher(event_handler).context(error::CreateFileWatcherSnafu)?;
         for path in &watch_paths {
@@ -87,24 +79,20 @@ impl SnippetManagerInner {
         })
     }
 
-    pub(super) async fn initial_clips(&self) -> Vec<ClipEntry> {
+    pub(super) async fn initial_clips(&self) -> Vec<(ClipEntry, ClipSnippetMeta)> {
         let mut clips = Vec::new();
         for config in &self.configs {
-            for (clip, _) in Self::load_config_snippets(config).await {
-                clips.push(clip);
+            for item in Self::load_config_snippets(config).await {
+                clips.push(item);
             }
         }
-        for (clip, _) in
+        for item in
             Self::load_directory_snippets(&self.managed_dir, SnippetSourceKind::ManagedFile, true)
                 .await
         {
-            clips.push(clip);
+            clips.push(item);
         }
         clips
-    }
-
-    pub(super) async fn record(&self, id: u64) -> Option<SnippetRecord> {
-        self.records.read().await.get(&id).cloned()
     }
 
     pub(super) async fn add_managed_snippet(
@@ -112,18 +100,13 @@ impl SnippetManagerInner {
         name: Option<String>,
         content: &[u8],
         mime: &mime::Mime,
-    ) -> Result<(ClipEntry, SnippetRecord), Error> {
+    ) -> Result<(ClipEntry, ClipSnippetMeta), Error> {
         if content.is_empty() {
             return Err(Error::EmptySnippetContent);
         }
-        if mime.type_() != mime::TEXT {
-            return Err(Error::UnsupportedSnippetMime { mime: mime.to_string() });
-        }
-        if let Err(err) = simdutf8::basic::from_utf8(content) {
-            return Err(Error::InvalidSnippetUtf8 { source: err });
-        }
 
-        let file_name = Self::sanitize_snippet_filename(name.as_deref(), content);
+        let normalized_mime = Self::normalize_supported_mime(mime, content)?;
+        let file_name = Self::sanitize_snippet_filename(name.as_deref(), content, &normalized_mime);
         let path = Self::unique_path(&self.managed_dir, &file_name);
 
         let mut file = tokio::fs::File::create(&path)
@@ -136,13 +119,13 @@ impl SnippetManagerInner {
 
         let clip = ClipEntry::new(
             content,
-            mime,
+            &normalized_mime,
             clipcat_base::ClipboardKind::Clipboard,
             Some(OffsetDateTime::now_utc()),
         )
         .map_err(|_| Error::InvalidSnippetContent)?;
 
-        let record = SnippetRecord {
+        let record = ClipSnippetMeta {
             name: name.unwrap_or_else(|| file_name.clone()),
             path: Some(path),
             writable: true,
@@ -178,7 +161,57 @@ impl SnippetManagerInner {
         EventHandler::subscribe(&self.event_sender)
     }
 
-    fn sanitize_snippet_filename(name: Option<&str>, content: &[u8]) -> String {
+    fn normalize_supported_mime(mime: &mime::Mime, content: &[u8]) -> Result<mime::Mime, Error> {
+        if mime.type_() == mime::TEXT {
+            if let Err(source) = simdutf8::basic::from_utf8(content) {
+                return Err(Error::InvalidSnippetUtf8 { source });
+            }
+            return Ok(mime::TEXT_PLAIN_UTF_8);
+        }
+
+        if mime.type_() == mime::IMAGE {
+            let normalized = Self::supported_image_mime(mime)
+                .ok_or_else(|| Error::UnsupportedSnippetMime { mime: mime.to_string() })?;
+            // Validate image payload by constructing an entry.
+            drop(
+                ClipEntry::new(
+                    content,
+                    &normalized,
+                    clipcat_base::ClipboardKind::Clipboard,
+                    Some(OffsetDateTime::UNIX_EPOCH),
+                )
+                .map_err(|_| Error::InvalidSnippetContent)?,
+            );
+            return Ok(normalized);
+        }
+
+        Err(Error::UnsupportedSnippetMime { mime: mime.to_string() })
+    }
+
+    fn supported_image_mime(mime: &mime::Mime) -> Option<mime::Mime> {
+        match mime.subtype() {
+            mime::PNG => Some(mime::IMAGE_PNG),
+            mime::JPEG => Some(mime::IMAGE_JPEG),
+            mime::GIF => Some(mime::IMAGE_GIF),
+            mime::BMP => Some(mime::IMAGE_BMP),
+            _ => None,
+        }
+    }
+
+    fn extension_for_mime(mime: &mime::Mime) -> &'static str {
+        if mime.type_() == mime::TEXT {
+            return "txt";
+        }
+        match mime.subtype() {
+            mime::PNG => "png",
+            mime::JPEG => "jpg",
+            mime::GIF => "gif",
+            mime::BMP => "bmp",
+            _ => "bin",
+        }
+    }
+
+    fn sanitize_snippet_filename(name: Option<&str>, content: &[u8], mime: &mime::Mime) -> String {
         let base = name
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -195,6 +228,7 @@ impl SnippetManagerInner {
             })
             .filter(|s| !s.is_empty() && s != "." && s != "..");
 
+        let ext = Self::extension_for_mime(mime);
         base.map_or_else(
             || {
                 let ts = OffsetDateTime::now_utc().unix_timestamp();
@@ -202,9 +236,11 @@ impl SnippetManagerInner {
                 for b in content.iter().take(256) {
                     hash = hash.wrapping_mul(31).wrapping_add(u32::from(*b));
                 }
-                format!("snippet-{ts}-{hash:08x}.txt")
+                format!("snippet-{ts}-{hash:08x}.{ext}")
             },
-            |base| if base.contains('.') { base } else { format!("{base}.txt") },
+            |base| {
+                if Path::new(&base).extension().is_some() { base } else { format!("{base}.{ext}") }
+            },
         )
     }
 
@@ -228,7 +264,7 @@ impl SnippetManagerInner {
 
     async fn load_config_snippets(
         config: &config::SnippetConfig,
-    ) -> Vec<(ClipEntry, SnippetRecord)> {
+    ) -> Vec<(ClipEntry, ClipSnippetMeta)> {
         match config {
             config::SnippetConfig::Inline { name, content } => {
                 let data = content.as_bytes().to_vec();
@@ -247,7 +283,7 @@ impl SnippetManagerInner {
                     |clip| {
                         vec![(
                             clip,
-                            SnippetRecord {
+                            ClipSnippetMeta {
                                 name: name.clone(),
                                 path: None,
                                 writable: false,
@@ -273,7 +309,7 @@ impl SnippetManagerInner {
         path: &Path,
         name: &str,
         source_kind: SnippetSourceKind,
-    ) -> Option<(ClipEntry, SnippetRecord)> {
+    ) -> Option<(ClipEntry, ClipSnippetMeta)> {
         let data = match tokio::fs::read(path).await {
             Ok(d) => d,
             Err(err) => {
@@ -284,12 +320,14 @@ impl SnippetManagerInner {
                 return None;
             }
         };
-        if data.is_empty() || simdutf8::basic::from_utf8(&data).is_err() {
+        if data.is_empty() {
             return None;
         }
+
+        let mime = Self::infer_file_mime(path, &data)?;
         let clip = ClipEntry::new(
             &data,
-            &mime::TEXT_PLAIN_UTF_8,
+            &mime,
             clipcat_base::ClipboardKind::Clipboard,
             Some(OffsetDateTime::UNIX_EPOCH),
         )
@@ -297,7 +335,7 @@ impl SnippetManagerInner {
         let writable = Self::is_path_writable(path);
         Some((
             clip,
-            SnippetRecord {
+            ClipSnippetMeta {
                 name: name.to_owned(),
                 path: Some(path.to_path_buf()),
                 writable,
@@ -310,17 +348,20 @@ impl SnippetManagerInner {
         dir: &Path,
         source_kind: SnippetSourceKind,
         writable: bool,
-    ) -> Vec<(ClipEntry, SnippetRecord)> {
+    ) -> Vec<(ClipEntry, ClipSnippetMeta)> {
         let mut out = Vec::new();
         let files = clipcat_base::utils::fs::read_dir_recursively_async(dir).await;
         for file in files {
             let Ok(data) = tokio::fs::read(&file).await else { continue };
-            if data.is_empty() || simdutf8::basic::from_utf8(&data).is_err() {
+            if data.is_empty() {
                 continue;
             }
+            let Some(mime) = Self::infer_file_mime(&file, &data) else {
+                continue;
+            };
             let Ok(clip) = ClipEntry::new(
                 &data,
-                &mime::TEXT_PLAIN_UTF_8,
+                &mime,
                 clipcat_base::ClipboardKind::Clipboard,
                 Some(OffsetDateTime::UNIX_EPOCH),
             ) else {
@@ -330,10 +371,36 @@ impl SnippetManagerInner {
             let file_writable = writable && Self::is_path_writable(&file);
             out.push((
                 clip,
-                SnippetRecord { name, path: Some(file), writable: file_writable, source_kind },
+                ClipSnippetMeta { name, path: Some(file), writable: file_writable, source_kind },
             ));
         }
         out
+    }
+
+    fn infer_file_mime(path: &Path, data: &[u8]) -> Option<mime::Mime> {
+        if simdutf8::basic::from_utf8(data).is_ok() {
+            return Some(mime::TEXT_PLAIN_UTF_8);
+        }
+
+        let ext =
+            path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let mime = match ext.as_str() {
+            "png" => mime::IMAGE_PNG,
+            "jpg" | "jpeg" => mime::IMAGE_JPEG,
+            "gif" => mime::IMAGE_GIF,
+            "bmp" => mime::IMAGE_BMP,
+            _ => return None,
+        };
+
+        // Ensure it is a supported/parseable image payload.
+        let _clip = ClipEntry::new(
+            data,
+            &mime,
+            clipcat_base::ClipboardKind::Clipboard,
+            Some(OffsetDateTime::UNIX_EPOCH),
+        )
+        .ok()?;
+        Some(mime)
     }
 
     fn is_path_writable(path: &Path) -> bool {
