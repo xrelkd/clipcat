@@ -1,0 +1,146 @@
+name: Bug report
+description: Report a problem with Clipcat on Linux
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug.
+        Before opening an issue, please:
+        - Search existing issues.
+        - Read the [README](https://github.com/xrelkd/clipcat#readme).
+        - For GNOME Wayland watcher issues, check [GNOME Wayland notes](https://github.com/xrelkd/clipcat/blob/main/docs/GNOME_WAYLAND.md).
+        - Clipcat supports Linux only (macOS is not supported since v0.31.0).
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - clipcatd (daemon)
+        - clipcatctl (CLI)
+        - clipcat-menu
+        - clipcat-notify
+        - clipcat-gui
+        - packaging / installation
+        - docs
+        - other
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Bug description
+      description: What happened, and what did you expect to happen?
+      placeholder: |
+        Actual behavior:
+        ...
+
+        Expected behavior:
+        ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Please provide concrete steps. If the bug is intermittent, describe when it happens and how often.
+      placeholder: |
+        1. Start `clipcatd --no-daemon`
+        2. Copy ... from ...
+        3. Run `clipcatctl ...` / click ...
+        4. Observe ...
+
+        Reproducibility: always / often / sometimes / once
+    validations:
+      required: true
+
+  - type: textarea
+    id: version
+    attributes:
+      label: Version
+      description: Paste the output of `clipcatctl version` (includes client/server version). For GUI issues, also include `clipcat-gui version` if relevant. If built from source, include the commit/tag.
+      placeholder: |
+        $ clipcatctl version
+        ...
+      render: text
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Installation method
+      options:
+        - Release binary
+        - Nix / NixOS
+        - cargo install / built from source
+        - Distro package
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: |
+        Please include your Linux environment. Clipboard behavior often depends on the desktop/compositor and X11/Wayland session.
+        You can copy/paste the output of these commands:
+        `uname -srmo`
+        `cat /etc/os-release | grep -E '^(ID|VERSION_ID|PRETTY_NAME)='`
+        `echo "session=${XDG_SESSION_TYPE:-} desktop=${XDG_CURRENT_DESKTOP:-} wayland=${WAYLAND_DISPLAY:-} display=${DISPLAY:-}"`
+      placeholder: |
+        $ uname -srmo
+        ...
+
+        $ cat /etc/os-release | grep -E '^(ID|VERSION_ID|PRETTY_NAME)='
+        ...
+
+        $ echo "session=${XDG_SESSION_TYPE:-} desktop=${XDG_CURRENT_DESKTOP:-} wayland=${WAYLAND_DISPLAY:-} display=${DISPLAY:-}"
+        ...
+
+        Desktop/WM/Compositor: (e.g. GNOME 46 / KDE Plasma / Hyprland / i3)
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant configuration
+      description: |
+        Paste the effective config for the affected component (remove sensitive paths if needed).
+        Preferred: `clipcatd config show` / `clipcatctl config show` / `clipcat-menu config show` / `clipcat-gui config show`.
+        If needed, also include the raw config file (`clipcatd config cat`) or the file path (`clipcatd config path`).
+      render: toml
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / error output
+      description: |
+        Include relevant logs. If possible, reproduce with `log.level = "DEBUG"` (or `TRACE`) and paste the output.
+        Examples:
+        - `clipcatd --no-daemon` output
+        - `journalctl --user -u clipcatd -b --no-pager`
+        - GUI/menu command stderr output
+      render: text
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Screenshots, copied content type (text/image), source app, selection type (clipboard/primary), or anything else that helps.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a matching report.
+          required: true
+        - label: I can reproduce this issue, or I described when/how often it happens.
+          required: true
