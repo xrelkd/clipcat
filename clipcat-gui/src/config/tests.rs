@@ -70,6 +70,27 @@ fn daemon_autostart_defaults_to_if_needed() {
 }
 
 #[test]
+fn daemon_autostart_accepts_kebab_case_alias() {
+    let config: Config = toml::from_str(
+        r#"
+[daemon]
+autostart = "if-needed"
+"#,
+    )
+    .expect("config should parse");
+    assert_eq!(config.daemon.autostart, crate::config::DaemonAutostart::IfNeeded);
+
+    let config: Config = toml::from_str(
+        r#"
+[daemon]
+autostart = "ifneeded"
+"#,
+    )
+    .expect("config should parse");
+    assert_eq!(config.daemon.autostart, crate::config::DaemonAutostart::IfNeeded);
+}
+
+#[test]
 fn test_validate_embedded_default_config_has_no_errors_or_endpoint_warnings() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("clipcat-gui.toml");
