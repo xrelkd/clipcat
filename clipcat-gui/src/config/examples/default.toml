@@ -30,7 +30,7 @@
 preview_length = 80
 
 # Auto-start clipcatd when no daemon is reachable.
-# Supported values: "if_needed", "never"
+# Supported values: "if_needed" (alias: "if-needed"), "never"
 autostart = "if_needed"
 
 # Program used to start clipcatd when autostart is enabled.

@@ -85,6 +85,8 @@ systemctl --user daemon-reload
 systemctl --user restart clipcat.service
 ```
 
+See also: [Deployment](DEPLOYMENT.md).
+
 ### Other workarounds
 
 - Log in to an Xorg session (for example, "Ubuntu on Xorg").

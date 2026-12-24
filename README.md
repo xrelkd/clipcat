@@ -17,15 +17,17 @@
     <a href="https://github.com/xrelkd/clipcat/blob/main/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/xrelkd/clipcat"></a>
 </p>
 
-**[Installation](#installation) | [Usage](#usage) | [Command Line Interface](#command-line-interface) | [Integration](#integration) | [Contributing](#contributing)**
+**[Installation](#installation) | [Quick Start](#quick-start) | [Usage](#usage) | [Command Line Interface](#command-line-interface) | [Integration](#integration) | [Contributing](#contributing)**
 
 <details>
 <summary>Table of contents</summary>
 
 - [Features](#features)
 - [Installation](#installation)
+- [Quick Start](#quick-start)
 - [Architecture](#architecture)
 - [Usage](#usage)
+- [GUI (clipcat-gui)](#gui-clipcat-gui)
 - [Command Line Interface](#command-line-interface)
 - [Configuration](#configuration)
 - [Integration](#integration)
@@ -88,6 +90,49 @@ Pre-built binaries can also be downloaded from the [GitHub releases page](https:
 
 Detailed instructions for installing `Clipcat` can be found [here](docs/INSTALL.md).
 
+## Quick Start
+
+### For GUI users (recommended)
+
+If you installed Clipcat from a package or release (which includes `clipcatd` and `clipcat-gui`):
+
+1. Launch **Clipcat** from your application launcher (a desktop entry is installed), or run:
+
+   ```bash
+   clipcat-gui
+   ```
+
+2. `clipcat-gui` starts in tray mode. By default, it auto-starts a local `clipcatd` when the daemon is not reachable (`daemon.autostart = "if_needed"`).
+3. Click the tray icon, or open the manager window directly:
+
+   ```bash
+   clipcat-gui manager
+   ```
+
+No configuration file is required for the default setup.
+
+> [!NOTE]
+> When `clipcat-gui` auto-starts `clipcatd`, the daemon is managed by the GUI process and stops when the tray exits.
+> If you want `clipcatd` to keep running independently (for example, across GUI restarts or via login session management), run `clipcatd` as a user service. See [Deployment](docs/DEPLOYMENT.md).
+
+Next: see [GUI (clipcat-gui)](#gui-clipcat-gui) for features/shortcuts, or [docs/GUI.md](docs/GUI.md) for the full GUI reference.
+
+### For CLI / `clipcat-menu` users (rofi/dmenu workflow)
+
+Prefer the terminal or a launcher like rofi/dmenu? This workflow is fully supported:
+
+```bash
+clipcatd                 # start daemon
+clipcatctl list          # inspect history
+clipcat-menu insert      # pick a clip via rofi/dmenu/skim/fzf/fuzzel/...
+clipcat-menu remove
+```
+
+If you already use `clipcat-menu` with rofi/dmenu keybindings, your setup keeps working as before.
+`clipcat-gui` is an additional client, not a replacement.
+
+Next: see [Usage](#usage) for the detailed CLI workflow, [Command Line Interface](#command-line-interface) for commands, and [Configuration](#configuration) for advanced settings.
+
 ## Architecture
 
 Clipcat uses a Client-Server architecture. There are two role types in this architecture: `Server` and `Client`.
@@ -103,12 +148,14 @@ The `clipcat` daemon runs as a background process and performs the following tas
 
 Currently, `clipcat` supports the following [windowing systems](https://en.wikipedia.org/wiki/Windowing_system):
 
-- `X11`, the following `crate`s are leveraged:
+- `X11`, the following `crate` is leveraged:
   - [x11rb](https://github.com/psychon/x11rb)
-  - [arboard](https://github.com/1Password/arboard)
-- `Wayland` (experimentally), the following `crate`s are leveraged:
+- `Wayland`, the following `crate` is leveraged:
   - [wl-clipboard-rs](https://github.com/YaLTeR/wl-clipboard-rs)
-  - [arboard](https://github.com/1Password/arboard)
+
+> [!NOTE]
+> Wayland support depends on the compositor's clipboard/data-control protocol support.
+> On GNOME Wayland, you may need the X11 backend workaround; see [GNOME Wayland notes](docs/GNOME_WAYLAND.md).
 
 ### Clipcat Client
 
@@ -211,7 +258,7 @@ The following finders are supported by `clipcat-menu`:
 - [dmenu](https://tools.suckless.org/dmenu/)
 - [fuzzel](https://codeberg.org/dnkl/fuzzel)
 
-4. (Optional, Linux-only) Start the `clipcat-gui`:
+4. (Linux-only) Start `clipcat-gui`:
 
 ```bash
 # Start system tray (default)
@@ -230,6 +277,29 @@ clipcat-gui manager --page status
 > [!TIP]
 > `--autostart-daemon <MODE>` controls whether `clipcat-gui tray` starts `clipcatd` automatically when the configured gRPC endpoint is unreachable.
 > Supported values: `if-needed` (auto-start when needed) and `never` (do not auto-start). The default is `if-needed`.
+
+## GUI (clipcat-gui)
+
+`clipcat-gui` is a Linux GUI client (tray + manager window). It is designed to work out of the box with a local `clipcatd`.
+
+**What you can do with it:**
+
+- Launch from desktop app launcher (installed `.desktop` entry) or run `clipcat-gui`.
+- Auto-start local `clipcatd` when needed (`daemon.autostart = "if_needed"` by default).
+- Use the **tray menu** to quickly promote recent clips.
+- Use the **manager window** to search/filter/sort clips, preview text/images, promote, delete, save as file, and edit text clips.
+- View **Status/About** pages (daemon version, watcher state, endpoint, config path).
+- Customize behavior via `clipcat-gui config ...` (save dialog backends, fonts, preview length, tray menu length, endpoint/autostart, logging).
+
+```bash
+clipcat-gui                      # tray mode (default)
+clipcat-gui tray --autostart-daemon if-needed
+clipcat-gui manager              # open manager window
+clipcat-gui manager --page status
+clipcat-gui config check
+```
+
+For full GUI usage, keyboard shortcuts, and configuration reference, see [docs/GUI.md](docs/GUI.md).
 
 ## Command Line Interface
 
@@ -425,15 +495,35 @@ Key tray option:
 
 Configuration files are optional. If no config file is found, Clipcat uses built-in defaults and prints a hint.
 
-Use these commands to inspect/create config files:
+For advanced customization, each program has its own config file and supports the same config commands:
 
 ```bash
+# clipcatd (daemon)
 clipcatd config path
 clipcatd config show
+clipcatd config check
 clipcatd config init      # add --force to overwrite
+
+# clipcatctl (CLI client)
+clipcatctl config path
+clipcatctl config show
+clipcatctl config check
+clipcatctl config init    # add --force to overwrite
+
+# clipcat-menu (menu launcher client)
+clipcat-menu config path
+clipcat-menu config show
+clipcat-menu config check
+clipcat-menu config init  # add --force to overwrite
+
+# clipcat-gui (GUI client, Linux-only)
+clipcat-gui config path
+clipcat-gui config show
+clipcat-gui config check
+clipcat-gui config init   # add --force to overwrite
 ```
 
-(Replace `clipcatd` with `clipcatctl`, `clipcat-menu`, or `clipcat-gui`.)
+Use `config show` to discover all available settings, then `config init` to create a file you can customize.
 
 | Program        | Default Configuration File Path              |
 | -------------- | -------------------------------------------- |
@@ -758,7 +848,7 @@ grpc_max_message_size = 16777216
 preview_length = 80
 
 # Auto-start clipcatd when no daemon is reachable.
-# Supported values: "if_needed", "never"
+# Supported values: "if_needed" (alias: "if-needed"), "never"
 autostart = "if_needed"
 
 # Program used to start clipcatd when autostart is enabled.
@@ -952,37 +1042,7 @@ streaming new clips, so the script can run as a long-lived service.
 
 </details>
 
-<details>
-    <summary>Starting <b>clipcatd</b> with <a href="https://systemd.io/" target="_blank">systemd</a></summary>
-
-Put the following snippet in `$XDG_CONFIG_HOME/systemd/user/clipcat.service`:
-
-```text
-[Unit]
-Description=Clipcat Daemon
-PartOf=graphical-session.target
-
-[Install]
-WantedBy=graphical-session.target
-
-[Service]
-# NOTE: We assume that your `clipcatd` is located at `/usr/bin/clipcatd`.
-ExecStartPre=/bin/rm -f %t/clipcat/grpc.sock
-ExecStart=/usr/bin/clipcatd --no-daemon --replace
-Restart=on-failure
-Type=simple
-```
-
-Enable and start `clipcat` with the following commands:
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable clipcat.service
-systemctl --user start clipcat.service
-systemctl --user status clipcat.service
-```
-
-</details>
+For running `clipcatd` as a long-running user service (systemd), see [Deployment](docs/DEPLOYMENT.md).
 
 ## Programs in this Repository
 
@@ -1003,40 +1063,7 @@ systemctl --user status clipcat.service
 
 ## Troubleshooting
 
-<details>
-<summary>GNOME Wayland: <code>clipcatd</code> watcher fails to start</summary>
-
-On GNOME Wayland sessions, `clipcatd` may log errors like:
-
-```text
-Wayland watcher init failed (clipboard kind: ...): A required Wayland protocol (ext-data-control, or wlr-data-control version 1) is not supported by the compositor ...
-```
-
-This is a compositor limitation (GNOME Mutter does not expose these data-control protocols), not a missing library.
-
-Workarounds:
-
-- Force the X11 backend (works when XWayland provides `DISPLAY`):
-
-  ```bash
-  export CLIPCAT_CLIPBOARD_BACKEND=x11
-  clipcatd
-  ```
-
-  For a `systemd --user` service, add an override with `systemctl --user edit clipcat.service`:
-
-  ```ini
-  [Service]
-  Environment=CLIPCAT_CLIPBOARD_BACKEND=x11
-  ```
-
-  Then reload and restart the service.
-
-- Or log in to an Xorg session (for example, "Ubuntu on Xorg").
-
-- Or use a Wayland compositor that supports `ext-data-control` / `wlr-data-control`.
-
-</details>
+- **GNOME Wayland: `clipcatd` watcher fails to start** — this is usually a compositor protocol limitation (GNOME Mutter does not expose the data-control protocols used by the Wayland watcher). Use the X11 backend workaround or see [GNOME Wayland notes](docs/GNOME_WAYLAND.md) for details.
 
 ## Contributing
 
