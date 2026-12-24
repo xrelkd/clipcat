@@ -23,11 +23,12 @@ use time::OffsetDateTime;
 
 pub use self::proto::{
     BatchRemoveRequest, BatchRemoveResponse, ClipBatchRemoved, ClipEntry, ClipEntryMetadata,
-    ClipInserted, ClipMarked, ClipRemoved, ClipReplaced, ClipboardCleared, ClipboardKind,
-    GetCurrentClipRequest, GetCurrentClipResponse, GetRequest, GetResponse,
+    ClipInserted, ClipMarked, ClipOrigin, ClipRemoved, ClipReplaced, ClipboardCleared,
+    ClipboardKind, GetCurrentClipRequest, GetCurrentClipResponse, GetRequest, GetResponse,
     GetSystemVersionResponse, InsertRequest, InsertResponse, LengthResponse, ListRequest,
-    ListResponse, MarkRequest, MarkResponse, RemoveRequest, RemoveResponse, SubscribeEvent,
-    SubscribeRequest, UpdateRequest, UpdateResponse, WatcherState, WatcherStateReply,
+    ListResponse, MarkRequest, MarkResponse, RemoveRequest, RemoveResponse, SnippetMetadata,
+    SnippetSourceKind, SubscribeEvent, SubscribeRequest, UpdateRequest, UpdateResponse,
+    WatcherState, WatcherStateReply,
     clips_client::ClipsClient,
     clips_server::{Clips, ClipsServer},
     subscribe_event,
@@ -64,7 +65,6 @@ impl From<clipcat_base::ClipEntry> for ClipEntry {
         let id = entry.id();
         let kind = entry.kind();
         let timestamp = utils::datetime_to_timestamp(&entry.timestamp());
-
         Self { id, data, kind: kind.into(), mime, timestamp: Some(timestamp) }
     }
 }
@@ -78,24 +78,104 @@ impl From<ClipEntry> for clipcat_base::ClipEntry {
     }
 }
 
+impl From<clipcat_base::ClipOrigin> for ClipOrigin {
+    fn from(origin: clipcat_base::ClipOrigin) -> Self {
+        match origin {
+            clipcat_base::ClipOrigin::Normal => Self::Normal,
+            clipcat_base::ClipOrigin::Snippet => Self::Snippet,
+        }
+    }
+}
+
+impl From<ClipOrigin> for clipcat_base::ClipOrigin {
+    fn from(origin: ClipOrigin) -> Self {
+        match origin {
+            ClipOrigin::Normal => Self::Normal,
+            ClipOrigin::Snippet => Self::Snippet,
+        }
+    }
+}
+
+impl From<clipcat_base::SnippetSourceKind> for SnippetSourceKind {
+    fn from(kind: clipcat_base::SnippetSourceKind) -> Self {
+        match kind {
+            clipcat_base::SnippetSourceKind::Unknown => Self::Unknown,
+            clipcat_base::SnippetSourceKind::InlineConfig => Self::InlineConfig,
+            clipcat_base::SnippetSourceKind::ConfigFile => Self::ConfigFile,
+            clipcat_base::SnippetSourceKind::ConfigDirectory => Self::ConfigDirectory,
+            clipcat_base::SnippetSourceKind::ManagedFile => Self::ManagedFile,
+        }
+    }
+}
+
+impl From<SnippetSourceKind> for clipcat_base::SnippetSourceKind {
+    fn from(kind: SnippetSourceKind) -> Self {
+        match kind {
+            SnippetSourceKind::Unknown => Self::Unknown,
+            SnippetSourceKind::InlineConfig => Self::InlineConfig,
+            SnippetSourceKind::ConfigFile => Self::ConfigFile,
+            SnippetSourceKind::ConfigDirectory => Self::ConfigDirectory,
+            SnippetSourceKind::ManagedFile => Self::ManagedFile,
+        }
+    }
+}
+
+impl From<clipcat_base::ClipSnippetInfo> for SnippetMetadata {
+    fn from(info: clipcat_base::ClipSnippetInfo) -> Self {
+        Self {
+            name: info.name,
+            path: info.path.map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
+            writable: info.writable,
+            source_kind: SnippetSourceKind::from(info.source_kind).into(),
+        }
+    }
+}
+
+impl From<SnippetMetadata> for clipcat_base::ClipSnippetInfo {
+    fn from(SnippetMetadata { name, path, writable, source_kind }: SnippetMetadata) -> Self {
+        Self {
+            name,
+            path: if path.is_empty() { None } else { Some(std::path::PathBuf::from(path)) },
+            writable,
+            source_kind: SnippetSourceKind::try_from(source_kind)
+                .unwrap_or(SnippetSourceKind::Unknown)
+                .into(),
+        }
+    }
+}
+
 impl From<clipcat_base::ClipEntryMetadata> for ClipEntryMetadata {
     fn from(metadata: clipcat_base::ClipEntryMetadata) -> Self {
-        let clipcat_base::ClipEntryMetadata { id, kind: clipboard_kind, timestamp, mime, preview } =
+        let clipcat_base::ClipEntryMetadata { id, kind, timestamp, mime, preview, origin, snippet } =
             metadata;
-        let mime = mime.essence_str().to_owned();
-        let timestamp = utils::datetime_to_timestamp(&timestamp);
-        Self { id, preview, kind: clipboard_kind.into(), mime, timestamp: Some(timestamp) }
+        Self {
+            id,
+            preview,
+            kind: ClipboardKind::from(kind).into(),
+            mime: mime.essence_str().to_owned(),
+            timestamp: Some(utils::datetime_to_timestamp(&timestamp)),
+            origin: ClipOrigin::from(origin).into(),
+            snippet: snippet.map(SnippetMetadata::from),
+        }
     }
 }
 
 impl From<ClipEntryMetadata> for clipcat_base::ClipEntryMetadata {
-    fn from(ClipEntryMetadata { id, mime, kind, timestamp, preview }: ClipEntryMetadata) -> Self {
+    fn from(
+        ClipEntryMetadata { id, mime, kind, timestamp, preview, origin, snippet }: ClipEntryMetadata,
+    ) -> Self {
         let timestamp = timestamp
             .and_then(|ts| utils::timestamp_to_datetime(&ts).ok())
             .unwrap_or_else(OffsetDateTime::now_utc);
-        let clipboard_kind = clipcat_base::ClipboardKind::from(kind);
-        let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        Self { id, kind: clipboard_kind, timestamp, mime, preview }
+        Self {
+            id,
+            kind: clipcat_base::ClipboardKind::from(kind),
+            timestamp,
+            mime: mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM),
+            preview,
+            origin: ClipOrigin::try_from(origin).unwrap_or(ClipOrigin::Normal).into(),
+            snippet: snippet.map(clipcat_base::ClipSnippetInfo::from),
+        }
     }
 }
 
