@@ -8,7 +8,7 @@ use crate::{
     cli::ManagerPage,
     manager::{
         app::{ClipSortKey, EditState, ManagerApp, PendingSave, SaveJobResult, SortDirection},
-        preview::{PreviewContent, PreviewData, PreviewImage},
+        preview::{ImageZoomState, PreviewContent, PreviewData, PreviewImage},
         save_dialog,
     },
 };
@@ -264,6 +264,64 @@ impl ManagerApp {
             self.save_edit();
         } else {
             self.begin_edit(ctx);
+        }
+    }
+
+    pub(super) fn ensure_list_thumbnails(
+        &mut self,
+        ctx: &egui::Context,
+        clips: &[ClipEntryMetadata],
+    ) {
+        // Bound per-frame loads because preview loading uses blocking gRPC calls and full
+        // image decoding; thumbnails then appear progressively as frames are painted.
+        const MAX_LOADS_PER_FRAME: usize = 2;
+        let mut loaded = 0;
+        for clip in clips {
+            if clip.mime.type_() != mime::IMAGE || self.previews.contains_key(&clip.id) {
+                continue;
+            }
+            self.ensure_preview(ctx, clip.id);
+            loaded += 1;
+            if loaded >= MAX_LOADS_PER_FRAME {
+                break;
+            }
+        }
+        if loaded > 0 {
+            ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn toggle_image_zoom(&mut self, ctx: &egui::Context) {
+        if self.image_zoom.is_some() {
+            self.image_zoom = None;
+            return;
+        }
+        let Some(selected) = self.selected else {
+            self.status = String::from("No clip selected");
+            return;
+        };
+        let is_image = self
+            .clips
+            .iter()
+            .find(|clip| clip.id == selected)
+            .is_some_and(|clip| clip.mime.type_() == mime::IMAGE);
+        if !is_image {
+            self.status = String::from("Only image clips can be enlarged");
+            return;
+        }
+        if !self.previews.contains_key(&selected) {
+            self.ensure_preview(ctx, selected);
+        }
+        match self.previews.get(&selected) {
+            Some(PreviewData { content: PreviewContent::Image(_), .. }) => {
+                self.image_zoom = Some(ImageZoomState::default());
+            }
+            Some(PreviewData { content: PreviewContent::Unavailable(err), .. }) => {
+                self.status = format!("Cannot enlarge image: {err}");
+            }
+            _ => {
+                self.status = String::from("Image preview is not available");
+            }
         }
     }
 

@@ -9,7 +9,10 @@ use clipcat_client::ClipEvent;
 use eframe::egui;
 use tokio::sync::mpsc;
 
-pub(super) use crate::manager::state::{ClipSortKey, ClipTypeFilter, SortDirection};
+pub(super) use crate::manager::{
+    preview::ImageZoomState,
+    state::{ClipSortKey, ClipTypeFilter, SortDirection},
+};
 use crate::{
     cli::ManagerPage,
     config::{FontConfig, SaveDialogBackend},
@@ -34,6 +37,7 @@ pub(super) struct ManagerApp {
     pub(super) save_dialog_backends: Vec<SaveDialogBackend>,
     pub(super) pending_save: Option<PendingSave>,
     pub(super) edit_state: Option<EditState>,
+    pub(super) image_zoom: Option<ImageZoomState>,
     pub(super) subscription: mpsc::UnboundedReceiver<ClipEvent>,
     pub(super) control_rx: mpsc::UnboundedReceiver<control::ControlCommand>,
     pub(super) show_help: bool,
@@ -88,6 +92,7 @@ impl ManagerApp {
             save_dialog_backends,
             pending_save: None,
             edit_state: None,
+            image_zoom: None,
             subscription,
             control_rx,
             show_help: false,
