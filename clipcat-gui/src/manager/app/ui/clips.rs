@@ -28,6 +28,12 @@ impl ManagerApp {
                     self.render_top_bar(ui);
                     self.render_toolbar(ui);
 
+                    // Actions/toolbar may mutate clips in this frame; refresh
+                    // the snapshot so the list reflects the latest state
+                    // immediately.
+                    let filtered = self.filtered_clips();
+                    self.sync_selection(&filtered);
+
                     let total_width = ui.available_width().max(1.0);
                     let gap = 12.0;
                     let left_width = (total_width * 0.42).clamp(300.0, 420.0);
@@ -198,10 +204,14 @@ impl ManagerApp {
                 .selected_text(self.type_filter.label())
                 .width(96.0)
                 .show_ui(ui, |ui| {
-                    for filter in [ClipTypeFilter::All, ClipTypeFilter::Text, ClipTypeFilter::Image]
-                    {
+                    for filter in [
+                        ClipTypeFilter::All,
+                        ClipTypeFilter::Text,
+                        ClipTypeFilter::Image,
+                        ClipTypeFilter::Snippet,
+                    ] {
                         let icon = match filter {
-                            ClipTypeFilter::All => None,
+                            ClipTypeFilter::All | ClipTypeFilter::Snippet => None,
                             ClipTypeFilter::Text => self.icons.text.as_ref(),
                             ClipTypeFilter::Image => self.icons.image.as_ref(),
                         };
@@ -663,6 +673,15 @@ impl ManagerApp {
                 .on_hover_text("Save selected clip to file (Ctrl+S)");
             if save.clicked() {
                 self.save_selected();
+            }
+
+            let can_make_snippet =
+                !multi && self.selected_metadata().is_some_and(|m| !m.category.is_snippet());
+            let make_snippet =
+                Self::action_button(ui, None, "Make Snippet", can_make_snippet, false)
+                    .on_hover_text("Persist selected clip as a managed snippet on the daemon");
+            if make_snippet.clicked() {
+                self.promote_selected_to_snippet(ctx);
             }
 
             let edit_label = if editing { "Done" } else { "Edit" };

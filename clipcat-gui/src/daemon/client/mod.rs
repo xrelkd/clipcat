@@ -108,6 +108,16 @@ impl Client {
         self.request_blocking(|reply| Command::Insert { data, mime, reply })
     }
 
+    /// Promotes an existing clip to a managed snippet, blocking the current
+    /// thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker is unavailable or the request fails.
+    pub fn promote_to_snippet_blocking(&self, id: u64, name: Option<String>) -> Result<u64, Error> {
+        self.request_blocking(|reply| Command::PromoteToSnippet { id, name, reply })
+    }
+
     pub fn get_version_blocking(&self) -> Result<String, Error> {
         self.request_blocking(|reply| Command::GetVersion { reply })
     }
@@ -232,6 +242,9 @@ async fn run_worker(config: ClientConfig, mut rx: mpsc::UnboundedReceiver<Comman
             Command::Insert { data, mime, reply } => {
                 drop(reply.send(handle_insert(&config, &mut client, data, mime).await));
             }
+            Command::PromoteToSnippet { id, name, reply } => {
+                drop(reply.send(handle_promote_to_snippet(&config, &mut client, id, name).await));
+            }
             Command::GetVersion { reply } => {
                 drop(reply.send(handle_get_version(&config, &mut client).await));
             }
@@ -345,6 +358,17 @@ async fn handle_insert(
 ) -> Result<u64, Error> {
     rpc!(config, client, "insert clip", async |grpc: &GrpcClient| {
         grpc.insert_clipboard(&data, mime).await
+    })
+}
+
+async fn handle_promote_to_snippet(
+    config: &ClientConfig,
+    client: &mut Option<GrpcClient>,
+    id: u64,
+    name: Option<String>,
+) -> Result<u64, Error> {
+    rpc!(config, client, "promote clip to snippet", async |grpc: &GrpcClient| {
+        grpc.promote_to_snippet(id, name).await
     })
 }
 

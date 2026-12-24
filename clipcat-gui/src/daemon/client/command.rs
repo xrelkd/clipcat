@@ -30,6 +30,11 @@ pub enum Command {
         mime: mime::Mime,
         reply: oneshot::Sender<Result<u64, Error>>,
     },
+    PromoteToSnippet {
+        id: u64,
+        name: Option<String>,
+        reply: oneshot::Sender<Result<u64, Error>>,
+    },
     GetVersion {
         reply: oneshot::Sender<Result<String, Error>>,
     },
