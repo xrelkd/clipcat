@@ -27,6 +27,7 @@
 - [Quick Start](#quick-start)
 - [Architecture](#architecture)
 - [Usage](#usage)
+- [GUI (clipcat-gui)](#gui-clipcat-gui)
 - [Command Line Interface](#command-line-interface)
 - [Configuration](#configuration)
 - [Integration](#integration)
@@ -273,6 +274,29 @@ clipcat-gui manager --page status
 > `--autostart-daemon <MODE>` controls whether `clipcat-gui tray` starts `clipcatd` automatically when the configured gRPC endpoint is unreachable.
 > Supported values: `if-needed` (auto-start when needed) and `never` (do not auto-start). The default is `if-needed`.
 
+## GUI (clipcat-gui)
+
+`clipcat-gui` is a Linux GUI client (tray + manager window). It is designed to work out of the box with a local `clipcatd`.
+
+**What you can do with it:**
+
+- Launch from desktop app launcher (installed `.desktop` entry) or run `clipcat-gui`.
+- Auto-start local `clipcatd` when needed (`daemon.autostart = "if_needed"` by default).
+- Use the **tray menu** to quickly promote recent clips.
+- Use the **manager window** to search/filter/sort clips, preview text/images, promote, delete, save as file, and edit text clips.
+- View **Status/About** pages (daemon version, watcher state, endpoint, config path).
+- Customize behavior via `clipcat-gui config ...` (save dialog backends, fonts, preview length, tray menu length, endpoint/autostart, logging).
+
+```bash
+clipcat-gui                      # tray mode (default)
+clipcat-gui tray --autostart-daemon if-needed
+clipcat-gui manager              # open manager window
+clipcat-gui manager --page status
+clipcat-gui config check
+```
+
+For full GUI usage, keyboard shortcuts, and configuration reference, see [docs/GUI.md](docs/GUI.md).
+
 ## Command Line Interface
 
 Top-level `--help` output captured from the built binaries in this repository. Use `<program> <subcommand> --help` for subcommand details.
@@ -467,15 +491,35 @@ Key tray option:
 
 Configuration files are optional. If no config file is found, Clipcat uses built-in defaults and prints a hint.
 
-Use these commands to inspect/create config files:
+For advanced customization, each program has its own config file and supports the same config commands:
 
 ```bash
+# clipcatd (daemon)
 clipcatd config path
 clipcatd config show
+clipcatd config check
 clipcatd config init      # add --force to overwrite
+
+# clipcatctl (CLI client)
+clipcatctl config path
+clipcatctl config show
+clipcatctl config check
+clipcatctl config init    # add --force to overwrite
+
+# clipcat-menu (menu launcher client)
+clipcat-menu config path
+clipcat-menu config show
+clipcat-menu config check
+clipcat-menu config init  # add --force to overwrite
+
+# clipcat-gui (GUI client, Linux-only)
+clipcat-gui config path
+clipcat-gui config show
+clipcat-gui config check
+clipcat-gui config init   # add --force to overwrite
 ```
 
-(Replace `clipcatd` with `clipcatctl`, `clipcat-menu`, or `clipcat-gui`.)
+Use `config show` to discover all available settings, then `config init` to create a file you can customize.
 
 | Program        | Default Configuration File Path              |
 | -------------- | -------------------------------------------- |
