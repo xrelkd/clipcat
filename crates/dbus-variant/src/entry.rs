@@ -51,8 +51,15 @@ pub struct EntryMetadata {
 
 impl From<clipcat_base::ClipEntryMetadata> for EntryMetadata {
     fn from(metadata: clipcat_base::ClipEntryMetadata) -> Self {
-        let clipcat_base::ClipEntryMetadata { id, kind: clipboard_kind, timestamp, mime, preview } =
-            metadata;
+        let clipcat_base::ClipEntryMetadata {
+            id,
+            kind: clipboard_kind,
+            timestamp,
+            mime,
+            preview,
+            origin: _,
+            snippet: _,
+        } = metadata;
         let mime = mime.essence_str().to_owned();
         let timestamp = timestamp.unix_timestamp();
         Self { id, preview, kind: clipboard_kind.into(), mime, timestamp }
@@ -65,6 +72,14 @@ impl From<EntryMetadata> for clipcat_base::ClipEntryMetadata {
             .unwrap_or_else(|_| OffsetDateTime::now_utc());
         let clipboard_kind = clipcat_base::ClipboardKind::from(kind);
         let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        Self { id, kind: clipboard_kind, timestamp, mime, preview }
+        Self {
+            id,
+            kind: clipboard_kind,
+            timestamp,
+            mime,
+            preview,
+            origin: clipcat_base::ClipOrigin::Normal,
+            snippet: None,
+        }
     }
 }
