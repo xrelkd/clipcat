@@ -17,13 +17,14 @@
     <a href="https://github.com/xrelkd/clipcat/blob/main/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/xrelkd/clipcat"></a>
 </p>
 
-**[Installation](#installation) | [Usage](#usage) | [Command Line Interface](#command-line-interface) | [Integration](#integration) | [Contributing](#contributing)**
+**[Installation](#installation) | [Quick Start](#quick-start) | [Usage](#usage) | [Command Line Interface](#command-line-interface) | [Integration](#integration) | [Contributing](#contributing)**
 
 <details>
 <summary>Table of contents</summary>
 
 - [Features](#features)
 - [Installation](#installation)
+- [Quick Start](#quick-start)
 - [Architecture](#architecture)
 - [Usage](#usage)
 - [Command Line Interface](#command-line-interface)
@@ -88,6 +89,45 @@ Pre-built binaries can also be downloaded from the [GitHub releases page](https:
 
 Detailed instructions for installing `Clipcat` can be found [here](docs/INSTALL.md).
 
+## Quick Start
+
+### For GUI users (recommended)
+
+If you installed Clipcat from a package or release (which includes `clipcatd` and `clipcat-gui`):
+
+1. Launch **Clipcat** from your application launcher (a desktop entry is installed), or run:
+
+   ```bash
+   clipcat-gui
+   ```
+
+2. `clipcat-gui` starts in tray mode. By default, it auto-starts a local `clipcatd` when the daemon is not reachable (`daemon.autostart = "if_needed"`).
+3. Click the tray icon, or open the manager window directly:
+
+   ```bash
+   clipcat-gui manager
+   ```
+
+No configuration file is required for the default setup.
+
+> [!NOTE]
+> When `clipcat-gui` auto-starts `clipcatd`, the daemon is managed by the GUI process and stops when the tray exits.
+> If you want `clipcatd` to keep running independently (for example, across GUI restarts or via login session management), run `clipcatd` as a user service. See [Deployment](docs/DEPLOYMENT.md).
+
+### For CLI / `clipcat-menu` users (rofi/dmenu workflow)
+
+Prefer the terminal or a launcher like rofi/dmenu? This workflow is fully supported:
+
+```bash
+clipcatd                 # start daemon
+clipcatctl list          # inspect history
+clipcat-menu insert      # pick a clip via rofi/dmenu/skim/fzf/fuzzel/...
+clipcat-menu remove
+```
+
+If you already use `clipcat-menu` with rofi/dmenu keybindings, your setup keeps working as before.
+`clipcat-gui` is an additional client, not a replacement.
+
 ## Architecture
 
 Clipcat uses a Client-Server architecture. There are two role types in this architecture: `Server` and `Client`.
@@ -103,12 +143,14 @@ The `clipcat` daemon runs as a background process and performs the following tas
 
 Currently, `clipcat` supports the following [windowing systems](https://en.wikipedia.org/wiki/Windowing_system):
 
-- `X11`, the following `crate`s are leveraged:
+- `X11`, the following `crate` is leveraged:
   - [x11rb](https://github.com/psychon/x11rb)
-  - [arboard](https://github.com/1Password/arboard)
-- `Wayland` (experimentally), the following `crate`s are leveraged:
+- `Wayland`, the following `crate` is leveraged:
   - [wl-clipboard-rs](https://github.com/YaLTeR/wl-clipboard-rs)
-  - [arboard](https://github.com/1Password/arboard)
+
+> [!NOTE]
+> Wayland support depends on the compositor's clipboard/data-control protocol support.
+> On GNOME Wayland, you may need the X11 backend workaround; see [GNOME Wayland notes](docs/GNOME_WAYLAND.md).
 
 ### Clipcat Client
 
@@ -211,7 +253,7 @@ The following finders are supported by `clipcat-menu`:
 - [dmenu](https://tools.suckless.org/dmenu/)
 - [fuzzel](https://codeberg.org/dnkl/fuzzel)
 
-4. (Optional, Linux-only) Start the `clipcat-gui`:
+4. (Linux-only) Start `clipcat-gui`:
 
 ```bash
 # Start system tray (default)
@@ -758,7 +800,7 @@ grpc_max_message_size = 16777216
 preview_length = 80
 
 # Auto-start clipcatd when no daemon is reachable.
-# Supported values: "if_needed", "never"
+# Supported values: "if_needed" (alias: "if-needed"), "never"
 autostart = "if_needed"
 
 # Program used to start clipcatd when autostart is enabled.
@@ -952,37 +994,7 @@ streaming new clips, so the script can run as a long-lived service.
 
 </details>
 
-<details>
-    <summary>Starting <b>clipcatd</b> with <a href="https://systemd.io/" target="_blank">systemd</a></summary>
-
-Put the following snippet in `$XDG_CONFIG_HOME/systemd/user/clipcat.service`:
-
-```text
-[Unit]
-Description=Clipcat Daemon
-PartOf=graphical-session.target
-
-[Install]
-WantedBy=graphical-session.target
-
-[Service]
-# NOTE: We assume that your `clipcatd` is located at `/usr/bin/clipcatd`.
-ExecStartPre=/bin/rm -f %t/clipcat/grpc.sock
-ExecStart=/usr/bin/clipcatd --no-daemon --replace
-Restart=on-failure
-Type=simple
-```
-
-Enable and start `clipcat` with the following commands:
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable clipcat.service
-systemctl --user start clipcat.service
-systemctl --user status clipcat.service
-```
-
-</details>
+For running `clipcatd` as a long-running user service (systemd), see [Deployment](docs/DEPLOYMENT.md).
 
 ## Programs in this Repository
 
@@ -1003,40 +1015,7 @@ systemctl --user status clipcat.service
 
 ## Troubleshooting
 
-<details>
-<summary>GNOME Wayland: <code>clipcatd</code> watcher fails to start</summary>
-
-On GNOME Wayland sessions, `clipcatd` may log errors like:
-
-```text
-Wayland watcher init failed (clipboard kind: ...): A required Wayland protocol (ext-data-control, or wlr-data-control version 1) is not supported by the compositor ...
-```
-
-This is a compositor limitation (GNOME Mutter does not expose these data-control protocols), not a missing library.
-
-Workarounds:
-
-- Force the X11 backend (works when XWayland provides `DISPLAY`):
-
-  ```bash
-  export CLIPCAT_CLIPBOARD_BACKEND=x11
-  clipcatd
-  ```
-
-  For a `systemd --user` service, add an override with `systemctl --user edit clipcat.service`:
-
-  ```ini
-  [Service]
-  Environment=CLIPCAT_CLIPBOARD_BACKEND=x11
-  ```
-
-  Then reload and restart the service.
-
-- Or log in to an Xorg session (for example, "Ubuntu on Xorg").
-
-- Or use a Wayland compositor that supports `ext-data-control` / `wlr-data-control`.
-
-</details>
+- **GNOME Wayland: `clipcatd` watcher fails to start** — this is usually a compositor protocol limitation (GNOME Mutter does not expose the data-control protocols used by the Wayland watcher). Use the X11 backend workaround or see [GNOME Wayland notes](docs/GNOME_WAYLAND.md) for details.
 
 ## Contributing
 
