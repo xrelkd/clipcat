@@ -33,11 +33,6 @@ enum ClipboardKind {
   Secondary = 2;
 }
 
-enum ClipOrigin {
-  CLIP_ORIGIN_NORMAL = 0;
-  CLIP_ORIGIN_SNIPPET = 1;
-}
-
 enum SnippetSourceKind {
   SNIPPET_SOURCE_KIND_UNKNOWN = 0;
   SNIPPET_SOURCE_KIND_INLINE_CONFIG = 1;
@@ -53,14 +48,18 @@ message SnippetMetadata {
   SnippetSourceKind source_kind = 4;
 }
 
+message NormalCategory {}
+
 message ClipEntryMetadata {
   uint64 id = 1;
   string mime = 2;
   ClipboardKind kind = 3;
   google.protobuf.Timestamp timestamp = 4;
   string preview = 5;
-  ClipOrigin origin = 6;
-  optional SnippetMetadata snippet = 7;
+  oneof category {
+    NormalCategory normal = 6;
+    SnippetMetadata snippet = 7;
+  }
 }
 
 message ClipEntry {
@@ -71,11 +70,21 @@ message ClipEntry {
   google.protobuf.Timestamp timestamp = 5;
 }
 
-message InsertRequest {
+message ClipboardInsertTarget {
   ClipboardKind kind = 1;
-  bytes data = 2;
-  string mime = 3;
-  optional string snippet_name = 4;
+}
+
+message SnippetInsertTarget {
+  optional string name = 1;
+}
+
+message InsertRequest {
+  bytes data = 1;
+  string mime = 2;
+  oneof target {
+    ClipboardInsertTarget clipboard = 3;
+    SnippetInsertTarget snippet = 4;
+  }
 }
 message InsertResponse {
   uint64 id = 1;
