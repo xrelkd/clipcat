@@ -19,11 +19,11 @@ use directories::ProjectDirs;
 
 pub use self::{
     entry::{
-        Entry as ClipEntry, Error as ClipEntryError, Metadata as ClipEntryMetadata,
-        SnippetInfo as ClipSnippetInfo, encode_raw_rgba_as_png,
+        ClipEntryCategory, Entry as ClipEntry, Error as ClipEntryError,
+        Metadata as ClipEntryMetadata, SnippetMeta as ClipSnippetMeta, encode_raw_rgba_as_png,
     },
     filter::Filter as ClipFilter,
-    kind::{ClipOrigin, Kind as ClipboardKind, SnippetSourceKind},
+    kind::{Kind as ClipboardKind, SnippetSourceKind},
     watcher_state::WatcherState as ClipboardWatcherState,
 };
 
