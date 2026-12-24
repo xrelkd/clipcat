@@ -14,9 +14,9 @@ pub enum Kind {
 pub enum SnippetSourceKind {
     #[default]
     Unknown,
-    InlineConfig,
-    ConfigFile,
-    ConfigDirectory,
+    Inline,
+    File,
+    Directory,
     ManagedFile,
 }
 
@@ -28,9 +28,9 @@ impl SnippetSourceKind {
 impl From<i32> for SnippetSourceKind {
     fn from(v: i32) -> Self {
         match v {
-            1 => Self::InlineConfig,
-            2 => Self::ConfigFile,
-            3 => Self::ConfigDirectory,
+            1 => Self::Inline,
+            2 => Self::File,
+            3 => Self::Directory,
             4 => Self::ManagedFile,
             _ => Self::Unknown,
         }
