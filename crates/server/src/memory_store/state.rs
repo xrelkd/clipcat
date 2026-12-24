@@ -111,9 +111,12 @@ impl ClipStoreState {
     pub(super) fn insert_snippet(&mut self, snippet: LoadedSnippet) -> u64 {
         let (id, timestamp) = (snippet.entry.id(), snippet.entry.timestamp());
         let _ = self.timestamp_to_id.insert(timestamp, id);
+        let entry = snippet.entry.clone();
+        let category = ClipEntryCategory::Snippet(snippet.meta.clone());
         drop(self.clips.insert(id, snippet.entry));
         drop(self.snippet_meta.insert(id, snippet.meta));
         self.remove_oldest();
+        let _unused = self.clip_sender.send(ClipStoreEvent::Inserted { entry, category });
         id
     }
 
@@ -184,7 +187,9 @@ impl ClipStoreState {
         let _unused = self.timestamp_to_id.insert(timestamp, id);
         self.remove_oldest();
         if emit_event {
-            let _unused = self.clip_sender.send(ClipStoreEvent::Inserted { entry });
+            let _unused = self
+                .clip_sender
+                .send(ClipStoreEvent::Inserted { entry, category: ClipEntryCategory::Normal });
         }
         id
     }

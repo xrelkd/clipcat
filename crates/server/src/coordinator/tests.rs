@@ -172,6 +172,24 @@ async fn mark_returns_false_for_missing_clip() {
 }
 
 #[tokio::test]
+async fn promote_to_snippet_creates_snippet_and_removes_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+    let id = coordinator.insert_normal(make_text("hello")).await.unwrap();
+
+    let new_id = coordinator.promote_to_snippet(id, Some("s".to_owned())).await.unwrap();
+    // ClipEntry id is content-hash based, so promoting identical content may
+    // keep the same id.
+    assert!(coordinator.get(new_id).await.is_some());
+    let new_clip = coordinator.get(new_id).await.unwrap();
+    assert_eq!(new_clip.as_utf8_string(), "hello");
+
+    let listed = coordinator.list(64).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, new_id);
+    assert!(listed[0].category.is_snippet());
+}
+#[tokio::test]
 async fn remove_handles_snippets_and_regular_clips() {
     let dir = tempfile::tempdir().unwrap();
     let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;

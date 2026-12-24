@@ -59,10 +59,13 @@ impl EventHandler {
             // insert new snippet to clipboard manager
             if let Some((clip, meta)) = load(&file_path, &self.managed_dir) {
                 let id = clip.id();
-                if let Some(id) = self.file_path_to_id.insert(file_path, id) {
+                if let Some(old_id) = self.file_path_to_id.insert(file_path, id) {
+                    if old_id == id {
+                        continue;
+                    }
                     // remove old snippet from clipboard manager
-                    tracing::info!("Remove clip {id}");
-                    drop(self.event_sender.send(SnippetWatcherEvent::Remove(id)));
+                    tracing::info!("Remove clip {old_id}");
+                    drop(self.event_sender.send(SnippetWatcherEvent::Remove(old_id)));
                 }
                 drop(
                     self.event_sender.send(SnippetWatcherEvent::Add { clip: Box::new(clip), meta }),

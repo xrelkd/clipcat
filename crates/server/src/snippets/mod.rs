@@ -51,6 +51,9 @@ impl SnippetManager {
         self.inner.remove_snippet(id).await
     }
 
+    /// Forgets a snippet record without deleting the backing file.
+    pub async fn forget_snippet(&self, id: u64) -> bool { self.inner.forget_snippet(id).await }
+
     /// Subscribes to snippet change events.
     #[must_use]
     pub fn subscribe(&self) -> SnippetWatcherEventReceiver { self.inner.subscribe() }

@@ -14,7 +14,7 @@ use crate::{platform_clipboard::PlatformClipboard, snippets::LoadedSnippet};
 
 #[derive(Clone, Debug)]
 pub enum ClipStoreEvent {
-    Inserted { entry: ClipEntry },
+    Inserted { entry: ClipEntry, category: clipcat_base::ClipEntryCategory },
     Removed { id: u64 },
     BatchRemoved { ids: Vec<u64> },
     Cleared,
@@ -342,7 +342,9 @@ mod tests {
         for expected_id in ids {
             let received = rx.try_recv().expect("subscriber should receive event");
             match received {
-                ClipStoreEvent::Inserted { entry } => assert_eq!(entry.id(), expected_id),
+                ClipStoreEvent::Inserted { entry, category: _ } => {
+                    assert_eq!(entry.id(), expected_id)
+                }
                 other => panic!("expected Inserted event, got {other:?}"),
             }
         }

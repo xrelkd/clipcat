@@ -13,10 +13,10 @@ use crate::{coordinator::Coordinator, memory_store::ClipStoreEvent};
 
 fn store_event_to_proto(event: ClipStoreEvent, preview_length: usize) -> proto::SubscribeEvent {
     let kind = match event {
-        ClipStoreEvent::Inserted { entry } => {
+        ClipStoreEvent::Inserted { entry, category } => {
             proto::subscribe_event::Kind::Inserted(proto::ClipInserted {
                 metadata: Some(proto::ClipEntryMetadata::from(
-                    entry.metadata(Some(preview_length), clipcat_base::ClipEntryCategory::Normal),
+                    entry.metadata(Some(preview_length), category),
                 )),
             })
         }
@@ -98,6 +98,26 @@ impl proto::Clips for ClipsService {
         };
 
         Ok(Response::new(proto::InsertResponse { id }))
+    }
+
+    async fn promote_to_snippet(
+        &self,
+        request: Request<proto::PromoteToSnippetRequest>,
+    ) -> Result<Response<proto::PromoteToSnippetResponse>, Status> {
+        let proto::PromoteToSnippetRequest { id, name } = request.into_inner();
+        let new_id = self.service.promote_to_snippet(id, name).await.map_err(|err| match err {
+            crate::error::Error::ClipNotFound { .. } => Status::not_found(err.to_string()),
+            crate::error::Error::ClipAlreadySnippet { .. }
+            | crate::error::Error::UnsupportedSnippetMime { .. }
+            | crate::error::Error::EmptySnippetContent
+            | crate::error::Error::InvalidSnippetUtf8 { .. }
+            | crate::error::Error::InvalidSnippetContent => {
+                Status::invalid_argument(err.to_string())
+            }
+            _ => Status::internal(format!("Failed to promote clip to snippet: {err}")),
+        })?;
+
+        Ok(Response::new(proto::PromoteToSnippetResponse { new_id }))
     }
 
     async fn remove(

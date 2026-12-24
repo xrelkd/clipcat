@@ -109,6 +109,34 @@ impl Coordinator {
         Ok(id)
     }
 
+    pub async fn promote_to_snippet(&self, id: u64, name: Option<String>) -> Result<u64, Error> {
+        let Some(entry) = self.store.get(id).await else {
+            return Err(Error::ClipNotFound { id });
+        };
+        if self.store.is_snippet(id).await {
+            return Err(Error::ClipAlreadySnippet { id });
+        }
+
+        let name = name.filter(|n| !n.trim().is_empty());
+        let snippet =
+            self.snippet_manager.add_managed_snippet(name, entry.as_bytes(), &entry.mime()).await?;
+
+        // Remove the original normal clip before inserting the promoted
+        // snippet. `ClipEntry` id is content-hash based, so promoting identical
+        // content produces the same id; inserting then removing would delete
+        // the snippet.
+        let removed = self.store.remove(id).await;
+        let new_id = self.store.insert_snippet(snippet).await;
+        if removed && let Err(err) = self.history.remove(id).await {
+            tracing::warn!(
+                "Failed to persist clipboard removal after promoting clip {id} to snippet: {err}"
+            );
+            self.dirty.store(true, Ordering::Release);
+        }
+
+        Ok(new_id)
+    }
+
     #[inline]
     pub async fn insert_snippets(&self, snippets: &[LoadedSnippet]) {
         self.store.insert_snippets(snippets).await;
@@ -127,13 +155,34 @@ impl Coordinator {
     }
 
     pub async fn batch_remove(&self, ids: &[u64]) -> Vec<u64> {
-        let removed = self.store.remove_batch(ids).await;
-        for &id in &removed {
+        let mut removed = Vec::new();
+        let mut normal_ids = Vec::new();
+
+        for &id in ids {
+            if self.store.is_snippet(id).await {
+                match self.snippet_manager.remove_snippet(id).await {
+                    Ok(true) => {
+                        let _ = self.store.remove(id).await;
+                        removed.push(id);
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        tracing::warn!("Failed to remove snippet {id}: {err}");
+                    }
+                }
+            } else {
+                normal_ids.push(id);
+            }
+        }
+
+        let mut normal_removed = self.store.remove_batch(&normal_ids).await;
+        for &id in &normal_removed {
             if let Err(err) = self.history.remove(id).await {
                 tracing::warn!("Failed to persist clipboard removal, id {id}, error: {err}");
                 self.dirty.store(true, Ordering::Release);
             }
         }
+        removed.append(&mut normal_removed);
         removed
     }
 
@@ -338,7 +387,10 @@ impl Coordinator {
                     }
                 }
                 Event::RemoveSnippet(clip_id) => {
-                    drop(self.remove_snippet(clip_id).await);
+                    let removed = self.snippet_manager.forget_snippet(clip_id).await;
+                    if removed {
+                        let _ = self.store.remove(clip_id).await;
+                    }
                 }
                 Event::NewSnippet(snippet) => {
                     self.insert_snippets(std::slice::from_ref(&snippet)).await;

@@ -160,6 +160,10 @@ impl SnippetManagerInner {
         Ok(true)
     }
 
+    pub(super) async fn forget_snippet(&self, id: u64) -> bool {
+        self.records.write().await.remove(&id).is_some()
+    }
+
     pub(super) fn subscribe(&self) -> super::SnippetWatcherEventReceiver {
         EventHandler::subscribe(&self.event_sender)
     }

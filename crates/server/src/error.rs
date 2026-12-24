@@ -77,6 +77,12 @@ pub enum Error {
     #[snafu(display("Snippet `{name}` is not removable"))]
     SnippetNotRemovable { name: String },
 
+    #[snafu(display("Clip {id} was not found"))]
+    ClipNotFound { id: u64 },
+
+    #[snafu(display("Clip {id} is already a snippet"))]
+    ClipAlreadySnippet { id: u64 },
+
     #[snafu(display("{source}"))]
     Metrics { source: clipcat_metrics::Error },
 
