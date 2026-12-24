@@ -56,6 +56,9 @@ pub struct Config {
 
     pub history_file_path: PathBuf,
 
+    #[serde(default = "Config::default_snippet_directory")]
+    pub snippet_directory: PathBuf,
+
     #[serde(default = "Config::default_history_flush_interval_seconds")]
     pub history_flush_interval_seconds: u64,
 
@@ -84,6 +87,7 @@ impl Default for Config {
             max_history: Self::default_max_history(),
             clear_history_on_start: false,
             history_file_path: Self::default_history_file_path(),
+            snippet_directory: Self::default_snippet_directory(),
             synchronize_selection_with_clipboard:
                 Self::default_synchronize_selection_with_clipboard(),
             history_flush_interval_seconds: Self::default_history_flush_interval_seconds(),
@@ -137,6 +141,19 @@ impl Config {
             PathBuf::from(base_dirs.cache_dir()),
             PathBuf::from(clipcat_base::PROJECT_NAME),
             PathBuf::from(clipcat_base::DAEMON_HISTORY_FILE_NAME),
+        ]
+        .into_iter()
+        .collect()
+    }
+
+    #[inline]
+    pub fn default_snippet_directory() -> PathBuf {
+        const DEFAULT_SNIPPET_DIRECTORY_NAME: &str = "snippets";
+        let base_dirs = BaseDirs::new().expect("`BaseDirs::new` always success");
+        [
+            PathBuf::from(base_dirs.data_dir()),
+            PathBuf::from(clipcat_base::PROJECT_NAME),
+            PathBuf::from(DEFAULT_SNIPPET_DIRECTORY_NAME),
         ]
         .into_iter()
         .collect()
@@ -228,6 +245,7 @@ impl From<Config> for clipcat_server::Config {
             clear_history_on_start,
             synchronize_selection_with_clipboard,
             history_file_path,
+            snippet_directory,
             history_flush_interval_seconds,
             watcher,
             desktop_notification,
@@ -268,6 +286,7 @@ impl From<Config> for clipcat_server::Config {
             clear_history_on_start,
             synchronize_selection_with_clipboard,
             history_file_path,
+            snippet_directory,
             history_flush_interval,
             watcher,
             dbus,
