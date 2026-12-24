@@ -20,10 +20,10 @@ use directories::ProjectDirs;
 pub use self::{
     entry::{
         Entry as ClipEntry, Error as ClipEntryError, Metadata as ClipEntryMetadata,
-        encode_raw_rgba_as_png,
+        SnippetInfo as ClipSnippetInfo, encode_raw_rgba_as_png,
     },
     filter::Filter as ClipFilter,
-    kind::Kind as ClipboardKind,
+    kind::{ClipOrigin, Kind as ClipboardKind, SnippetSourceKind},
     watcher_state::WatcherState as ClipboardWatcherState,
 };
 

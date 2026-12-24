@@ -202,6 +202,8 @@ impl Entry {
             timestamp: self.timestamp,
             mime: self.mime(),
             preview: self.preview_information(preview_length),
+            origin: crate::kind::ClipOrigin::Normal,
+            snippet: None,
         }
     }
 
@@ -247,6 +249,14 @@ impl AsRef<ClipboardContent> for Entry {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SnippetInfo {
+    pub name: String,
+    pub path: Option<std::path::PathBuf>,
+    pub writable: bool,
+    pub source_kind: crate::kind::SnippetSourceKind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Metadata {
     pub id: u64,
 
@@ -257,6 +267,10 @@ pub struct Metadata {
     pub mime: mime::Mime,
 
     pub preview: String,
+
+    pub origin: crate::kind::ClipOrigin,
+
+    pub snippet: Option<SnippetInfo>,
 }
 
 impl PartialOrd for Metadata {

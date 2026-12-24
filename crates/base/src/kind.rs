@@ -10,6 +10,40 @@ pub enum Kind {
     Secondary,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ClipOrigin {
+    #[default]
+    Normal,
+    Snippet,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SnippetSourceKind {
+    #[default]
+    Unknown,
+    InlineConfig,
+    ConfigFile,
+    ConfigDirectory,
+    ManagedFile,
+}
+
+impl SnippetSourceKind {
+    #[must_use]
+    pub const fn is_writable_by_default(self) -> bool { matches!(self, Self::ManagedFile) }
+}
+
+impl From<i32> for SnippetSourceKind {
+    fn from(v: i32) -> Self {
+        match v {
+            1 => Self::InlineConfig,
+            2 => Self::ConfigFile,
+            3 => Self::ConfigDirectory,
+            4 => Self::ManagedFile,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 impl Kind {
     pub const MAX_LENGTH: usize = 3;
 
@@ -63,6 +97,14 @@ impl From<Kind> for i32 {
     }
 }
 
+impl From<Kind> for ClipOrigin {
+    fn from(_kind: Kind) -> Self { Self::Normal }
+}
+
+impl From<ClipOrigin> for Kind {
+    fn from(_kind: ClipOrigin) -> Self { Self::Clipboard }
+}
+
 impl From<i32> for Kind {
     fn from(v: i32) -> Self {
         match v {
@@ -79,6 +121,24 @@ impl From<Kind> for usize {
             Kind::Clipboard => 0,
             Kind::Primary => 1,
             Kind::Secondary => 2,
+        }
+    }
+}
+
+impl From<ClipOrigin> for i32 {
+    fn from(kind: ClipOrigin) -> Self {
+        match kind {
+            ClipOrigin::Normal => 0,
+            ClipOrigin::Snippet => 1,
+        }
+    }
+}
+
+impl From<i32> for ClipOrigin {
+    fn from(v: i32) -> Self {
+        match v {
+            0 => Self::Normal,
+            _ => Self::Snippet,
         }
     }
 }
