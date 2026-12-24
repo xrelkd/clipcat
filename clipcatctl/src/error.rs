@@ -15,6 +15,12 @@ pub enum Error {
     #[snafu(display("Could not write to stdout, error: {source}"))]
     WriteStdout { source: std::io::Error },
 
+    #[snafu(display("Could not read configuration file {}, error: {source}", filename.display()))]
+    ReadConfigFile { filename: PathBuf, source: std::io::Error },
+
+    #[snafu(display("Could not serialize configuration, error: {source}"))]
+    SerializeConfig { source: toml::ser::Error },
+
     #[snafu(display("Could not initialize configuration file {}, error: {source}", filename.display()))]
     InitConfig { filename: PathBuf, source: std::io::Error },
 
