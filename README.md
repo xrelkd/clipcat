@@ -203,8 +203,14 @@ Clipcat can watch any combination of these selections using `enable_clipboard` a
 # Show the resolved config path
 clipcatd config path
 
-# Show the built-in default template
+# Show the current effective configuration
 clipcatd config show
+
+# Print the raw configuration file
+clipcatd config cat
+
+# Show the built-in default template
+clipcatd config default
 
 # Write the default config file (does not overwrite unless --force)
 clipcatd config init
@@ -500,30 +506,38 @@ For advanced customization, each program has its own config file and supports th
 ```bash
 # clipcatd (daemon)
 clipcatd config path
-clipcatd config show
+clipcatd config show     # current effective config
+clipcatd config cat      # raw config file
+clipcatd config default  # built-in default template
 clipcatd config check
-clipcatd config init      # add --force to overwrite
+clipcatd config init     # add --force to overwrite
 
 # clipcatctl (CLI client)
 clipcatctl config path
 clipcatctl config show
+clipcatctl config cat
+clipcatctl config default
 clipcatctl config check
-clipcatctl config init    # add --force to overwrite
+clipcatctl config init   # add --force to overwrite
 
 # clipcat-menu (menu launcher client)
 clipcat-menu config path
 clipcat-menu config show
+clipcat-menu config cat
+clipcat-menu config default
 clipcat-menu config check
-clipcat-menu config init  # add --force to overwrite
+clipcat-menu config init # add --force to overwrite
 
 # clipcat-gui (GUI client, Linux-only)
 clipcat-gui config path
 clipcat-gui config show
+clipcat-gui config cat
+clipcat-gui config default
 clipcat-gui config check
-clipcat-gui config init   # add --force to overwrite
+clipcat-gui config init  # add --force to overwrite
 ```
 
-Use `config show` to discover all available settings, then `config init` to create a file you can customize.
+Use `config default` to see all available settings with defaults, `config show` to inspect the current effective configuration, then `config init` to create a file you can customize.
 
 | Program        | Default Configuration File Path              |
 | -------------- | -------------------------------------------- |
