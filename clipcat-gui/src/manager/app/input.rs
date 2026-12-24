@@ -19,12 +19,17 @@ pub(super) struct InputAction {
     edit_toggle: bool,
     toggle_zoom: bool,
     toggle_help: bool,
+    toggle_select: bool,
+    select_all: bool,
+    combine: bool,
     delta: isize,
+    range_delta: isize,
     jump_first: bool,
     jump_last: bool,
 }
 
 impl ManagerApp {
+    #[expect(clippy::too_many_lines, reason = "keyboard dispatcher keeps input behavior explicit")]
     pub(super) fn handle_input(
         &mut self,
         ctx: &egui::Context,
@@ -37,9 +42,25 @@ impl ManagerApp {
             self.toggle_image_zoom(ctx);
             return false;
         }
-        if action.close && self.image_zoom.is_some() {
-            self.image_zoom = None;
-            return false;
+        if action.close {
+            if self.image_zoom.is_some() {
+                self.image_zoom = None;
+                return false;
+            }
+            if self.show_help {
+                self.show_help = false;
+                return false;
+            }
+            if self.is_multi_selecting() {
+                self.clear_multi_selection();
+                return false;
+            }
+            if editing {
+                self.cancel_edit();
+                return false;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return true;
         }
         if action.toggle_help {
             self.show_help = !self.show_help;
@@ -63,11 +84,36 @@ impl ManagerApp {
             return false;
         }
 
+        if action.select_all {
+            if editing {
+                self.cancel_edit();
+            }
+            self.select_all(filtered);
+        }
+        if action.toggle_select
+            && let Some(id) = self.selected
+        {
+            self.toggle_selected(id);
+        }
+        if action.combine {
+            if editing {
+                self.cancel_edit();
+            }
+            self.combine_selected();
+        }
+
         if action.delta != 0 {
             if editing {
                 self.cancel_edit();
             }
             self.move_selection(filtered, action.delta);
+            self.scroll_to_selected = true;
+        }
+        if action.range_delta != 0 {
+            if editing {
+                self.cancel_edit();
+            }
+            self.extend_selection(action.range_delta, filtered);
             self.scroll_to_selected = true;
         }
         if action.jump_first {
@@ -98,18 +144,6 @@ impl ManagerApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return true;
         }
-        if action.close {
-            if self.show_help {
-                self.show_help = false;
-                return false;
-            }
-            if editing {
-                self.cancel_edit();
-                return false;
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return true;
-        }
         if action.enter && self.promote_selected() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return true;
@@ -126,8 +160,11 @@ impl ManagerApp {
                     continue;
                 };
                 let ctrl_or_cmd = modifiers.ctrl || modifiers.command;
-                let plain = !ctrl_or_cmd && !modifiers.alt;
+                let no_ctrl_or_alt = !ctrl_or_cmd && !modifiers.alt;
+                let plain = no_ctrl_or_alt && !modifiers.shift;
                 let can_vim = plain && !wants_keyboard && !editing;
+                let can_vim_shift =
+                    no_ctrl_or_alt && modifiers.shift && !wants_keyboard && !editing;
                 match key {
                     egui::Key::Escape => action.close = true,
                     egui::Key::W if ctrl_or_cmd => action.force_close = true,
@@ -136,6 +173,11 @@ impl ManagerApp {
                     egui::Key::Enter if plain => action.enter = true,
                     egui::Key::ArrowDown | egui::Key::J if plain => action.delta += 1,
                     egui::Key::ArrowUp | egui::Key::K if plain => action.delta -= 1,
+                    egui::Key::ArrowDown | egui::Key::J if can_vim_shift => action.range_delta += 1,
+                    egui::Key::ArrowUp | egui::Key::K if can_vim_shift => action.range_delta -= 1,
+                    egui::Key::Space if can_vim => action.toggle_select = true,
+                    egui::Key::A if ctrl_or_cmd => action.select_all = true,
+                    egui::Key::K if ctrl_or_cmd => action.combine = true,
                     egui::Key::N if ctrl_or_cmd => action.delta += 1,
                     egui::Key::P if ctrl_or_cmd => action.delta -= 1,
                     egui::Key::U if ctrl_or_cmd => action.delta -= 10,
@@ -143,10 +185,8 @@ impl ManagerApp {
                     egui::Key::PageUp => action.delta -= 10,
                     egui::Key::Home => action.jump_first = true,
                     egui::Key::End => action.jump_last = true,
-                    egui::Key::G if plain && modifiers.shift => action.jump_last = true,
-                    egui::Key::G if plain && !modifiers.shift && can_vim => {
-                        action.jump_first = true;
-                    }
+                    egui::Key::G if can_vim_shift => action.jump_last = true,
+                    egui::Key::G if can_vim => action.jump_first = true,
                     egui::Key::Delete if plain => action.delete = true,
                     egui::Key::D if ctrl_or_cmd => action.delete = true,
                     egui::Key::X if can_vim => action.delete = true,
@@ -157,7 +197,7 @@ impl ManagerApp {
                     egui::Key::F5 => action.refresh = true,
                     egui::Key::F if ctrl_or_cmd => action.focus_search = true,
                     egui::Key::Slash if can_vim && !modifiers.shift => action.focus_search = true,
-                    egui::Key::Slash if can_vim && modifiers.shift => action.toggle_help = true,
+                    egui::Key::Slash if can_vim_shift => action.toggle_help = true,
                     egui::Key::F1 => action.toggle_help = true,
                     _ => {}
                 }
@@ -167,17 +207,25 @@ impl ManagerApp {
         if wants_keyboard {
             action.delete = false;
             action.delta = 0;
+            action.range_delta = 0;
             action.jump_first = false;
             action.jump_last = false;
+            action.toggle_select = false;
+            action.select_all = false;
+            action.combine = false;
         }
 
         if editing {
             action.delete = false;
             action.delta = 0;
+            action.range_delta = 0;
             action.jump_first = false;
             action.jump_last = false;
             action.enter = false;
             action.save = false;
+            action.toggle_select = false;
+            action.select_all = false;
+            action.combine = false;
         }
 
         action

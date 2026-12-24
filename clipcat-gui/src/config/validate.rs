@@ -103,7 +103,12 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
         report,
     );
     check_nested_unknown_keys(table, "tray", &["menu_length"], report);
-    check_nested_unknown_keys(table, "manager", &["save_dialog_backends", "font"], report);
+    check_nested_unknown_keys(
+        table,
+        "manager",
+        &["save_dialog_backends", "combine_separator", "font"],
+        report,
+    );
     check_nested_unknown_keys(
         table,
         "log",

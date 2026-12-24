@@ -76,13 +76,13 @@ impl Client {
         self.request_blocking(|reply| Command::Promote { id, reply })
     }
 
-    /// Removes a clip, blocking the current thread.
+    /// Removes multiple clips in one request, blocking the current thread.
     ///
     /// # Errors
     ///
     /// Returns an error if the worker is unavailable or the request fails.
-    pub fn remove_blocking(&self, id: u64) -> Result<(), Error> {
-        self.request_blocking(|reply| Command::Remove { id, reply })
+    pub fn batch_remove_blocking(&self, ids: &[u64]) -> Result<Vec<u64>, Error> {
+        self.request_blocking(|reply| Command::BatchRemove { ids: ids.to_vec(), reply })
     }
 
     /// Updates a clip, blocking the current thread.
@@ -223,8 +223,8 @@ async fn run_worker(config: ClientConfig, mut rx: mpsc::UnboundedReceiver<Comman
             Command::Promote { id, reply } => {
                 drop(reply.send(handle_promote(&config, &mut client, id).await));
             }
-            Command::Remove { id, reply } => {
-                drop(reply.send(handle_remove(&config, &mut client, id).await));
+            Command::BatchRemove { ids, reply } => {
+                drop(reply.send(handle_batch_remove(&config, &mut client, &ids).await));
             }
             Command::Update { id, data, mime, reply } => {
                 drop(reply.send(handle_update(&config, &mut client, id, data, mime).await));
@@ -315,13 +315,13 @@ async fn handle_promote(
     })
 }
 
-async fn handle_remove(
+async fn handle_batch_remove(
     config: &ClientConfig,
     client: &mut Option<GrpcClient>,
-    id: u64,
-) -> Result<(), Error> {
-    rpc!(config, client, "remove clip", async |grpc: &GrpcClient| {
-        grpc.remove(id).await.map(|_ok| ())
+    ids: &[u64],
+) -> Result<Vec<u64>, Error> {
+    rpc!(config, client, "batch remove clips", async |grpc: &GrpcClient| {
+        grpc.batch_remove(ids).await
     })
 }
 

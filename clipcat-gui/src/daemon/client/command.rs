@@ -15,9 +15,9 @@ pub enum Command {
         id: u64,
         reply: oneshot::Sender<Result<(), Error>>,
     },
-    Remove {
-        id: u64,
-        reply: oneshot::Sender<Result<(), Error>>,
+    BatchRemove {
+        ids: Vec<u64>,
+        reply: oneshot::Sender<Result<Vec<u64>, Error>>,
     },
     Update {
         id: u64,

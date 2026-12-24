@@ -1,8 +1,13 @@
 mod actions;
 mod input;
+mod selection;
 mod ui;
 
-use std::{collections::HashMap, path::PathBuf, sync::mpsc as std_mpsc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::mpsc as std_mpsc,
+};
 
 use clipcat_base::{ClipEntryMetadata, ClipboardWatcherState};
 use clipcat_client::ClipEvent;
@@ -21,6 +26,10 @@ use crate::{
 };
 
 /// Native manager window state.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "manager UI state is a small flat state bag with independent flags"
+)]
 pub(super) struct ManagerApp {
     pub(super) runtime_handle: tokio::runtime::Handle,
     pub(super) client: daemon::Client,
@@ -31,6 +40,9 @@ pub(super) struct ManagerApp {
     pub(super) sort_direction: SortDirection,
     pub(super) status: String,
     pub(super) selected: Option<u64>,
+    pub(super) multi_selected: HashSet<u64>,
+    pub(super) combine_separator: String,
+    pub(super) reverse_combine: bool,
     pub(super) previews: HashMap<u64, PreviewData>,
     pub(super) pending_activate: bool,
     pub(super) scroll_to_selected: bool,
@@ -86,6 +98,9 @@ impl ManagerApp {
             sort_direction,
             status: String::new(),
             selected,
+            multi_selected: HashSet::new(),
+            combine_separator: launch.combine_separator,
+            reverse_combine: false,
             previews: HashMap::new(),
             pending_activate: false,
             scroll_to_selected: false,
@@ -166,6 +181,7 @@ pub(super) struct ManagerLaunch {
     pub server_endpoint: String,
     pub config_file: String,
     pub font: FontConfig,
+    pub combine_separator: String,
     pub ui_state: ManagerUiState,
 }
 

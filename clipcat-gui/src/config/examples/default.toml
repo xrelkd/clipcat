@@ -45,6 +45,10 @@ menu_length = 20
 # Supported values: "rfd", "zenity", "kdialog", "yad".
 save_dialog_backends = ["rfd", "zenity", "kdialog", "yad"]
 
+# Separator inserted between clips when combining multiple text clips (Ctrl+K).
+# Supports "\n", "\r", "\t", and "\\" escape sequences.
+combine_separator = "\\n"
+
 [manager.font]
 # Font family names to try first for fallback/proportional rendering.
 families = []

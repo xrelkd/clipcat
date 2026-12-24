@@ -218,6 +218,7 @@ impl Cli {
                     daemon: daemon::ClientConfig::from(&config),
                     save_dialog_backends: config.manager.save_dialog_backends.clone(),
                     font: config.manager.font.clone(),
+                    combine_separator: config.manager.resolved_combine_separator(),
                     page,
                     server_endpoint: config.daemon.endpoint.to_string(),
                     config_file: config_file_path.display().to_string(),
