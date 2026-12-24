@@ -57,8 +57,7 @@ impl From<clipcat_base::ClipEntryMetadata> for EntryMetadata {
             timestamp,
             mime,
             preview,
-            origin: _,
-            snippet: _,
+            category: _,
         } = metadata;
         let mime = mime.essence_str().to_owned();
         let timestamp = timestamp.unix_timestamp();
@@ -78,8 +77,7 @@ impl From<EntryMetadata> for clipcat_base::ClipEntryMetadata {
             timestamp,
             mime,
             preview,
-            origin: clipcat_base::ClipOrigin::Normal,
-            snippet: None,
+            category: clipcat_base::ClipEntryCategory::Normal,
         }
     }
 }
