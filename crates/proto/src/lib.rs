@@ -102,9 +102,9 @@ impl From<clipcat_base::SnippetSourceKind> for SnippetSourceKind {
     fn from(kind: clipcat_base::SnippetSourceKind) -> Self {
         match kind {
             clipcat_base::SnippetSourceKind::Unknown => Self::Unknown,
-            clipcat_base::SnippetSourceKind::InlineConfig => Self::InlineConfig,
-            clipcat_base::SnippetSourceKind::ConfigFile => Self::ConfigFile,
-            clipcat_base::SnippetSourceKind::ConfigDirectory => Self::ConfigDirectory,
+            clipcat_base::SnippetSourceKind::Inline => Self::Inline,
+            clipcat_base::SnippetSourceKind::File => Self::File,
+            clipcat_base::SnippetSourceKind::Directory => Self::Directory,
             clipcat_base::SnippetSourceKind::ManagedFile => Self::ManagedFile,
         }
     }
@@ -114,9 +114,9 @@ impl From<SnippetSourceKind> for clipcat_base::SnippetSourceKind {
     fn from(kind: SnippetSourceKind) -> Self {
         match kind {
             SnippetSourceKind::Unknown => Self::Unknown,
-            SnippetSourceKind::InlineConfig => Self::InlineConfig,
-            SnippetSourceKind::ConfigFile => Self::ConfigFile,
-            SnippetSourceKind::ConfigDirectory => Self::ConfigDirectory,
+            SnippetSourceKind::Inline => Self::Inline,
+            SnippetSourceKind::File => Self::File,
+            SnippetSourceKind::Directory => Self::Directory,
             SnippetSourceKind::ManagedFile => Self::ManagedFile,
         }
     }
