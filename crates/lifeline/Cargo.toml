@@ -11,9 +11,16 @@ categories.workspace   = true
 keywords.workspace     = true
 
 [dependencies]
-tokio      = { workspace = true, features = ["macros", "rt", "signal", "sync"] }
+tracing = { workspace = true }
+
+tokio = { workspace = true, features = [
+  "macros",
+  "rt",
+  "signal",
+  "sync",
+  "time",
+] }
 tokio-util = { workspace = true }
-tracing    = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = [

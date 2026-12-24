@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{net::SocketAddr, path::PathBuf};
 
 use snafu::{Backtrace, Snafu};
 
@@ -7,8 +7,21 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub))]
 pub enum Error {
-    #[snafu(display("Error occurs while starting tonic server, error: {source}"))]
-    StartTonicServer { source: tonic::transport::Error, backtrace: Backtrace },
+    #[snafu(display(
+        "Error occurs while starting tonic server on `{listen_address}`, error: {source}"
+    ))]
+    StartTonicServer {
+        listen_address: SocketAddr,
+        source: tonic::transport::Error,
+        backtrace: Backtrace,
+    },
+
+    #[snafu(display("Error occurs while starting tonic server on `{}`, error: {source}", socket_path.display()))]
+    StartTonicLocalServer {
+        socket_path: PathBuf,
+        source: tonic::transport::Error,
+        backtrace: Backtrace,
+    },
 
     #[snafu(display("Error occurs while creating Unix domain socket listener on `{}`, error: {source}", socket_path.display()))]
     CreateUnixListener { socket_path: PathBuf, source: std::io::Error, backtrace: Backtrace },

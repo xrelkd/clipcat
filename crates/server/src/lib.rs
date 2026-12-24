@@ -21,11 +21,16 @@ mod watcher;
 ))]
 mod dbus;
 
-use std::{net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::Arc,
+};
 
 use clipcat_proto::{ClipsServer, SystemServer, WatcherServer};
 use futures::FutureExt;
-use lifeline::{ExitStatus, Handle, LifecycleManager};
+use lifeline::{ExitStatus, Handle, LifecycleManager, ServiceSpec, ShutdownPhase, ShutdownSpec};
 use snafu::ResultExt;
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
@@ -43,140 +48,147 @@ use self::{
     persistence::Persistence,
     watcher::{ClipboardWatcher, ClipboardWatcherWorker},
 };
-use crate::snippets::SnippetWatcherEventReceiver;
 
-/// # Errors
-///
-/// This function will return an error if the server fails to start.
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    reason = "Main event loop contains many branches; refactoring would reduce readability"
-)]
-pub async fn serve_with_shutdown(
-    Config {
-        grpc_listen_address,
-        grpc_local_socket,
-        grpc_access_token,
-        primary_threshold,
-        max_incremental_change_chars,
-        max_history,
-        clear_history_on_start,
-        history_file_path,
-        history_flush_interval,
-        synchronize_selection_with_clipboard,
-        watcher: watcher_opts,
-        desktop_notification: desktop_notification_config,
-        dbus,
-        metrics: metrics_config,
-        snippets,
-    }: Config,
-) -> Result<()> {
+struct RuntimeComponents {
+    coordinator: Coordinator,
+    clipboard_watcher_worker: ClipboardWatcherWorker,
+    notification: notification::Notification,
+    notification_worker: notification::NotificationWorker,
+}
+
+async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
     let clip_filter =
-        Arc::new(watcher_opts.generate_clip_filter().context(error::GenerateClipFilterSnafu)?);
+        Arc::new(config.watcher.generate_clip_filter().context(error::GenerateClipFilterSnafu)?);
 
     let (notification, notification_worker) = notification::Notification::new_desktop(
-        desktop_notification_config.timeout,
-        desktop_notification_config.long_plaintext_length,
+        config.desktop_notification.timeout,
+        config.desktop_notification.long_plaintext_length,
     );
 
     let platform_clipboard = platform_clipboard::new_shared(
-        watcher_opts.clipboard_kinds(),
+        config.watcher.clipboard_kinds(),
         &clip_filter,
         &[Arc::new(notification.clone())],
     )
     .context(error::CreatePlatformClipboardSnafu)?;
 
-    let (coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker) = {
-        let ((snippets_watcher, snippet_event_receiver), snippets) =
-            snippets::load_and_create_watcher(&snippets).await?;
+    let snippet_manager = snippets::SnippetManager::start(&config.snippets).await?;
+    let initial_clips = snippet_manager.initial_clips().await;
 
-        let snippet_count = snippets.len();
-        if snippet_count > 0 {
-            tracing::info!("{snippet_count} snippet(s) loaded");
+    let snippet_count = initial_clips.len();
+    if snippet_count > 0 {
+        tracing::info!("{snippet_count} snippet(s) loaded");
+    }
+
+    tracing::info!("History file path: `{path}`", path = config.history_file_path.display());
+    let history_persistence = Persistence::new(&config.history_file_path)
+        .await
+        .context(error::CreateHistoryRepositorySnafu)?;
+
+    let history_clips = if config.clear_history_on_start {
+        tracing::info!("Clearing history at `{path}`", path = history_persistence.path().display());
+        if let Err(err) = history_persistence.clear().await {
+            tracing::error!("Failed to clear clipboard history, error: {err}");
         }
-
-        tracing::info!("History file path: `{path}`", path = history_file_path.display());
-        let history_persistence = Persistence::new(&history_file_path)
+        Vec::new()
+    } else {
+        tracing::info!("Load history from `{path}`", path = history_persistence.path().display());
+        history_persistence
+            .load()
             .await
-            .context(error::CreateHistoryRepositorySnafu)?;
-
-        let history_clips = if clear_history_on_start {
-            tracing::info!(
-                "Clearing history at `{path}`",
-                path = history_persistence.path().display()
-            );
-            if let Err(err) = history_persistence.clear().await {
-                tracing::error!("Failed to clear clipboard history, error: {err}");
-            }
-            Vec::new()
-        } else {
-            tracing::info!(
-                "Load history from `{path}`",
-                path = history_persistence.path().display()
-            );
-            history_persistence
-                .load()
-                .await
-                .map_err(|err| {
-                    tracing::error!(
-                        "Could not load history, data might be corrupted, please remove `{path}`, \
-                         error: {err}",
-                        path = history_file_path.display()
-                    );
-                })
-                .unwrap_or_default()
-        };
-
-        let clip_count = history_clips.len();
-        if clip_count > 0 {
-            tracing::info!("{clip_count} clip(s) loaded");
-        }
-
-        let (clipboard_watcher, clipboard_watcher_worker) = ClipboardWatcher::new(
-            platform_clipboard.clone(),
-            watcher_opts.clone(),
-            clip_filter,
-            notification.clone(),
-        );
-        let coordinator = {
-            tracing::info!("Initialize MemoryStore with capacity {max_history}");
-            let memory_store = MemoryStore::new(
-                platform_clipboard,
-                memory_store::Config {
-                    capacity: max_history,
-                    primary_threshold,
-                    max_incremental_change_chars,
-                },
-            );
-            let coordinator = Coordinator::new(
-                memory_store,
-                history_persistence,
-                clipboard_watcher,
-                notification.clone(),
-                history_flush_interval,
-            );
-
-            tracing::info!("Import {clip_count} clip(s) into MemoryStore");
-            coordinator.import(&history_clips).await;
-
-            tracing::info!("Import {snippet_count} snippet(s) into MemoryStore");
-            coordinator.insert_snippets(&snippets).await;
-
-            coordinator
-        };
-
-        (coordinator, snippets_watcher, snippet_event_receiver, clipboard_watcher_worker)
+            .map_err(|err| {
+                tracing::error!(
+                    "Could not load history, data might be corrupted, please remove `{path}`, \
+                     error: {err}",
+                    path = config.history_file_path.display()
+                );
+            })
+            .unwrap_or_default()
     };
 
-    let lifecycle_manager = LifecycleManager::<Error>::new();
-    let handle = lifecycle_manager.handle();
-    let shutdown_token = handle.shutdown_token();
+    let clip_count = history_clips.len();
+    if clip_count > 0 {
+        tracing::info!("{clip_count} clip(s) loaded");
+    }
 
-    if desktop_notification_config.enable {
-        let _ = lifecycle_manager.spawn(
-            "Desktop notification worker",
-            create_desktop_notification_worker_future(notification_worker, shutdown_token.clone()),
+    let (clipboard_watcher, clipboard_watcher_worker) = ClipboardWatcher::new(
+        platform_clipboard.clone(),
+        config.watcher.clone(),
+        clip_filter,
+        notification.clone(),
+    );
+
+    tracing::info!(
+        "Initialize MemoryStore with capacity {max_history}",
+        max_history = config.max_history
+    );
+    let memory_store = MemoryStore::new(
+        platform_clipboard,
+        memory_store::Config {
+            capacity: config.max_history,
+            primary_threshold: config.primary_threshold,
+            max_incremental_change_chars: config.max_incremental_change_chars,
+        },
+    );
+    let coordinator = Coordinator::new(
+        memory_store,
+        history_persistence,
+        clipboard_watcher,
+        notification.clone(),
+        snippet_manager,
+        coordinator::Config {
+            history_flush_interval: config.history_flush_interval,
+            synchronize_selection_with_clipboard: config.synchronize_selection_with_clipboard,
+        },
+    );
+
+    tracing::info!("Import {clip_count} clip(s) into MemoryStore");
+    coordinator.import(&history_clips).await;
+
+    tracing::info!("Import {snippet_count} snippet(s) into MemoryStore");
+    coordinator.insert_snippets(&initial_clips).await;
+
+    Ok(RuntimeComponents {
+        coordinator,
+        clipboard_watcher_worker,
+        notification,
+        notification_worker,
+    })
+}
+
+/// # Errors
+///
+/// This function will return an error if the server fails to start.
+///
+/// # Panics
+///
+/// Panics if an internal one-shot service factory is called more than once.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Service registration wiring is explicit; splitting further would fragment the \
+              startup flow"
+)]
+pub async fn serve_with_shutdown(config: Config) -> Result<()> {
+    let RuntimeComponents {
+        coordinator,
+        clipboard_watcher_worker,
+        notification,
+        notification_worker,
+    } = init_runtime_components(&config).await?;
+
+    let lifecycle_manager = LifecycleManager::<Error>::builder().staged_shutdown().build();
+    let handle = lifecycle_manager.handle();
+
+    if config.desktop_notification.enable {
+        let mut worker = Some(notification_worker);
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("Desktop notification worker")
+                .shutdown(ShutdownSpec::phase(ShutdownPhase::SINK)),
+            move |ctx| {
+                let worker =
+                    worker.take().expect("desktop notification worker factory called once");
+                create_desktop_notification_worker_future(worker, ctx.service_shutdown_token())
+            },
         );
     }
 
@@ -189,74 +201,105 @@ pub async fn serve_with_shutdown(
             target_os = "emscripten"
         ))
     ))]
-    if dbus.enable {
-        let _ = lifecycle_manager.spawn(
-            "D-Bus",
-            create_dbus_service_future(
-                coordinator.watcher(),
-                coordinator.clone(),
-                dbus.identifier,
-                shutdown_token.clone(),
-            ),
+    if config.dbus.enable {
+        let watcher = coordinator.watcher();
+        let coordinator_for_dbus = coordinator.clone();
+        let dbus_identifier = config.dbus.identifier.clone();
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("D-Bus").shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
+            move |ctx| {
+                create_dbus_service_future(
+                    watcher.clone(),
+                    coordinator_for_dbus.clone(),
+                    dbus_identifier.clone(),
+                    ctx.service_shutdown_token(),
+                )
+            },
         );
     }
 
     #[cfg(target_os = "macos")]
-    drop(dbus);
+    drop(config.dbus);
 
-    if let Some(grpc_listen_address) = grpc_listen_address {
-        let _ = lifecycle_manager.spawn(
-            "gRPC HTTP server",
-            create_grpc_http_server_future(
-                grpc_listen_address,
-                grpc_access_token.clone(),
-                coordinator.watcher(),
-                coordinator.clone(),
-                shutdown_token.clone(),
-            ),
+    if let Some(grpc_listen_address) = config.grpc_listen_address {
+        let grpc_access_token = config.grpc_access_token.clone();
+        let watcher = coordinator.watcher();
+        let coordinator_for_grpc = coordinator.clone();
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("gRPC HTTP server")
+                .shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
+            move |ctx| {
+                create_grpc_http_server_future(
+                    grpc_listen_address,
+                    grpc_access_token.clone(),
+                    watcher.clone(),
+                    coordinator_for_grpc.clone(),
+                    ctx.service_shutdown_token(),
+                )
+            },
         );
     }
 
-    if let Some(grpc_local_socket) = grpc_local_socket {
-        let _ = lifecycle_manager.spawn(
-            "gRPC local socket server",
-            create_grpc_local_socket_server_future(
-                grpc_local_socket,
-                grpc_access_token,
-                coordinator.watcher(),
-                coordinator.clone(),
-                shutdown_token.clone(),
-            ),
+    if let Some(grpc_local_socket) = config.grpc_local_socket.clone() {
+        let grpc_access_token = config.grpc_access_token.clone();
+        let watcher = coordinator.watcher();
+        let coordinator_for_grpc = coordinator.clone();
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("gRPC local socket server")
+                .shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
+            move |ctx| {
+                create_grpc_local_socket_server_future(
+                    grpc_local_socket.clone(),
+                    grpc_access_token.clone(),
+                    watcher.clone(),
+                    coordinator_for_grpc.clone(),
+                    ctx.service_shutdown_token(),
+                )
+            },
         );
     }
 
-    if metrics_config.enable {
+    if config.metrics.enable {
         let metrics = Metrics::new()?;
-
-        let _ = lifecycle_manager.spawn(
-            "Metrics server",
-            create_metrics_server_future(
-                metrics_config.listen_address,
-                metrics,
-                shutdown_token.clone(),
-            ),
+        let mut metrics = Some(metrics);
+        let listen_address = config.metrics.listen_address;
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("Metrics server").shutdown(ShutdownSpec::phase(ShutdownPhase::SINK)),
+            move |ctx| {
+                let metrics = metrics.take().expect("metrics server factory called once");
+                create_metrics_server_future(listen_address, metrics, ctx.service_shutdown_token())
+            },
         );
     }
 
-    let _ = lifecycle_manager.spawn(
-        "Clipboard Watcher worker",
-        create_clipboard_watcher_worker_future(clipboard_watcher_worker, shutdown_token),
-    );
+    {
+        let mut watcher_worker = Some(clipboard_watcher_worker);
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("Clipboard Watcher worker")
+                .shutdown(ShutdownSpec::phase(ShutdownPhase::WORKER)),
+            move |ctx| {
+                let worker =
+                    watcher_worker.take().expect("clipboard watcher worker factory called once");
+                create_clipboard_watcher_worker_future(worker, ctx.service_shutdown_token())
+            },
+        );
+    }
 
-    let _ = lifecycle_manager.spawn(
-        "Clipboard worker",
-        create_clipboard_worker_future(
-            coordinator,
-            synchronize_selection_with_clipboard,
-            snippet_event_receiver,
-            handle,
-        ),
-    );
+    {
+        let coordinator_for_worker = coordinator.clone();
+        let handle_for_worker = handle.clone();
+        let _ = lifecycle_manager.handle().spawn_spec(
+            ServiceSpec::new("Clipboard worker")
+                .shutdown(ShutdownSpec::phase(ShutdownPhase::WORKER)),
+            move |ctx| {
+                create_clipboard_worker_future(
+                    coordinator_for_worker.clone(),
+                    handle_for_worker.clone(),
+                    ctx.service_shutdown_token(),
+                )
+            },
+        );
+    }
 
     notification.on_started();
 
@@ -268,8 +311,57 @@ pub async fn serve_with_shutdown(
             lifeline::Error::JoinTask { name, source } => Error::JoinTask { name, source },
         })
     } else {
-        drop(snippets_watcher);
         Ok(())
+    }
+}
+
+fn build_grpc_router(
+    grpc_access_token: Option<String>,
+    clipboard_watcher: ClipboardWatcher,
+    coordinator: Coordinator,
+    shutdown_token: CancellationToken,
+) -> tonic::transport::server::Router {
+    let interceptor = grpc::Interceptor::new(grpc_access_token);
+    tonic::transport::Server::builder()
+        .add_service(SystemServer::with_interceptor(
+            grpc::SystemService::new(),
+            interceptor.clone(),
+        ))
+        .add_service(WatcherServer::with_interceptor(
+            grpc::WatcherService::new(clipboard_watcher),
+            interceptor.clone(),
+        ))
+        .add_service(ClipsServer::with_interceptor(
+            grpc::ClipsService::new(coordinator, shutdown_token),
+            interceptor,
+        ))
+}
+
+async fn bind_unix_listener(path: &Path) -> Result<UnixListener> {
+    let bind_err = match UnixListener::bind(path) {
+        Ok(listener) => return Ok(listener),
+        Err(err) => err,
+    };
+    let context = || error::CreateUnixListenerSnafu { socket_path: path.to_path_buf() };
+
+    if bind_err.kind() != std::io::ErrorKind::AddrInUse {
+        return Err(bind_err).context(context());
+    }
+
+    // After an unclean shutdown the socket file may remain without a live
+    // listener.
+    match tokio::net::UnixStream::connect(path).await {
+        Err(connect_err)
+            if matches!(
+                connect_err.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            ) =>
+        {
+            tracing::warn!("Remove stale Unix domain socket `{}`", path.display());
+            tokio::fs::remove_file(path).await.context(context())?;
+            UnixListener::bind(path).context(context())
+        }
+        _ => Err(bind_err).context(context()),
     }
 }
 
@@ -290,36 +382,22 @@ fn create_grpc_local_socket_server_future(
             return ExitStatus::FatalError(err);
         }
 
-        let uds_stream = match UnixListener::bind(&local_socket)
-            .context(error::CreateUnixListenerSnafu { socket_path: local_socket.clone() })
-        {
+        let uds_stream = match bind_unix_listener(&local_socket).await {
             Ok(uds) => UnixListenerStream::new(uds),
             Err(err) => return ExitStatus::FatalError(err),
         };
 
-        let interceptor = grpc::Interceptor::new(grpc_access_token);
         let shutdown_signal = {
             let shutdown_token = shutdown_token.clone();
             async move {
                 shutdown_token.cancelled().await;
             }
         };
-        let result = tonic::transport::Server::builder()
-            .add_service(SystemServer::with_interceptor(
-                grpc::SystemService::new(),
-                interceptor.clone(),
-            ))
-            .add_service(WatcherServer::with_interceptor(
-                grpc::WatcherService::new(clipboard_watcher),
-                interceptor.clone(),
-            ))
-            .add_service(ClipsServer::with_interceptor(
-                grpc::ClipsService::new(coordinator, shutdown_token),
-                interceptor,
-            ))
-            .serve_with_incoming_shutdown(uds_stream, shutdown_signal)
-            .await
-            .context(error::StartTonicServerSnafu);
+        let result =
+            build_grpc_router(grpc_access_token, clipboard_watcher, coordinator, shutdown_token)
+                .serve_with_incoming_shutdown(uds_stream, shutdown_signal)
+                .await
+                .context(error::StartTonicLocalServerSnafu { socket_path: local_socket.clone() });
 
         match result {
             Ok(()) => {
@@ -403,29 +481,17 @@ fn create_grpc_http_server_future(
     async move {
         tracing::info!("Listen Clipcat gRPC endpoint on {listen_address}");
 
-        let interceptor = grpc::Interceptor::new(grpc_access_token);
         let shutdown_signal = {
             let shutdown_token = shutdown_token.clone();
             async move {
                 shutdown_token.cancelled().await;
             }
         };
-        let result = tonic::transport::Server::builder()
-            .add_service(SystemServer::with_interceptor(
-                grpc::SystemService::new(),
-                interceptor.clone(),
-            ))
-            .add_service(WatcherServer::with_interceptor(
-                grpc::WatcherService::new(clipboard_watcher),
-                interceptor.clone(),
-            ))
-            .add_service(ClipsServer::with_interceptor(
-                grpc::ClipsService::new(coordinator, shutdown_token),
-                interceptor,
-            ))
-            .serve_with_shutdown(listen_address, shutdown_signal)
-            .await
-            .context(error::StartTonicServerSnafu);
+        let result =
+            build_grpc_router(grpc_access_token, clipboard_watcher, coordinator, shutdown_token)
+                .serve_with_shutdown(listen_address, shutdown_signal)
+                .await
+                .context(error::StartTonicServerSnafu { listen_address });
 
         match result {
             Ok(()) => {
@@ -440,15 +506,11 @@ fn create_grpc_http_server_future(
 
 fn create_clipboard_worker_future(
     coordinator: Coordinator,
-    synchronize_selection_with_clipboard: bool,
-    snippet_event_receiver: SnippetWatcherEventReceiver,
-    handle: Handle<Error>,
+    handle: Handle<Error, true>,
+    shutdown_token: CancellationToken,
 ) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     async move {
-        match coordinator
-            .run(synchronize_selection_with_clipboard, snippet_event_receiver, handle)
-            .await
-        {
+        match coordinator.run(handle, shutdown_token).await {
             Ok(()) => {
                 tracing::info!("Clipboard worker is shut down gracefully");
                 ExitStatus::Success
@@ -521,4 +583,29 @@ async fn serve_dbus(
     shutdown_token.cancelled().await;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind_unix_listener;
+
+    #[tokio::test]
+    async fn bind_unix_listener_removes_stale_socket() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("grpc.sock");
+        drop(tokio::net::UnixListener::bind(&path).expect("bind initial socket"));
+
+        let _listener = bind_unix_listener(&path).await.expect("rebind stale socket");
+        assert!(path.exists());
+    }
+
+    #[tokio::test]
+    async fn bind_unix_listener_keeps_live_socket() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("grpc.sock");
+        let _listener = tokio::net::UnixListener::bind(&path).expect("bind initial socket");
+
+        assert!(bind_unix_listener(&path).await.is_err());
+        assert!(path.exists());
+    }
 }

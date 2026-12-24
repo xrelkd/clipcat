@@ -1,15 +1,83 @@
 mod event_handler;
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use clipcat_base::ClipEntry;
 use notify::{RecursiveMode, Watcher};
 use snafu::ResultExt;
 use time::OffsetDateTime;
+use tokio::sync::broadcast;
 
 use self::event_handler::EventHandler;
 pub use self::event_handler::{SnippetWatcherEvent, SnippetWatcherEventReceiver};
 use crate::{config, error, error::Error};
+
+#[derive(Clone)]
+pub struct SnippetManager {
+    inner: Arc<SnippetManagerInner>,
+}
+
+struct SnippetManagerInner {
+    configs: Vec<config::SnippetConfig>,
+    event_sender: broadcast::Sender<SnippetWatcherEvent>,
+    _watcher: notify::RecommendedWatcher,
+}
+
+impl SnippetManager {
+    /// Starts snippet file watching.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file watcher cannot be created.
+    pub async fn start(configs: &[config::SnippetConfig]) -> Result<Self, Error> {
+        let mut file_path_to_id = HashMap::new();
+        let mut file_paths = Vec::new();
+
+        for config in configs {
+            for (clip, file_path) in load(config).await {
+                if let Some(file_path) = file_path {
+                    file_paths.push(file_path.clone());
+                    let _ = file_path_to_id.insert(file_path, clip.id());
+                }
+            }
+        }
+
+        let (event_handler, event_sender) = EventHandler::new(file_path_to_id);
+        let mut watcher =
+            notify::recommended_watcher(event_handler).context(error::CreateFileWatcherSnafu)?;
+
+        for file_path in file_paths {
+            if let Err(err) = watcher.watch(&file_path, RecursiveMode::Recursive) {
+                tracing::warn!("Could not watch file {}, error: {err}", file_path.display());
+            }
+        }
+
+        Ok(Self {
+            inner: Arc::new(SnippetManagerInner {
+                configs: configs.to_vec(),
+                event_sender,
+                _watcher: watcher,
+            }),
+        })
+    }
+
+    /// Loads clips from configured snippet sources.
+    pub async fn initial_clips(&self) -> Vec<ClipEntry> {
+        let mut clips = Vec::new();
+        for config in &self.inner.configs {
+            for (clip, _file_path) in load(config).await {
+                clips.push(clip);
+            }
+        }
+        clips
+    }
+
+    /// Subscribes to snippet change events.
+    #[must_use]
+    pub fn subscribe(&self) -> SnippetWatcherEventReceiver {
+        EventHandler::subscribe(&self.inner.event_sender)
+    }
+}
 
 #[expect(
     clippy::cognitive_complexity,
@@ -38,10 +106,12 @@ async fn load(config: &config::SnippetConfig) -> HashMap<ClipEntry, Option<PathB
         config::SnippetConfig::Directory { name, path } => {
             tracing::trace!("Load snippet `{name}` from directory `{}`", path.display());
             let contents = futures::future::join_all(
-                clipcat_base::utils::fs::read_dir_recursively_async(&path)
-                    .await
-                    .into_iter()
-                    .map(async |file| (tokio::fs::read(&file).await.ok(), file)),
+                clipcat_base::utils::fs::read_dir_recursively_async(&path).await.into_iter().map(
+                    async |file| {
+                        let content = tokio::fs::read(&file).await.ok();
+                        (content, file)
+                    },
+                ),
             )
             .await
             .into_iter()
@@ -79,31 +149,4 @@ async fn load(config: &config::SnippetConfig) -> HashMap<ClipEntry, Option<PathB
             .map(|clip| (clip, path))
         })
         .collect()
-}
-
-pub async fn load_and_create_watcher(
-    snippets: &[config::SnippetConfig],
-) -> Result<((notify::RecommendedWatcher, SnippetWatcherEventReceiver), Vec<ClipEntry>), Error> {
-    let mut file_path_to_id = HashMap::new();
-    let mut file_paths = Vec::new();
-    let mut new_clips = Vec::new();
-    for snippet in snippets {
-        for (clip, file_path) in load(snippet).await {
-            if let Some(file_path) = file_path {
-                file_paths.push(file_path.clone());
-                let _ = file_path_to_id.insert(file_path, clip.id());
-            }
-            new_clips.push(clip);
-        }
-    }
-
-    let (event_handler, event_receiver) = EventHandler::new(file_path_to_id);
-    let mut watcher =
-        notify::recommended_watcher(event_handler).context(error::CreateFileWatcherSnafu)?;
-    for file_path in file_paths {
-        if let Err(err) = watcher.watch(&file_path, RecursiveMode::Recursive) {
-            tracing::warn!("Could not watch file {}, error: {err}", file_path.display());
-        }
-    }
-    Ok(((watcher, event_receiver), new_clips))
 }

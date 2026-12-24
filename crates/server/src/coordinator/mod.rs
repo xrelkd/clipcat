@@ -1,22 +1,25 @@
+mod config;
+
 use std::{
     path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use lifeline::Handle;
 use tokio::{sync::broadcast, task::JoinSet};
+use tokio_util::sync::CancellationToken;
 
+pub use self::config::Config;
 use crate::{
     error::Error,
     memory_store::{ClipStoreEvent, Error as MemoryStoreError, MemoryStore},
     notification::Notification,
     persistence::Persistence,
-    snippets::{SnippetWatcherEvent, SnippetWatcherEventReceiver},
+    snippets::{SnippetManager, SnippetWatcherEvent},
     watcher::ClipboardWatcher,
 };
 
@@ -25,9 +28,10 @@ pub struct Coordinator {
     store: MemoryStore,
     history: Persistence,
     dirty: Arc<AtomicBool>,
-    history_flush_interval: Duration,
     watcher: ClipboardWatcher,
     notification: Notification,
+    snippet_manager: SnippetManager,
+    config: Config,
 }
 
 enum Event {
@@ -44,15 +48,17 @@ impl Coordinator {
         history: Persistence,
         watcher: ClipboardWatcher,
         notification: Notification,
-        history_flush_interval: Duration,
+        snippet_manager: SnippetManager,
+        config: Config,
     ) -> Self {
         Self {
             store,
             history,
             dirty: Arc::new(AtomicBool::new(false)),
-            history_flush_interval,
             watcher,
             notification,
+            snippet_manager,
+            config,
         }
     }
 
@@ -231,14 +237,19 @@ impl Coordinator {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Event loop keeps control flow explicit; splitting would fragment shutdown/flush \
+                  logic"
+    )]
     pub async fn run(
         &self,
-        synchronize_selection_with_clipboard: bool,
-        mut snippet_event_receiver: SnippetWatcherEventReceiver,
-        handle: Handle<Error>,
+        handle: Handle<Error, true>,
+        shutdown_token: CancellationToken,
     ) -> crate::Result<()> {
         let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
         let mut tasks = JoinSet::new();
+        let mut snippet_event_receiver = self.snippet_manager.subscribe();
         drop(tasks.spawn({
             let send = send.clone();
             async move {
@@ -278,8 +289,8 @@ impl Coordinator {
         }));
 
         drop(tasks.spawn({
-            let shutdown_token = handle.shutdown_token();
-            let flush_interval = self.history_flush_interval;
+            let shutdown_token = shutdown_token.clone();
+            let flush_interval = self.config.history_flush_interval;
             async move {
                 let mut timer = tokio::time::interval(flush_interval);
                 loop {
@@ -321,7 +332,7 @@ impl Coordinator {
 
                     match self.insert(clip.clone()).await {
                         Ok(id) => {
-                            if synchronize_selection_with_clipboard {
+                            if self.config.synchronize_selection_with_clipboard {
                                 self.sync_clip_across_clipboards(id, clip.kind()).await;
                             }
                         }
