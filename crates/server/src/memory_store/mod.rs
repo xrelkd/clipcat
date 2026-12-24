@@ -4,13 +4,13 @@ mod state;
 
 use std::sync::Arc;
 
-use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipSnippetMeta, ClipboardKind};
+use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use snafu::ResultExt;
 use tokio::sync::{Mutex, broadcast};
 
 use self::state::ClipStoreState;
 pub use self::{config::Config, error::Error};
-use crate::platform_clipboard::PlatformClipboard;
+use crate::{platform_clipboard::PlatformClipboard, snippets::LoadedSnippet};
 
 #[derive(Clone, Debug)]
 pub enum ClipStoreEvent {
@@ -40,11 +40,11 @@ impl MemoryStore {
 
     pub async fn import(&self, clips: &[ClipEntry]) { self.state.lock().await.import(clips); }
 
-    pub async fn insert_snippet(&self, entry: ClipEntry, meta: ClipSnippetMeta) -> u64 {
-        self.state.lock().await.insert_snippet(entry, meta)
+    pub async fn insert_snippet(&self, snippet: LoadedSnippet) -> u64 {
+        self.state.lock().await.insert_snippet(snippet)
     }
 
-    pub async fn insert_snippets(&self, snippets: &[(ClipEntry, ClipSnippetMeta)]) {
+    pub async fn insert_snippets(&self, snippets: &[LoadedSnippet]) {
         self.state.lock().await.insert_snippets(snippets);
     }
 

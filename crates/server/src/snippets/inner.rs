@@ -12,8 +12,11 @@ use tokio::{
     sync::{RwLock, broadcast},
 };
 
-use super::event_handler::EventHandler;
-use crate::{config, error, error::Error};
+use crate::{
+    config, error,
+    error::Error,
+    snippets::{LoadedSnippet, event_handler::EventHandler},
+};
 
 pub(super) struct SnippetManagerInner {
     configs: Vec<config::SnippetConfig>,
@@ -43,16 +46,16 @@ impl SnippetManagerInner {
         }
         watch_paths.push(managed_dir.clone());
 
-        let mut all_loaded: Vec<(ClipEntry, ClipSnippetMeta)> = Vec::new();
+        let mut all_loaded: Vec<LoadedSnippet> = Vec::new();
         for config in configs {
             all_loaded.extend(Self::load_config_snippets(config).await);
         }
         all_loaded.extend(
             Self::load_directory_snippets(&managed_dir, SnippetSourceKind::ManagedFile, true).await,
         );
-        for (clip, record) in &all_loaded {
-            if let Some(path) = &record.path {
-                let _ = file_path_to_id.insert(path.clone(), clip.id());
+        for item in &all_loaded {
+            if let Some(path) = &item.meta.path {
+                let _ = file_path_to_id.insert(path.clone(), item.entry.id());
             }
         }
 
@@ -66,8 +69,8 @@ impl SnippetManagerInner {
         }
 
         let mut records_map = HashMap::new();
-        for (clip, record) in all_loaded {
-            drop(records_map.insert(clip.id(), record));
+        for item in all_loaded {
+            drop(records_map.insert(item.entry.id(), item.meta));
         }
 
         Ok(Self {
@@ -79,7 +82,7 @@ impl SnippetManagerInner {
         })
     }
 
-    pub(super) async fn initial_clips(&self) -> Vec<(ClipEntry, ClipSnippetMeta)> {
+    pub(super) async fn initial_clips(&self) -> Vec<LoadedSnippet> {
         let mut clips = Vec::new();
         for config in &self.configs {
             for item in Self::load_config_snippets(config).await {
@@ -100,7 +103,7 @@ impl SnippetManagerInner {
         name: Option<String>,
         content: &[u8],
         mime: &mime::Mime,
-    ) -> Result<(ClipEntry, ClipSnippetMeta), Error> {
+    ) -> Result<LoadedSnippet, Error> {
         if content.is_empty() {
             return Err(Error::EmptySnippetContent);
         }
@@ -132,7 +135,7 @@ impl SnippetManagerInner {
             source_kind: SnippetSourceKind::ManagedFile,
         };
         drop(self.records.write().await.insert(clip.id(), record.clone()));
-        Ok((clip, record))
+        Ok(LoadedSnippet { entry: clip, meta: record })
     }
 
     pub(super) async fn remove_snippet(&self, id: u64) -> Result<bool, Error> {
@@ -262,9 +265,7 @@ impl SnippetManagerInner {
         dir.join(format!("{stem}-{now:x}"))
     }
 
-    async fn load_config_snippets(
-        config: &config::SnippetConfig,
-    ) -> Vec<(ClipEntry, ClipSnippetMeta)> {
+    async fn load_config_snippets(config: &config::SnippetConfig) -> Vec<LoadedSnippet> {
         match config {
             config::SnippetConfig::Inline { name, content } => {
                 let data = content.as_bytes().to_vec();
@@ -281,26 +282,26 @@ impl SnippetManagerInner {
                 .map_or_else(
                     |_| Vec::new(),
                     |clip| {
-                        vec![(
-                            clip,
-                            ClipSnippetMeta {
+                        vec![LoadedSnippet {
+                            entry: clip,
+                            meta: ClipSnippetMeta {
                                 name: name.clone(),
                                 path: None,
                                 writable: false,
-                                source_kind: SnippetSourceKind::InlineConfig,
+                                source_kind: SnippetSourceKind::Inline,
                             },
-                        )]
+                        }]
                     },
                 )
             }
             config::SnippetConfig::File { name, path } => {
-                Self::load_file_snippet(path, name, SnippetSourceKind::ConfigFile)
+                Self::load_file_snippet(path, name, SnippetSourceKind::File)
                     .await
                     .into_iter()
                     .collect()
             }
             config::SnippetConfig::Directory { name: _, path } => {
-                Self::load_directory_snippets(path, SnippetSourceKind::ConfigDirectory, false).await
+                Self::load_directory_snippets(path, SnippetSourceKind::Directory, false).await
             }
         }
     }
@@ -309,7 +310,7 @@ impl SnippetManagerInner {
         path: &Path,
         name: &str,
         source_kind: SnippetSourceKind,
-    ) -> Option<(ClipEntry, ClipSnippetMeta)> {
+    ) -> Option<LoadedSnippet> {
         let data = match tokio::fs::read(path).await {
             Ok(d) => d,
             Err(err) => {
@@ -333,22 +334,22 @@ impl SnippetManagerInner {
         )
         .ok()?;
         let writable = Self::is_path_writable(path);
-        Some((
-            clip,
-            ClipSnippetMeta {
+        Some(LoadedSnippet {
+            entry: clip,
+            meta: ClipSnippetMeta {
                 name: name.to_owned(),
                 path: Some(path.to_path_buf()),
                 writable,
                 source_kind,
             },
-        ))
+        })
     }
 
     async fn load_directory_snippets(
         dir: &Path,
         source_kind: SnippetSourceKind,
         writable: bool,
-    ) -> Vec<(ClipEntry, ClipSnippetMeta)> {
+    ) -> Vec<LoadedSnippet> {
         let mut out = Vec::new();
         let files = clipcat_base::utils::fs::read_dir_recursively_async(dir).await;
         for file in files {
@@ -369,10 +370,15 @@ impl SnippetManagerInner {
             };
             let name = file.file_name().and_then(|s| s.to_str()).unwrap_or("snippet").to_owned();
             let file_writable = writable && Self::is_path_writable(&file);
-            out.push((
-                clip,
-                ClipSnippetMeta { name, path: Some(file), writable: file_writable, source_kind },
-            ));
+            out.push(LoadedSnippet {
+                entry: clip,
+                meta: ClipSnippetMeta {
+                    name,
+                    path: Some(file),
+                    writable: file_writable,
+                    source_kind,
+                },
+            });
         }
         out
     }

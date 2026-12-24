@@ -3,7 +3,7 @@ mod inner;
 
 use std::{path::PathBuf, sync::Arc};
 
-use clipcat_base::ClipEntry;
+use clipcat_base::{ClipEntry, ClipSnippetMeta};
 
 pub use self::event_handler::{SnippetWatcherEvent, SnippetWatcherEventReceiver};
 use self::inner::SnippetManagerInner;
@@ -29,9 +29,7 @@ impl SnippetManager {
     }
 
     /// Loads clips from configured and managed snippet sources.
-    pub async fn initial_clips(&self) -> Vec<(ClipEntry, clipcat_base::ClipSnippetMeta)> {
-        self.inner.initial_clips().await
-    }
+    pub async fn initial_clips(&self) -> Vec<LoadedSnippet> { self.inner.initial_clips().await }
 
     /// Adds a runtime snippet by writing it to the managed directory.
     ///
@@ -41,7 +39,7 @@ impl SnippetManager {
         name: Option<String>,
         content: &[u8],
         mime: &mime::Mime,
-    ) -> Result<(ClipEntry, clipcat_base::ClipSnippetMeta), Error> {
+    ) -> Result<LoadedSnippet, Error> {
         self.inner.add_managed_snippet(name, content, mime).await
     }
 
@@ -56,4 +54,10 @@ impl SnippetManager {
     /// Subscribes to snippet change events.
     #[must_use]
     pub fn subscribe(&self) -> SnippetWatcherEventReceiver { self.inner.subscribe() }
+}
+
+#[derive(Clone, Debug)]
+pub struct LoadedSnippet {
+    pub entry: ClipEntry,
+    pub meta: ClipSnippetMeta,
 }

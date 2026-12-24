@@ -13,6 +13,7 @@ use tokio::sync::broadcast;
 use crate::{
     memory_store::{ClipStoreEvent, config},
     platform_clipboard::PlatformClipboard,
+    snippets::LoadedSnippet,
 };
 
 const CLIP_EVENT_CHANNEL_CAPACITY: usize = 64;
@@ -96,22 +97,22 @@ impl ClipStoreState {
         self.remove_oldest();
     }
 
-    pub(super) fn insert_snippets(&mut self, snippets: &[(ClipEntry, ClipSnippetMeta)]) {
-        for (clip, meta) in snippets {
-            let (id, timestamp) = (clip.id(), clip.timestamp());
+    pub(super) fn insert_snippets(&mut self, snippets: &[LoadedSnippet]) {
+        for snippet in snippets {
+            let (id, timestamp) = (snippet.entry.id(), snippet.entry.timestamp());
             let _ = self.timestamp_to_id.insert(timestamp, id);
-            drop(self.clips.insert(id, clip.clone()));
-            drop(self.snippet_meta.insert(id, meta.clone()));
+            drop(self.clips.insert(id, snippet.entry.clone()));
+            drop(self.snippet_meta.insert(id, snippet.meta.clone()));
         }
 
         self.remove_oldest();
     }
 
-    pub(super) fn insert_snippet(&mut self, entry: ClipEntry, meta: ClipSnippetMeta) -> u64 {
-        let (id, timestamp) = (entry.id(), entry.timestamp());
+    pub(super) fn insert_snippet(&mut self, snippet: LoadedSnippet) -> u64 {
+        let (id, timestamp) = (snippet.entry.id(), snippet.entry.timestamp());
         let _ = self.timestamp_to_id.insert(timestamp, id);
-        drop(self.clips.insert(id, entry));
-        drop(self.snippet_meta.insert(id, meta));
+        drop(self.clips.insert(id, snippet.entry));
+        drop(self.snippet_meta.insert(id, snippet.meta));
         self.remove_oldest();
         id
     }

@@ -2,8 +2,8 @@ use std::{sync::Arc, time::Duration};
 
 use clipcat_base::{ClipEntry, ClipboardKind};
 
-use super::Coordinator;
 use crate::{
+    coordinator::Coordinator,
     memory_store::MemoryStore,
     notification::Notification,
     persistence::Persistence,
@@ -77,9 +77,11 @@ async fn insert_snippets_are_not_persisted_to_history() {
         name: "snippet".to_owned(),
         path: None,
         writable: false,
-        source_kind: clipcat_base::SnippetSourceKind::InlineConfig,
+        source_kind: clipcat_base::SnippetSourceKind::Inline,
     };
-    coordinator.insert_snippets(&[(snippet.clone(), meta)]).await;
+    coordinator
+        .insert_snippets(&[crate::snippets::LoadedSnippet { entry: snippet.clone(), meta }])
+        .await;
     assert_eq!(coordinator.len().await, 1);
     assert!(coordinator.get(snippet.id()).await.is_some());
 

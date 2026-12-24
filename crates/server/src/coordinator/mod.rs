@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipSnippetMeta, ClipboardKind};
+use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use lifeline::Handle;
 use tokio::{sync::broadcast, task::JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -19,7 +19,7 @@ use crate::{
     memory_store::{ClipStoreEvent, Error as MemoryStoreError, MemoryStore},
     notification::Notification,
     persistence::Persistence,
-    snippets::{SnippetManager, SnippetWatcherEvent},
+    snippets::{LoadedSnippet, SnippetManager, SnippetWatcherEvent},
     watcher::ClipboardWatcher,
 };
 
@@ -36,7 +36,7 @@ pub struct Coordinator {
 
 enum Event {
     NewClip(ClipEntry),
-    NewSnippet((ClipEntry, ClipSnippetMeta)),
+    NewSnippet(LoadedSnippet),
     RemoveSnippet(u64),
     Flush,
     Shutdown,
@@ -104,13 +104,13 @@ impl Coordinator {
         mime: &mime::Mime,
     ) -> Result<u64, Error> {
         let name = name.filter(|n| !n.trim().is_empty());
-        let (entry, meta) = self.snippet_manager.add_managed_snippet(name, data, mime).await?;
-        let id = self.store.insert_snippet(entry, meta).await;
+        let snippet = self.snippet_manager.add_managed_snippet(name, data, mime).await?;
+        let id = self.store.insert_snippet(snippet).await;
         Ok(id)
     }
 
     #[inline]
-    pub async fn insert_snippets(&self, snippets: &[(ClipEntry, ClipSnippetMeta)]) {
+    pub async fn insert_snippets(&self, snippets: &[LoadedSnippet]) {
         self.store.insert_snippets(snippets).await;
     }
 
@@ -273,7 +273,9 @@ impl Coordinator {
             async move {
                 while let Some(event) = snippet_event_receiver.recv().await {
                     let event = match event {
-                        SnippetWatcherEvent::Add { clip, meta } => Event::NewSnippet((*clip, meta)),
+                        SnippetWatcherEvent::Add { clip, meta } => {
+                            Event::NewSnippet(LoadedSnippet { entry: *clip, meta })
+                        }
                         SnippetWatcherEvent::Remove(id) => Event::RemoveSnippet(id),
                     };
                     drop(send.send(event));

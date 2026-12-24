@@ -131,7 +131,7 @@ where
     let source_kind = if path.starts_with(managed_dir) {
         SnippetSourceKind::ManagedFile
     } else {
-        SnippetSourceKind::ConfigFile
+        SnippetSourceKind::File
     };
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("snippet").to_owned();
     let writable = std::fs::metadata(&path).is_ok_and(|m| !m.permissions().readonly());
