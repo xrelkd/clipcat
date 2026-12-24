@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -9,7 +9,7 @@ use std::{
 
 use tokio::{
     sync::{broadcast, mpsc},
-    task::JoinSet,
+    task::{JoinError, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -56,7 +56,6 @@ pub type ServiceFactory<E> = Box<dyn FnMut(ServiceContext) -> BoxFuture<E> + Sen
 pub enum RuntimeMessage<E> {
     Spawn { request: SpawnRequest<E> },
     ShutdownRequested { reason: ShutdownReason },
-    TaskCompleted { id: u64, status: ExitStatus<E> },
 }
 
 /// Builder for [`LifecycleManager`].
@@ -113,7 +112,7 @@ impl Builder<false> {
     ///
     /// let manager = LifecycleManager::<Infallible>::builder()
     ///     .staged_shutdown()
-    ///     .build();
+    ///     .build::<Infallible>();
     /// let handle = manager.handle();
     /// let _ = handle.spawn("worker", async { ExitStatus::Success });
     /// ```
@@ -157,9 +156,10 @@ impl<const STAGED: bool> Builder<STAGED> {
 
     /// Sets a global shutdown timeout. `None` waits forever.
     ///
-    /// When the deadline is exceeded, remaining task watchers are aborted and
-    /// the root token is cancelled. This is a safety net, not a substitute for
-    /// services responding to their shutdown token.
+    /// When the deadline is exceeded, remaining tasks are aborted and the root
+    /// token is cancelled. Aborted tasks are reported as [`Error::JoinTask`]
+    /// with [`TaskState::Cancelled`]. Individual services can set a tighter
+    /// deadline via [`crate::ShutdownSpec::with_timeout`].
     #[must_use]
     pub const fn shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = Some(timeout);
@@ -281,367 +281,500 @@ where
     /// Runs until shutdown is triggered and all managed tasks have exited.
     ///
     /// Without `shutdown_timeout`, a task that ignores cancellation will keep
-    /// `serve()` from returning forever.
+    /// `serve()` from returning forever unless its own
+    /// [`crate::ShutdownSpec::with_timeout`] is set.
     ///
     /// # Errors
     ///
-    /// Returns an error if signal installation fails or a task reports an
-    /// error (fatal tasks, or critical `ExitStatus::Error` when not restarted).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Lifecycle event loop coordinates spawn/shutdown/restart in one place for clarity"
-    )]
+    /// Returns an error if signal installation fails, a task panics or is
+    /// aborted (`Error::JoinTask`), or a task reports an error (fatal tasks, or
+    /// critical `ExitStatus::Error` when not restarted).
     pub async fn serve(self) -> Result<(), Error<E>> {
-        let shutdown_token = self.handle.shutdown_token.clone();
-        let tx = self.handle.tx.clone();
-        let events = self.handle.events.clone();
-        let clock = Arc::clone(&self.handle.clock);
-        let mut rx = self.rx;
-        #[cfg(unix)]
-        let signals = self.signals;
-        let health = Arc::clone(&self.health);
-        let shutdown_timeout = self.shutdown_timeout;
-        let staged_shutdown = STAGED;
-        let next_id = Arc::clone(&self.handle.next_id);
-        drop(self.handle);
+        let Self {
+            handle,
+            rx,
+            health,
+            #[cfg(unix)]
+            signals,
+            shutdown_timeout,
+        } = self;
+        let runtime = Runtime {
+            tx: handle.tx.clone(),
+            rx,
+            events: handle.events.clone(),
+            health: Arc::clone(&health),
+            clock: Arc::clone(&handle.clock),
+            shutdown_token: handle.shutdown_token.clone(),
+            next_id: Arc::clone(&handle.next_id),
+            #[cfg(unix)]
+            signals,
+            shutdown_timeout,
+            staged_shutdown: STAGED,
+            tasks: BTreeMap::new(),
+            watchers: JoinSet::new(),
+            join_ids: BTreeMap::new(),
+            abort_handles: BTreeMap::new(),
+            shutdown_cancelled: BTreeSet::new(),
+            shutdown_deadlines: BTreeMap::new(),
+            active_tasks: 0,
+            spawned_count: 0,
+            shutdown_reason: None,
+            task_error: None,
+            pending_shutdown_phases: None,
+            shutdown_deadline: None,
+        };
+        drop(handle);
+        runtime.run().await
+    }
+}
 
-        #[cfg(unix)]
-        spawn_signal_forwarders::<E>(&signals, &tx, &shutdown_token)?;
+struct Runtime<E> {
+    tx: mpsc::UnboundedSender<RuntimeMessage<E>>,
+    rx: mpsc::UnboundedReceiver<RuntimeMessage<E>>,
+    events: broadcast::Sender<LifecycleEvent>,
+    health: Arc<health::HealthRegistry>,
+    clock: ArcClock,
+    shutdown_token: CancellationToken,
+    next_id: Arc<AtomicU64>,
+    #[cfg(unix)]
+    signals: Vec<UnixSignal>,
+    shutdown_timeout: Option<Duration>,
+    staged_shutdown: bool,
 
-        let mut shutdown_reason: Option<ShutdownReason> = None;
-        let mut task_error: Option<Error<E>> = None;
-        let mut active_tasks: usize = 0;
-        let mut spawned_count: usize = 0;
-        let mut watchers = JoinSet::new();
-        let mut tasks: BTreeMap<u64, RunningTask<E>> = BTreeMap::new();
-        let mut pending_shutdown_phases: Option<Vec<ShutdownPhase>> = None;
-        let mut shutdown_deadline: Option<tokio::time::Instant> = None;
+    tasks: BTreeMap<u64, RunningTask<E>>,
+    watchers: JoinSet<(u64, ExitStatus<E>)>,
+    join_ids: BTreeMap<tokio::task::Id, u64>,
+    abort_handles: BTreeMap<u64, tokio::task::AbortHandle>,
+    shutdown_cancelled: BTreeSet<u64>,
+    shutdown_deadlines: BTreeMap<u64, tokio::time::Instant>,
+    active_tasks: usize,
+    spawned_count: usize,
+    shutdown_reason: Option<ShutdownReason>,
+    task_error: Option<Error<E>>,
+    pending_shutdown_phases: Option<Vec<ShutdownPhase>>,
+    shutdown_deadline: Option<tokio::time::Instant>,
+}
+
+impl<E> Runtime<E>
+where
+    E: Send + 'static,
+{
+    async fn run(mut self) -> Result<(), Error<E>> {
+        #[cfg(unix)]
+        spawn_signal_forwarders::<E>(&self.signals, &self.tx, &self.shutdown_token)?;
 
         loop {
-            if shutdown_reason.is_some() && active_tasks == 0 {
+            if self.shutdown_reason.is_some() && self.active_tasks == 0 {
                 break;
             }
-            if shutdown_reason.is_none() && spawned_count > 0 && active_tasks == 0 && rx.is_empty()
+            if self.shutdown_reason.is_none()
+                && self.spawned_count > 0
+                && self.active_tasks == 0
+                && self.rx.is_empty()
             {
                 break;
             }
 
-            let event = if let Some(deadline) = shutdown_deadline {
-                match tokio::time::timeout_at(deadline, rx.recv()).await {
-                    Ok(event) => event,
-                    Err(_elapsed) => {
-                        tracing::error!("Shutdown deadline exceeded, aborting remaining tasks");
-                        watchers.abort_all();
-                        shutdown_token.cancel();
-                        break;
-                    }
+            let next_deadline = self.next_deadline();
+            tokio::select! {
+                Some(msg) = self.rx.recv() => self.handle_message(msg),
+                Some(joined) = self.watchers.join_next(), if !self.watchers.is_empty() => {
+                    self.handle_join(joined);
                 }
-            } else {
-                rx.recv().await
-            };
-
-            let Some(event) = event else {
-                if active_tasks == 0 {
-                    break;
-                }
-                while let Some(_joined) = watchers.join_next().await {}
-                break;
-            };
-
-            match event {
-                RuntimeMessage::Spawn { request } => {
-                    if shutdown_reason.is_some() {
-                        tracing::debug!(
-                            "Ignoring task `{}` spawned during shutdown",
-                            request.spec.name
-                        );
-                        continue;
+                () = async {
+                    match next_deadline {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending().await,
                     }
-                    spawned_count += 1;
-                    SpawnTask {
-                        request,
-                        next_id: &next_id,
-                        tx: &tx,
-                        health: &health,
-                        events: &events,
-                        clock: &clock,
-                        shutdown_token: &shutdown_token,
-                        tasks: &mut tasks,
-                        watchers: &mut watchers,
-                        active_tasks: &mut active_tasks,
-                    }
-                    .spawn();
-                }
-                RuntimeMessage::ShutdownRequested { reason } => {
-                    if shutdown_reason.is_none() {
-                        let reason_str = reason.as_str();
-                        tracing::info!("Starting graceful shutdown: {reason_str}");
-                        drop(
-                            events.send(LifecycleEvent::ShutdownRequested {
-                                reason: reason_str.into(),
-                            }),
-                        );
-                        shutdown_reason = Some(reason);
-                        if let Some(timeout) = shutdown_timeout {
-                            shutdown_deadline = Some(tokio::time::Instant::now() + timeout);
-                        }
-                        if staged_shutdown {
-                            pending_shutdown_phases = Some(ordered_phases(&tasks));
-                            advance_shutdown_phases(
-                                &mut pending_shutdown_phases,
-                                &tasks,
-                                &shutdown_token,
-                            );
-                        } else {
-                            shutdown_token.cancel();
-                        }
-                    }
-                }
-                RuntimeMessage::TaskCompleted { id, status } => {
-                    active_tasks = active_tasks.saturating_sub(1);
-                    TaskCompletion {
-                        id,
-                        status,
-                        tasks: &mut tasks,
-                        task_error: &mut task_error,
-                        shutdown_reason: &mut shutdown_reason,
-                        shutdown_token: &shutdown_token,
-                        tx: &tx,
-                        health: &health,
-                        events: &events,
-                        clock: &clock,
-                        watchers: &mut watchers,
-                        active_tasks: &mut active_tasks,
-                        pending_shutdown_phases: &mut pending_shutdown_phases,
-                        shutdown_timeout,
-                        shutdown_deadline: &mut shutdown_deadline,
-                        staged_shutdown,
-                    }
-                    .apply();
-                    if shutdown_reason.is_some() {
-                        advance_shutdown_phases(
-                            &mut pending_shutdown_phases,
-                            &tasks,
-                            &shutdown_token,
-                        );
-                    }
-                }
+                } => self.handle_deadline(),
             }
         }
 
-        while watchers.join_next().await.is_some() {}
+        while self.watchers.join_next().await.is_some() {}
 
-        if let Some(err) = task_error {
-            return Err(err);
+        self.task_error.map_or_else(|| Ok(()), Err)
+    }
+
+    fn next_deadline(&self) -> Option<tokio::time::Instant> {
+        self.shutdown_deadline.into_iter().chain(self.shutdown_deadlines.values().copied()).min()
+    }
+
+    fn handle_deadline(&mut self) {
+        let now = tokio::time::Instant::now();
+        if self.shutdown_deadline.is_some_and(|deadline| deadline <= now) {
+            tracing::error!("Global shutdown deadline exceeded, aborting remaining tasks");
+            self.shutdown_deadline = None;
+            self.pending_shutdown_phases = None;
+            self.shutdown_deadlines.clear();
+            self.shutdown_token.cancel();
+            self.watchers.abort_all();
+            return;
         }
-        Ok(())
+
+        let expired: Vec<u64> = self
+            .shutdown_deadlines
+            .iter()
+            .filter(|(_, deadline)| **deadline <= now)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in expired {
+            let _unused = self.shutdown_deadlines.remove(&id);
+            if let Some(handle) = self.abort_handles.remove(&id) {
+                let name = self.tasks.get(&id).map_or("unknown", |t| t.spec.name.as_ref());
+                tracing::warn!("Task `{name}` exceeded its shutdown timeout, aborting");
+                handle.abort();
+            }
+        }
     }
-}
 
-struct SpawnTask<'a, E> {
-    request: SpawnRequest<E>,
-    next_id: &'a AtomicU64,
-    tx: &'a mpsc::UnboundedSender<RuntimeMessage<E>>,
-    health: &'a Arc<health::HealthRegistry>,
-    events: &'a broadcast::Sender<LifecycleEvent>,
-    clock: &'a ArcClock,
-    shutdown_token: &'a CancellationToken,
-    tasks: &'a mut BTreeMap<u64, RunningTask<E>>,
-    watchers: &'a mut JoinSet<()>,
-    active_tasks: &'a mut usize,
-}
+    fn handle_message(&mut self, msg: RuntimeMessage<E>) {
+        match msg {
+            RuntimeMessage::Spawn { mut request } => {
+                if self.shutdown_reason.is_some() {
+                    tracing::debug!(
+                        "Ignoring task `{}` spawned during shutdown",
+                        request.spec.name
+                    );
+                    return;
+                }
+                self.spawned_count += 1;
+                let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+                let service_token = self.shutdown_token.child_token();
+                let spec = request.spec;
+                let snapshot = TaskSnapshot {
+                    id,
+                    name: spec.name.clone(),
+                    kind: spec.kind,
+                    criticality: spec.criticality,
+                    restart_policy: spec.restart,
+                    shutdown_phase: spec.shutdown.phase,
+                    state: TaskState::Pending,
+                    restart_count: 0,
+                    last_error: None,
+                    updated_at: SystemTime::now(),
+                };
+                self.health.insert(snapshot);
+                drop(self.events.send(LifecycleEvent::Spawned { id, name: spec.name.clone() }));
 
-impl<E> SpawnTask<'_, E>
-where
-    E: Send + 'static,
-{
-    fn spawn(mut self) {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let service_token = self.shutdown_token.child_token();
-        let spec = self.request.spec.clone();
-        let snapshot = TaskSnapshot {
-            id,
-            name: spec.name.clone(),
-            kind: spec.kind,
-            criticality: spec.criticality,
-            restart_policy: spec.restart,
-            shutdown_phase: spec.shutdown.phase,
-            state: TaskState::Pending,
-            restart_count: 0,
-            last_error: None,
-            updated_at: SystemTime::now(),
-        };
-        self.health.insert(snapshot);
-        drop(self.events.send(LifecycleEvent::Spawned { id, name: spec.name.clone() }));
-
-        let ctx = ServiceContext::new(
-            self.shutdown_token.clone(),
-            service_token.clone(),
-            HealthReporter::new(id, Arc::clone(self.health)),
-            Arc::clone(self.clock),
-        );
-        let fut = (self.request.factory)(ctx);
-        let name = spec.name.to_string();
-        drop(self.tasks.insert(
-            id,
-            RunningTask {
-                spec,
-                global_token: self.shutdown_token.clone(),
-                service_token,
-                restart_count: 0,
-                factory: self.request.factory,
-            },
-        ));
-        *self.active_tasks += 1;
-        spawn_watcher(id, name, fut, self.tx.clone(), self.health, self.events, self.watchers);
+                let ctx = ServiceContext::new(
+                    self.shutdown_token.clone(),
+                    service_token.clone(),
+                    HealthReporter::new(id, Arc::clone(&self.health)),
+                    Arc::clone(&self.clock),
+                );
+                let fut = (request.factory)(ctx);
+                drop(self.tasks.insert(
+                    id,
+                    RunningTask {
+                        spec,
+                        global_token: self.shutdown_token.clone(),
+                        service_token,
+                        restart_count: 0,
+                        factory: request.factory,
+                    },
+                ));
+                self.register_task(id, fut);
+            }
+            RuntimeMessage::ShutdownRequested { reason } => self.begin_shutdown(reason),
+        }
     }
-}
 
-fn spawn_watcher<E>(
-    id: u64,
-    name: String,
-    fut: BoxFuture<E>,
-    tx: mpsc::UnboundedSender<RuntimeMessage<E>>,
-    health: &health::HealthRegistry,
-    events: &broadcast::Sender<LifecycleEvent>,
-    watchers: &mut JoinSet<()>,
-) where
-    E: Send + 'static,
-{
-    health.update(id, |task| {
-        task.state = TaskState::Running;
-        task.updated_at = SystemTime::now();
-    });
-    drop(events.send(LifecycleEvent::StateChanged {
-        id,
-        name: name.clone().into(),
-        state: TaskState::Running,
-    }));
-    drop(watchers.spawn(async move {
-        tracing::debug!("Task `{name}` started");
-        let status = fut.await;
-        drop(tx.send(RuntimeMessage::TaskCompleted { id, status }));
-    }));
-}
-
-struct TaskCompletion<'a, E> {
-    id: u64,
-    status: ExitStatus<E>,
-    tasks: &'a mut BTreeMap<u64, RunningTask<E>>,
-    task_error: &'a mut Option<Error<E>>,
-    shutdown_reason: &'a mut Option<ShutdownReason>,
-    shutdown_token: &'a CancellationToken,
-    tx: &'a mpsc::UnboundedSender<RuntimeMessage<E>>,
-    health: &'a Arc<health::HealthRegistry>,
-    events: &'a broadcast::Sender<LifecycleEvent>,
-    clock: &'a ArcClock,
-    watchers: &'a mut JoinSet<()>,
-    active_tasks: &'a mut usize,
-    pending_shutdown_phases: &'a mut Option<Vec<ShutdownPhase>>,
-    shutdown_timeout: Option<Duration>,
-    shutdown_deadline: &'a mut Option<tokio::time::Instant>,
-    staged_shutdown: bool,
-}
-
-impl<E> TaskCompletion<'_, E>
-where
-    E: Send + 'static,
-{
-    fn apply(self) {
-        let Some(task) = self.tasks.get_mut(&self.id) else {
+    fn register_task(&mut self, id: u64, fut: BoxFuture<E>) {
+        let Some(task) = self.tasks.get(&id) else {
             return;
         };
         let name = task.spec.name.to_string();
+        self.health.update(id, |t| {
+            t.state = TaskState::Running;
+            t.updated_at = SystemTime::now();
+        });
+        drop(self.events.send(LifecycleEvent::StateChanged {
+            id,
+            name: name.clone().into(),
+            state: TaskState::Running,
+        }));
 
-        match self.status {
+        let handle = self.watchers.spawn(async move { (id, fut.await) });
+        let join_id = handle.id();
+        let _unused = self.abort_handles.insert(id, handle);
+        let _unused = self.join_ids.insert(join_id, id);
+        self.active_tasks += 1;
+        tracing::debug!("Task `{name}` started");
+    }
+
+    fn handle_join(&mut self, joined: Result<(u64, ExitStatus<E>), JoinError>) {
+        match joined {
+            Ok((id, status)) => {
+                self.join_ids.retain(|_, task_id| *task_id != id);
+                let _unused = self.abort_handles.remove(&id);
+                self.active_tasks = self.active_tasks.saturating_sub(1);
+                self.apply_completion(id, status);
+            }
+            Err(err) => {
+                let Some(id) = self.join_ids.remove(&err.id()) else {
+                    tracing::error!("Joined an untracked lifecycle task");
+                    return;
+                };
+                let _unused = self.abort_handles.remove(&id);
+                self.active_tasks = self.active_tasks.saturating_sub(1);
+                self.apply_join_error(id, err);
+            }
+        }
+        if self.shutdown_reason.is_some() {
+            self.advance_shutdown_phases();
+        }
+    }
+
+    fn apply_completion(&mut self, id: u64, status: ExitStatus<E>) {
+        let Some(task) = self.tasks.get(&id) else {
+            return;
+        };
+        let name = task.spec.name.to_string();
+        let criticality = task.spec.criticality;
+        let cancelled = self.shutdown_reason.is_some() && task.service_token.is_cancelled();
+        let should_restart = should_restart(task, self.shutdown_reason.is_some());
+
+        match status {
             ExitStatus::Success => {
-                tracing::debug!("Task `{name}` completed");
-                self.health.update(self.id, |t| {
-                    t.state = TaskState::Succeeded;
+                let state = if cancelled { TaskState::Cancelled } else { TaskState::Succeeded };
+                tracing::debug!("Task `{name}` {}", state);
+                self.health.update(id, |t| {
+                    t.state = state;
                     t.updated_at = SystemTime::now();
                 });
                 drop(self.events.send(LifecycleEvent::StateChanged {
-                    id: self.id,
+                    id,
                     name: name.into(),
-                    state: TaskState::Succeeded,
+                    state,
                 }));
-                drop(self.tasks.remove(&self.id));
+                let _unused = self.tasks.remove(&id);
+                let _unused = self.shutdown_deadlines.remove(&id);
             }
             ExitStatus::Error(error) => {
                 tracing::warn!("Task `{name}` completed with error");
-                let should_restart = should_restart(task, self.shutdown_reason.is_some());
-                self.health.update(self.id, |t| {
-                    t.last_error = Some("task error".to_owned());
-                    t.updated_at = SystemTime::now();
-                });
                 if should_restart {
-                    RestartTask {
-                        id: self.id,
-                        task,
-                        tx: self.tx,
-                        health: self.health,
-                        events: self.events,
-                        clock: self.clock,
-                        watchers: self.watchers,
-                        active_tasks: self.active_tasks,
-                    }
-                    .schedule();
+                    self.schedule_restart(id);
                     return;
                 }
 
-                self.health.update(self.id, |t| {
+                self.health.update(id, |t| {
+                    t.last_error = Some("task error".to_owned());
                     t.state = TaskState::Failed;
                     t.updated_at = SystemTime::now();
                 });
                 drop(self.events.send(LifecycleEvent::StateChanged {
-                    id: self.id,
+                    id,
                     name: name.clone().into(),
                     state: TaskState::Failed,
                 }));
 
-                if self.task_error.is_none() && task.spec.criticality == Criticality::Critical {
-                    *self.task_error = Some(Error::Task { name, error });
-                }
-
                 // Preserve legacy behavior: Error does not trigger global
                 // shutdown. FatalError is the explicit shutdown signal.
-                drop(self.tasks.remove(&self.id));
+                if self.task_error.is_none() && criticality == Criticality::Critical {
+                    self.task_error = Some(Error::Task { name, error });
+                }
+                let _unused = self.tasks.remove(&id);
+                let _unused = self.shutdown_deadlines.remove(&id);
             }
             ExitStatus::FatalError(error) => {
                 tracing::error!("Task `{name}` failed fatally, starting graceful shutdown");
-                self.health.update(self.id, |t| {
+                self.health.update(id, |t| {
                     t.state = TaskState::Fatal;
                     t.last_error = Some("fatal task error".to_owned());
                     t.updated_at = SystemTime::now();
                 });
                 drop(self.events.send(LifecycleEvent::StateChanged {
-                    id: self.id,
+                    id,
                     name: name.clone().into(),
                     state: TaskState::Fatal,
                 }));
                 if self.task_error.is_none() {
-                    *self.task_error = Some(Error::FatalTask { name, error });
+                    self.task_error = Some(Error::FatalTask { name, error });
                 }
-                if self.shutdown_reason.is_none() {
-                    let reason = ShutdownReason::FatalTask;
-                    let reason_str = reason.as_str();
-                    tracing::info!("Starting graceful shutdown: {reason_str}");
-                    drop(
-                        self.events
-                            .send(LifecycleEvent::ShutdownRequested { reason: reason_str.into() }),
-                    );
-                    *self.shutdown_reason = Some(reason);
-                    if let Some(timeout) = self.shutdown_timeout {
-                        *self.shutdown_deadline = Some(tokio::time::Instant::now() + timeout);
-                    }
-                    if self.staged_shutdown {
-                        *self.pending_shutdown_phases = Some(ordered_phases(self.tasks));
-                    } else {
-                        self.shutdown_token.cancel();
-                    }
-                }
-                drop(self.tasks.remove(&self.id));
+                self.begin_shutdown(ShutdownReason::FatalTask);
+                let _unused = self.tasks.remove(&id);
+                let _unused = self.shutdown_deadlines.remove(&id);
             }
+        }
+    }
+
+    fn apply_join_error(&mut self, id: u64, source: JoinError) {
+        let Some(task) = self.tasks.get(&id) else {
+            return;
+        };
+        let name = task.spec.name.to_string();
+        let aborted = source.is_cancelled();
+        let state = if aborted { TaskState::Cancelled } else { TaskState::Failed };
+
+        if aborted {
+            tracing::warn!("Task `{name}` was cancelled during shutdown");
+        } else {
+            tracing::error!("Task `{name}` panicked: {source}");
+        }
+        self.health.update(id, |t| {
+            t.state = state;
+            t.last_error = Some(if aborted {
+                "shutdown timeout".to_owned()
+            } else {
+                "task panicked".to_owned()
+            });
+            t.updated_at = SystemTime::now();
+        });
+        drop(self.events.send(LifecycleEvent::StateChanged {
+            id,
+            name: name.clone().into(),
+            state,
+        }));
+        if self.task_error.is_none() {
+            self.task_error = Some(Error::JoinTask { name, source });
+        }
+        if !aborted {
+            self.begin_shutdown(ShutdownReason::FatalTask);
+        }
+        let _unused = self.tasks.remove(&id);
+        let _unused = self.shutdown_deadlines.remove(&id);
+    }
+
+    fn schedule_restart(&mut self, id: u64) {
+        let attempt = {
+            let Some(task) = self.tasks.get_mut(&id) else {
+                return;
+            };
+            task.restart_count += 1;
+            task.restart_count
+        };
+        let (name, delay, service_token, fut) = {
+            let Some(task) = self.tasks.get_mut(&id) else {
+                return;
+            };
+            let delay = match task.spec.restart {
+                RestartPolicy::Never => Duration::ZERO,
+                RestartPolicy::OnFailure { backoff, .. } => {
+                    backoff.delay_for(attempt.saturating_sub(1))
+                }
+            };
+            let service_token = task.global_token.child_token();
+            task.service_token = service_token.clone();
+            let ctx = ServiceContext::new(
+                task.global_token.clone(),
+                service_token.clone(),
+                HealthReporter::new(id, Arc::clone(&self.health)),
+                Arc::clone(&self.clock),
+            );
+            (task.spec.name.to_string(), delay, service_token, (task.factory)(ctx))
+        };
+
+        self.health.update(id, |t| {
+            t.state = TaskState::Restarting;
+            t.restart_count = attempt;
+            t.updated_at = SystemTime::now();
+        });
+        drop(self.events.send(LifecycleEvent::RestartScheduled {
+            id,
+            name: name.clone().into(),
+            attempt,
+        }));
+        drop(self.events.send(LifecycleEvent::StateChanged {
+            id,
+            name: name.clone().into(),
+            state: TaskState::Restarting,
+        }));
+
+        let clock = Arc::clone(&self.clock);
+        let health = Arc::clone(&self.health);
+        let events = self.events.clone();
+        let handle = self.watchers.spawn(async move {
+            if service_token.is_cancelled() {
+                return (id, ExitStatus::Success);
+            }
+
+            clock.sleep(delay).await;
+
+            if service_token.is_cancelled() {
+                return (id, ExitStatus::Success);
+            }
+
+            health.update(id, |t| {
+                t.state = TaskState::Running;
+                t.updated_at = SystemTime::now();
+            });
+            drop(events.send(LifecycleEvent::StateChanged {
+                id,
+                name: name.clone().into(),
+                state: TaskState::Running,
+            }));
+            tracing::debug!("Task `{name}` restarted (attempt {attempt})");
+            (id, fut.await)
+        });
+        let join_id = handle.id();
+        let _unused = self.abort_handles.insert(id, handle);
+        let _unused = self.join_ids.insert(join_id, id);
+        self.active_tasks += 1;
+    }
+
+    fn begin_shutdown(&mut self, reason: ShutdownReason) {
+        if self.shutdown_reason.is_some() {
+            return;
+        }
+        let reason_str = reason.as_str();
+        tracing::info!("Starting graceful shutdown: {reason_str}");
+        drop(self.events.send(LifecycleEvent::ShutdownRequested { reason: reason_str.into() }));
+        self.shutdown_reason = Some(reason);
+        if let Some(timeout) = self.shutdown_timeout {
+            self.shutdown_deadline = Some(tokio::time::Instant::now() + timeout);
+        }
+        if self.staged_shutdown {
+            self.pending_shutdown_phases = Some(ordered_phases(&self.tasks));
+            self.advance_shutdown_phases();
+        } else {
+            self.shutdown_token.cancel();
+            let now = tokio::time::Instant::now();
+            for (&id, task) in &self.tasks {
+                let _unused = self.shutdown_cancelled.insert(id);
+                if let Some(timeout) = task.spec.shutdown.timeout {
+                    let _unused = self.shutdown_deadlines.insert(id, now + timeout);
+                }
+            }
+        }
+    }
+
+    fn advance_shutdown_phases(&mut self) {
+        if self.pending_shutdown_phases.is_none() {
+            return;
+        }
+
+        loop {
+            let Some(phase) =
+                self.pending_shutdown_phases.as_ref().and_then(|phases| phases.first().copied())
+            else {
+                self.shutdown_token.cancel();
+                self.pending_shutdown_phases = None;
+                return;
+            };
+            let in_phase: Vec<u64> = self
+                .tasks
+                .iter()
+                .filter(|(_, task)| task.spec.shutdown.phase == phase)
+                .filter(|(id, _)| !self.shutdown_cancelled.contains(id))
+                .map(|(&id, _)| id)
+                .collect();
+            if in_phase.is_empty() {
+                if let Some(phases) = self.pending_shutdown_phases.as_mut() {
+                    let _unused = phases.remove(0);
+                }
+                continue;
+            }
+
+            let now = tokio::time::Instant::now();
+            for id in in_phase {
+                let _unused = self.shutdown_cancelled.insert(id);
+                let task = &self.tasks[&id];
+                task.service_token.cancel();
+                if let Some(timeout) = task.spec.shutdown.timeout {
+                    let _unused = self.shutdown_deadlines.insert(id, now + timeout);
+                }
+            }
+            return;
         }
     }
 }
@@ -658,124 +791,11 @@ fn should_restart<E>(task: &RunningTask<E>, shutting_down: bool) -> bool {
     }
 }
 
-struct RestartTask<'a, E> {
-    id: u64,
-    task: &'a mut RunningTask<E>,
-    tx: &'a mpsc::UnboundedSender<RuntimeMessage<E>>,
-    health: &'a Arc<health::HealthRegistry>,
-    events: &'a broadcast::Sender<LifecycleEvent>,
-    clock: &'a ArcClock,
-    watchers: &'a mut JoinSet<()>,
-    active_tasks: &'a mut usize,
-}
-
-impl<E> RestartTask<'_, E>
-where
-    E: Send + 'static,
-{
-    fn schedule(self) {
-        let attempt = self.task.restart_count + 1;
-        self.task.restart_count = attempt;
-        let name = self.task.spec.name.to_string();
-        let delay = match self.task.spec.restart {
-            RestartPolicy::Never => Duration::ZERO,
-            RestartPolicy::OnFailure { backoff, .. } => {
-                backoff.delay_for(attempt.saturating_sub(1))
-            }
-        };
-
-        self.health.update(self.id, |t| {
-            t.state = TaskState::Restarting;
-            t.restart_count = attempt;
-            t.updated_at = SystemTime::now();
-        });
-        drop(self.events.send(LifecycleEvent::RestartScheduled {
-            id: self.id,
-            name: name.clone().into(),
-            attempt,
-        }));
-        drop(self.events.send(LifecycleEvent::StateChanged {
-            id: self.id,
-            name: name.clone().into(),
-            state: TaskState::Restarting,
-        }));
-
-        let service_token = self.task.global_token.child_token();
-        self.task.service_token = service_token.clone();
-        let global_token = self.task.global_token.clone();
-        let ctx = ServiceContext::new(
-            global_token,
-            service_token.clone(),
-            HealthReporter::new(self.id, Arc::clone(self.health)),
-            Arc::clone(self.clock),
-        );
-        let fut = (self.task.factory)(ctx);
-        let tx = self.tx.clone();
-        let health = Arc::clone(self.health);
-        let events = self.events.clone();
-        let clock = Arc::clone(self.clock);
-        let id = self.id;
-
-        *self.active_tasks += 1;
-        drop(self.watchers.spawn(async move {
-            if service_token.is_cancelled() {
-                drop(tx.send(RuntimeMessage::TaskCompleted { id, status: ExitStatus::Success }));
-                return;
-            }
-
-            clock.sleep(delay).await;
-
-            if service_token.is_cancelled() {
-                drop(tx.send(RuntimeMessage::TaskCompleted { id, status: ExitStatus::Success }));
-                return;
-            }
-
-            health.update(id, |t| {
-                t.state = TaskState::Running;
-                t.updated_at = SystemTime::now();
-            });
-            drop(events.send(LifecycleEvent::StateChanged {
-                id,
-                name: name.clone().into(),
-                state: TaskState::Running,
-            }));
-            tracing::debug!("Task `{name}` restarted (attempt {attempt})");
-            let status = fut.await;
-            drop(tx.send(RuntimeMessage::TaskCompleted { id, status }));
-        }));
-    }
-}
-
 fn ordered_phases<E>(tasks: &BTreeMap<u64, RunningTask<E>>) -> Vec<ShutdownPhase> {
     let mut phases: Vec<ShutdownPhase> = tasks.values().map(|t| t.spec.shutdown.phase).collect();
     phases.sort();
     phases.dedup();
     phases
-}
-
-fn advance_shutdown_phases<E>(
-    pending: &mut Option<Vec<ShutdownPhase>>,
-    tasks: &BTreeMap<u64, RunningTask<E>>,
-    global_shutdown_token: &CancellationToken,
-) {
-    let Some(phases) = pending else {
-        return;
-    };
-
-    while let Some(phase) = phases.first().copied() {
-        let has_active_in_phase = tasks.values().any(|t| t.spec.shutdown.phase == phase);
-        if has_active_in_phase {
-            for task in tasks.values().filter(|t| t.spec.shutdown.phase == phase) {
-                task.service_token.cancel();
-            }
-            return;
-        }
-        let _ = phases.remove(0);
-    }
-
-    // No remaining phased tasks; cancel global token for legacy tasks/fallback.
-    global_shutdown_token.cancel();
-    *pending = None;
 }
 
 #[cfg(unix)]

@@ -3,10 +3,8 @@ use std::{fmt, io};
 /// Errors produced by the lifecycle runtime or by managed tasks.
 #[derive(Debug)]
 pub enum Error<E = std::convert::Infallible> {
-    /// Joining a spawned task failed.
-    ///
-    /// Reserved for task-join failures; the runtime currently awaits tasks
-    /// through a `JoinSet` and does not construct this variant.
+    /// Joining a spawned task failed (the task panicked or was aborted on a
+    /// shutdown timeout).
     JoinTask {
         /// Name of the task.
         name: String,

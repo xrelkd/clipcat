@@ -249,3 +249,155 @@ async fn staged_shutdown_cancels_ingress_before_worker() {
     let order = order.lock().unwrap().clone();
     assert_eq!(order.first().map(String::as_str), Some("grpc"));
 }
+
+#[tokio::test]
+async fn shutdown_spec_timeout_aborts_stuck_task() {
+    let manager = LifecycleManager::<Infallible>::builder()
+        .without_signals()
+        .staged_shutdown()
+        .build::<Infallible>();
+    let handle = manager.handle();
+    let health_handle = handle.clone();
+    let shutdown_handle = handle.clone();
+
+    let _unused = handle.spawn_spec(
+        ServiceSpec::new("stuck-ingress").shutdown(
+            ShutdownSpec::phase(ShutdownPhase::INGRESS).with_timeout(Duration::from_millis(50)),
+        ),
+        |_ctx| {
+            Box::pin(async {
+                std::future::pending::<()>().await;
+                ExitStatus::Success
+            })
+        },
+    );
+    let _unused = handle.spawn_spec(
+        ServiceSpec::new("worker").shutdown(ShutdownSpec::phase(ShutdownPhase::WORKER)),
+        |ctx| {
+            Box::pin(async move {
+                ctx.service_shutdown_token().cancelled().await;
+                ExitStatus::Success
+            })
+        },
+    );
+    drop(tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        shutdown_handle.shutdown();
+    }));
+
+    let err = timeout(Duration::from_secs(2), manager.serve())
+        .await
+        .expect("serve completes")
+        .expect_err("aborted task should report a join error");
+    match err {
+        Error::JoinTask { name, source } => {
+            assert_eq!(name, "stuck-ingress");
+            assert!(source.is_cancelled());
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+
+    let snapshot = health_handle.health_snapshot();
+    assert_eq!(
+        snapshot.get_by_name("stuck-ingress").expect("snapshot").state,
+        TaskState::Cancelled
+    );
+    assert_eq!(snapshot.get_by_name("worker").expect("snapshot").state, TaskState::Cancelled);
+}
+
+#[tokio::test]
+async fn global_shutdown_timeout_aborts_remaining_tasks() {
+    let manager = LifecycleManager::<Infallible>::builder()
+        .without_signals()
+        .shutdown_timeout(Duration::from_millis(50))
+        .build::<Infallible>();
+    let handle = manager.handle();
+    let health_handle = handle.clone();
+    let shutdown_handle = handle.clone();
+
+    let _unused = handle.spawn("stuck", async {
+        std::future::pending::<()>().await;
+        ExitStatus::Success
+    });
+    drop(tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        shutdown_handle.shutdown();
+    }));
+
+    let err = timeout(Duration::from_secs(2), manager.serve())
+        .await
+        .expect("serve completes")
+        .expect_err("timed-out task should report a join error");
+    match err {
+        Error::JoinTask { name, source } => {
+            assert_eq!(name, "stuck");
+            assert!(source.is_cancelled());
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+    assert_eq!(
+        health_handle.health_snapshot().get_by_name("stuck").expect("snapshot").state,
+        TaskState::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn cancelled_task_reports_cancelled_state() {
+    let manager = LifecycleManager::<Infallible>::builder().without_signals().build::<Infallible>();
+    let handle = manager.handle();
+    let health_handle = handle.clone();
+    let shutdown_handle = handle.clone();
+    let token = handle.shutdown_token();
+
+    let _unused = handle.spawn("graceful", async move {
+        token.cancelled().await;
+        ExitStatus::Success
+    });
+    drop(tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        shutdown_handle.shutdown();
+    }));
+
+    timeout(Duration::from_secs(2), manager.serve())
+        .await
+        .expect("serve completes")
+        .expect("serve succeeds");
+    assert_eq!(
+        health_handle.health_snapshot().get_by_name("graceful").expect("snapshot").state,
+        TaskState::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn panicking_task_reports_join_task_and_triggers_shutdown() {
+    let manager = LifecycleManager::<Infallible>::builder().without_signals().build::<Infallible>();
+    let handle = manager.handle();
+    let health_handle = handle.clone();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stopped_clone = Arc::clone(&stopped);
+    let token = handle.shutdown_token();
+
+    let _unused = handle.spawn("observer", async move {
+        token.cancelled().await;
+        stopped_clone.store(true, Ordering::Relaxed);
+        ExitStatus::Success
+    });
+    let _unused = handle.spawn("panicker", async { panic!("boom") });
+
+    let err = timeout(Duration::from_secs(2), manager.serve())
+        .await
+        .expect("serve completes")
+        .expect_err("panicking task should report a join error");
+    match err {
+        Error::JoinTask { name, source } => {
+            assert_eq!(name, "panicker");
+            assert!(!source.is_cancelled());
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+    assert!(stopped.load(Ordering::Relaxed));
+    assert_eq!(
+        health_handle.health_snapshot().get_by_name("panicker").expect("snapshot").state,
+        TaskState::Failed
+    );
+}

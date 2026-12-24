@@ -133,16 +133,36 @@ impl Default for ShutdownPhase {
 }
 
 /// Shutdown behavior for a service.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ShutdownSpec {
     /// Phase/group used for staged shutdown. Lower phases are cancelled first.
     pub phase: ShutdownPhase,
+    /// Maximum time to wait for the service to exit after its shutdown token is
+    /// cancelled. On expiry the task is aborted and reported as
+    /// [`Error::JoinTask`](crate::Error::JoinTask) with
+    /// [`TaskState::Cancelled`](crate::TaskState::Cancelled).
+    pub timeout: Option<Duration>,
+}
+
+impl Default for ShutdownSpec {
+    fn default() -> Self { Self { phase: ShutdownPhase::WORKER, timeout: None } }
 }
 
 impl ShutdownSpec {
     /// Creates a shutdown spec with a phase.
     #[must_use]
-    pub const fn phase(phase: ShutdownPhase) -> Self { Self { phase } }
+    pub const fn phase(phase: ShutdownPhase) -> Self { Self { phase, timeout: None } }
+
+    /// Sets the per-service shutdown timeout.
+    ///
+    /// The timer starts when this service's shutdown token is cancelled (in
+    /// staged mode, when its phase is reached). It is independent of the global
+    /// `Builder::shutdown_timeout`.
+    #[must_use]
+    pub const fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
 }
 
 /// Static specification for a managed service.

@@ -12,9 +12,11 @@ A lifecycle and graceful-shutdown manager for Tokio services.
 - restart failed tasks with exponential or constant backoff
 - inspect task health and subscribe to lifecycle events
 
-The control loop is event-driven (`mpsc`): `LifecycleManager::serve` owns all
-runtime state, so spawn, completion, restart, and shutdown are serialized
-without shared locks. The crate has no dependency on other workspace crates.
+The control loop is event-driven: spawn and shutdown requests arrive over
+`mpsc`, while task completions and panics are collected from a `JoinSet`.
+`LifecycleManager::serve` owns all runtime state, so spawn, completion, restart,
+and shutdown are serialized without shared locks. The crate has no dependency
+on other workspace crates.
 
 ## Shutdown tokens: `shutdown_token` vs `service_shutdown_token`
 
@@ -55,7 +57,9 @@ production incident:
 use std::convert::Infallible;
 use lifeline::{ExitStatus, LifecycleManager};
 
-let manager = LifecycleManager::<Infallible>::builder().staged_shutdown().build();
+let manager = LifecycleManager::<Infallible>::builder()
+    .staged_shutdown()
+    .build::<Infallible>();
 let handle = manager.handle();
 let _ = handle.spawn("worker", async { ExitStatus::Success }); // no `spawn` on staged Handle
 ```
@@ -77,6 +81,15 @@ is exceeded, remaining task watchers are aborted and the root token is
 cancelled. Without it, a task that ignores cancellation blocks `serve()`
 indefinitely.
 
+For a tighter per-service bound, use
+`ShutdownSpec::phase(...).with_timeout(duration)`. Its timer starts when that
+service's `service_shutdown_token` is cancelled (in staged mode, when its phase
+is reached); on expiry that task alone is aborted, so later phases can still
+drain. Aborted tasks are recorded as `TaskState::Cancelled` and reported by
+`serve()` as `Error::JoinTask { name, source }`. The same `Error::JoinTask` is
+returned if a task panics (in which case shutdown is triggered and health state
+is `TaskState::Failed`).
+
 ## Example: staged shutdown (recommended)
 
 ```rust,no_run
@@ -95,8 +108,10 @@ async fn main() -> Result<(), lifeline::Error<Infallible>> {
     let handle = manager.handle();
 
     let _ = handle.spawn_spec(
-        ServiceSpec::new("gRPC HTTP server")
-            .shutdown(ShutdownSpec::phase(ShutdownPhase::INGRESS)),
+        ServiceSpec::new("gRPC HTTP server").shutdown(
+            ShutdownSpec::phase(ShutdownPhase::INGRESS)
+                .with_timeout(Duration::from_secs(5)),
+        ),
         |ctx| {
             let token = ctx.service_shutdown_token(); // required in staged mode
             Box::pin(async move {
@@ -207,14 +222,18 @@ Restarts are not scheduled once shutdown has begun.
   `HealthSnapshot::is_ready()` and `critical_ready()` summarize readiness.
 - `handle.subscribe()` returns a `broadcast::Receiver<LifecycleEvent>` for
   `Spawned`, `StateChanged`, `RestartScheduled`, and `ShutdownRequested`.
-- `LifecycleManager::serve` returns the first fatal/task error (or a signal
-  installation error) after all tasks exit.
+- `LifecycleManager::serve` returns the first error (signal installation,
+  `Error::FatalTask`, `Error::Task`, or `Error::JoinTask`) after all tasks exit.
+  Tasks that finish after their shutdown token was cancelled — or that are
+  aborted on a shutdown timeout — are reported as `TaskState::Cancelled` rather
+  than `Succeeded`.
 
 ## Builder options and custom Unix signals
 
 - `signals(...)`, `signal(...)`, `without_signals()`: configure Unix signals;
   default is `SIGINT + SIGTERM`. Listeners are installed by `serve()`.
-- `shutdown_timeout(Duration)`: global shutdown deadline.
+- `shutdown_timeout(Duration)`: global shutdown deadline; aborts all remaining
+  watchers on expiry.
 - `staged_shutdown()`: switch to `Builder<true>` / staged mode.
 - `clock(Arc<dyn Clock>)`: inject a custom clock for deterministic tests.
 
@@ -239,7 +258,9 @@ that want to describe services as types; `spawn_spec` takes a factory directly.
 3. Factories for restartable services must be reusable, not one-shot
    `Option::take().expect(...)` closures.
 4. `spawn` / `spawn_spec` requests received after shutdown starts are ignored.
-5. `serve()` returns only after every managed task exits (unless the shutdown
-   deadline aborts them). Configure `shutdown_timeout` to avoid a stuck process.
+5. `serve()` returns only after every managed task exits (unless a global or
+   per-service shutdown deadline aborts them). Configure
+   `Builder::shutdown_timeout` and/or `ShutdownSpec::with_timeout` to avoid a
+   stuck process.
 6. If all managed tasks complete naturally without shutdown being requested,
    `serve()` returns `Ok(())`.
