@@ -10,7 +10,7 @@ use snafu::ResultExt;
 use tokio::runtime::Runtime;
 
 use crate::{
-    config::{Config, DEFAULT_CONFIG_TOML},
+    config::{CommandAction, Config, DEFAULT_CONFIG_TOML},
     error::{self, Error},
     finder::{FinderRunner, FinderType, MultiSelectionResult, SingleSelectionResult},
     shadow,
@@ -391,7 +391,7 @@ async fn insert_clip(
     finder: &FinderRunner,
     client: &Client,
     clipboard_kinds: &[ClipboardKind],
-    after_insert: Option<&crate::config::CommandAction>,
+    after_insert: Option<&CommandAction>,
 ) -> Result<(), Error> {
     let result = finder.single_select(clips).await?;
     match result {
@@ -414,9 +414,7 @@ async fn insert_clip(
     Ok(())
 }
 
-async fn run_after_insert_action(
-    action: Option<&crate::config::CommandAction>,
-) -> Result<(), Error> {
+async fn run_after_insert_action(action: Option<&CommandAction>) -> Result<(), Error> {
     let Some(action) = action else {
         return Ok(());
     };
