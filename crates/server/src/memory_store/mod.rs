@@ -347,7 +347,7 @@ mod tests {
             let received = rx.try_recv().expect("subscriber should receive event");
             match received {
                 ClipStoreEvent::Inserted { entry, category: _ } => {
-                    assert_eq!(entry.id(), expected_id)
+                    assert_eq!(entry.id(), expected_id);
                 }
                 other => panic!("expected Inserted event, got {other:?}"),
             }

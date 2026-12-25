@@ -229,12 +229,11 @@ impl ClipStoreState {
     }
 
     pub(super) fn remove_batch(&mut self, ids: &[u64]) -> Vec<u64> {
-        let mut removed = Vec::new();
-        for &id in ids {
-            if self.remove_inner(id, false).is_some() {
-                removed.push(id);
-            }
-        }
+        let removed = ids
+            .iter()
+            .copied()
+            .filter(|&id| self.remove_inner(id, false).is_some())
+            .collect::<Vec<_>>();
         if !removed.is_empty() {
             let _unused =
                 self.clip_sender.send(ClipStoreEvent::BatchRemoved { ids: removed.clone() });

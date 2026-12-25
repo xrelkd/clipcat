@@ -40,15 +40,15 @@ impl SnippetManagerInner {
             .await
             .context(error::CreateManagedSnippetDirectorySnafu { path: managed_dir.clone() })?;
 
-        let mut watch_paths: Vec<PathBuf> = Vec::new();
         let file_path_to_id = Arc::new(StdMutex::new(HashMap::new()));
-        for config in configs {
-            match config {
+        let mut watch_paths = configs
+            .iter()
+            .filter_map(|config| match config {
                 config::SnippetConfig::File { path, .. }
-                | config::SnippetConfig::Directory { path, .. } => watch_paths.push(path.clone()),
-                config::SnippetConfig::Inline { .. } => {}
-            }
-        }
+                | config::SnippetConfig::Directory { path, .. } => Some(path.clone()),
+                config::SnippetConfig::Inline { .. } => None,
+            })
+            .collect::<Vec<PathBuf>>();
         watch_paths.push(managed_dir.clone());
 
         let mut all_loaded: Vec<LoadedSnippet> = Vec::new();
@@ -94,16 +94,12 @@ impl SnippetManagerInner {
     pub(super) async fn initial_clips(&self) -> Vec<LoadedSnippet> {
         let mut clips = Vec::new();
         for config in &self.configs {
-            for item in Self::load_config_snippets(config).await {
-                clips.push(item);
-            }
+            clips.extend(Self::load_config_snippets(config).await);
         }
-        for item in
+        clips.extend(
             Self::load_directory_snippets(&self.managed_dir, SnippetSourceKind::ManagedFile, true)
-                .await
-        {
-            clips.push(item);
-        }
+                .await,
+        );
         clips
     }
 
@@ -199,9 +195,11 @@ impl SnippetManagerInner {
                 self.file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = map.insert(path.clone(), clip.id());
         }
-        let mut records = self.records.write().await;
-        drop(records.remove(&id));
-        drop(records.insert(clip.id(), record.clone()));
+        {
+            let mut records = self.records.write().await;
+            drop(records.remove(&id));
+            drop(records.insert(clip.id(), record.clone()));
+        }
 
         Ok(LoadedSnippet { entry: clip, meta: record })
     }
