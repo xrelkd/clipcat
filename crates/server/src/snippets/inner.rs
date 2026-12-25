@@ -16,7 +16,10 @@ use tokio::{
 use crate::{
     config, error,
     error::Error,
-    snippets::{LoadedSnippet, event_handler::EventHandler},
+    snippets::{
+        LoadedSnippet, SnippetWatcherEvent, SnippetWatcherEventReceiver,
+        event_handler::EventHandler,
+    },
 };
 
 pub(super) struct SnippetManagerInner {
@@ -24,7 +27,7 @@ pub(super) struct SnippetManagerInner {
     managed_dir: PathBuf,
     records: RwLock<HashMap<u64, ClipSnippetMeta>>,
     file_path_to_id: Arc<StdMutex<HashMap<PathBuf, u64>>>,
-    event_sender: broadcast::Sender<super::SnippetWatcherEvent>,
+    event_sender: broadcast::Sender<SnippetWatcherEvent>,
     _watcher: notify::RecommendedWatcher,
 }
 
@@ -242,7 +245,7 @@ impl SnippetManagerInner {
         removed.is_some()
     }
 
-    pub(super) fn subscribe(&self) -> super::SnippetWatcherEventReceiver {
+    pub(super) fn subscribe(&self) -> SnippetWatcherEventReceiver {
         EventHandler::subscribe(&self.event_sender)
     }
 
