@@ -40,6 +40,8 @@ pub struct Config {
 
     pub custom_finder: Option<CustomFinder>,
 
+    pub after_insert: Option<CommandAction>,
+
     pub log: clipcat_cli::config::LogConfig,
 }
 
@@ -122,6 +124,7 @@ impl Default for Config {
             fuzzel: Some(Fuzzel::default()),
             choose: Some(Choose::default()),
             custom_finder: Some(CustomFinder::default()),
+            after_insert: None,
             log: clipcat_cli::config::LogConfig::default(),
         }
     }
@@ -187,6 +190,14 @@ pub struct Choose {
 pub struct CustomFinder {
     pub program: String,
 
+    pub args: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct CommandAction {
+    pub program: String,
+
+    #[serde(default)]
     pub args: Vec<String>,
 }
 
