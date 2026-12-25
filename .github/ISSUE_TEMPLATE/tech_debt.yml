@@ -1,0 +1,80 @@
+name: Tech debt / refactor
+description: Track an internal refactor, architecture change, or maintenance task
+labels: ["tech-debt"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template for developer-initiated maintenance work (refactor, architecture change, code cleanup, test/build/tooling debt).
+        For user-facing bugs or feature requests, use the corresponding template instead.
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation / problem
+      description: Why is this change needed now? What maintenance, correctness, performance, or developer-experience problem does it address?
+    validations:
+      required: true
+
+  - type: textarea
+    id: current_state
+    attributes:
+      label: Current state
+      description: Describe the current behavior/structure and point to relevant modules/files.
+      placeholder: |
+        Affected components:
+        - crates/...
+        - clipcatd / clipcatctl / ...
+
+        Current issues:
+        - ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change / scope
+      description: What should change? Include non-goals to keep the scope clear.
+      placeholder: |
+        Proposal:
+        - ...
+
+        Non-goals:
+        - ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility / migration / risks
+      description: Call out any impact on CLI/config/gRPC proto/storage format/behavior, and migration or rollout risks.
+      placeholder: |
+        - Breaking changes: none / yes (details)
+        - Config/proto/CLI compatibility:
+        - Migration:
+        - Risks:
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria / validation
+      description: Define what "done" means. Include tests, manual checks, and docs updates if needed.
+      placeholder: |
+        - [ ] cargo fmt / clippy / nextest pass
+        - [ ] Relevant behavior manually verified
+        - [ ] Docs/config examples updated (if needed)
+    validations:
+      required: true
+
+  - type: textarea
+    id: breakdown
+    attributes:
+      label: Implementation notes / task breakdown
+      description: Optional. Split large work into small reviewable steps.
+      placeholder: |
+        - [ ] Step 1
+        - [ ] Step 2

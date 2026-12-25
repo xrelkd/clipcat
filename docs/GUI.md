@@ -102,10 +102,12 @@ Notes:
 `clipcat-gui` works without a config file (built-in defaults). For advanced customization, use the config commands:
 
 ```bash
-clipcat-gui config path   # show resolved config path
-clipcat-gui config show   # print built-in default config template
-clipcat-gui config check  # validate config file
-clipcat-gui config init   # write default config file (use --force to overwrite)
+clipcat-gui config path     # show resolved config path
+clipcat-gui config show     # print current effective configuration
+clipcat-gui config cat      # print raw configuration file
+clipcat-gui config default  # print built-in default config template
+clipcat-gui config check    # validate config file
+clipcat-gui config init     # write default config file (use --force to overwrite)
 ```
 
 Default config path:

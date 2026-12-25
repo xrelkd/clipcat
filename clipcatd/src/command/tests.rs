@@ -98,6 +98,21 @@ fn parse_config_show() {
 }
 
 #[test]
+fn parse_config_default() {
+    let cli = Cli::try_parse_from(["clipcatd", "config", "default"]).unwrap();
+    assert!(matches!(
+        cli.subcommand,
+        Some(Commands::Config { command: ConfigCommand::DefaultTemplate })
+    ));
+}
+
+#[test]
+fn parse_config_cat() {
+    let cli = Cli::try_parse_from(["clipcatd", "config", "cat"]).unwrap();
+    assert!(matches!(cli.subcommand, Some(Commands::Config { command: ConfigCommand::Cat })));
+}
+
+#[test]
 fn parse_config_path() {
     let cli = Cli::try_parse_from(["clipcatd", "config", "path"]).unwrap();
     assert!(matches!(cli.subcommand, Some(Commands::Config { command: ConfigCommand::Path })));

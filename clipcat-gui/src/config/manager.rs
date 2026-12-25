@@ -9,6 +9,11 @@ pub struct ManagerConfig {
     /// Ordered save-file dialog backends to try for "Save As".
     pub save_dialog_backends: Vec<SaveDialogBackend>,
 
+    /// Separator inserted between clips when combining multiple text clips.
+    ///
+    /// Supports `\n`, `\r`, `\t`, and `\\` escape sequences.
+    pub combine_separator: String,
+
     /// Font settings for the manager window.
     pub font: FontConfig,
 }
@@ -22,8 +27,35 @@ impl Default for ManagerConfig {
                 SaveDialogBackend::Kdialog,
                 SaveDialogBackend::Yad,
             ],
+            combine_separator: String::from(r"\n"),
             font: FontConfig::default(),
         }
+    }
+}
+
+impl ManagerConfig {
+    /// Returns the separator with escape sequences resolved.
+    #[must_use]
+    pub fn resolved_combine_separator(&self) -> String {
+        let mut resolved = String::with_capacity(self.combine_separator.len());
+        let mut chars = self.combine_separator.chars();
+        while let Some(ch) = chars.next() {
+            if ch != '\\' {
+                resolved.push(ch);
+                continue;
+            }
+            match chars.next() {
+                Some('n') => resolved.push('\n'),
+                Some('r') => resolved.push('\r'),
+                Some('t') => resolved.push('\t'),
+                Some('\\') | None => resolved.push('\\'),
+                Some(other) => {
+                    resolved.push('\\');
+                    resolved.push(other);
+                }
+            }
+        }
+        resolved
     }
 }
 

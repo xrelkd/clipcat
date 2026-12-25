@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::Args;
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub struct RofiConfig {
     #[arg(
         name = "rofi-menu-length",
@@ -37,7 +37,7 @@ pub struct RofiConfig {
     pub show_source_prefix: Option<bool>,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub struct DmenuConfig {
     #[clap(
         name = "dmenu-menu-length",
@@ -72,7 +72,7 @@ pub struct DmenuConfig {
     pub show_source_prefix: Option<bool>,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub struct FuzzelConfig {
     #[clap(
         name = "fuzzel-menu-length",
@@ -107,7 +107,7 @@ pub struct FuzzelConfig {
     pub show_source_prefix: Option<bool>,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub struct CustomFinderConfig {
     #[clap(
         name = "custom-finder-program-path",

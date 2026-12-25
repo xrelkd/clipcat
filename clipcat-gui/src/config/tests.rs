@@ -47,6 +47,19 @@ fn deserialize_manager_font_config() {
 }
 
 #[test]
+fn combine_separator_resolves_escape_sequences() {
+    let config: Config = toml::from_str(
+        r#"
+            [manager]
+            combine_separator = "\\n---\\t"
+            "#,
+    )
+    .unwrap_or_else(|err| panic!("config should parse: {err}"));
+    assert_eq!(config.manager.resolved_combine_separator(), "\n---\t");
+    assert_eq!(Config::default().manager.resolved_combine_separator(), "\n");
+}
+
+#[test]
 fn embedded_default_config_is_deserializable() {
     let config: Config =
         toml::from_slice(DEFAULT_CONFIG_TOML).expect("embedded default config must parse");
@@ -57,6 +70,7 @@ fn embedded_default_config_is_deserializable() {
     assert_eq!(config.daemon.program, default.daemon.program);
     assert_eq!(config.tray.menu_length, default.tray.menu_length);
     assert_eq!(config.manager.save_dialog_backends, default.manager.save_dialog_backends);
+    assert_eq!(config.manager.combine_separator, default.manager.combine_separator);
     assert_eq!(config.log.level, default.log.level);
 
     drop(toml::to_string_pretty(&config).expect("parsed default config should serialize"));

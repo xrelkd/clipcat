@@ -1,4 +1,4 @@
-use std::sync::mpsc as std_mpsc;
+use std::{collections::HashSet, sync::mpsc as std_mpsc};
 
 use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use clipcat_client::ClipEvent;
@@ -7,7 +7,10 @@ use eframe::egui;
 use crate::{
     cli::ManagerPage,
     manager::{
-        app::{ClipSortKey, EditState, ManagerApp, PendingSave, SaveJobResult, SortDirection},
+        app::{
+            ClipSortKey, EditState, ManagerApp, PendingSave, SaveJobResult, SortDirection,
+            selection,
+        },
         preview::{PreviewContent, PreviewData, PreviewImage},
         save_dialog,
     },
@@ -34,16 +37,70 @@ impl ManagerApp {
                 self.daemon_status.last_error = Some(message);
             }
         }
-        if let Some(selected) = self.selected {
-            if !self.clips.iter().any(|clip| clip.id == selected) {
-                self.selected = self.clips.first().map(|clip| clip.id);
-            }
-        } else {
-            self.selected = self.clips.first().map(|clip| clip.id);
+        selection::prune(&mut self.selected, &mut self.multi_selected, &self.clips);
+    }
+
+    pub(super) fn is_multi_selecting(&self) -> bool { selection::is_multi(&self.multi_selected) }
+
+    pub(super) fn is_id_selected(&self, id: u64) -> bool {
+        selection::is_selected(self.selected, &self.multi_selected, id)
+    }
+
+    pub(super) fn selection_count(&self) -> usize {
+        selection::count(self.selected, &self.multi_selected)
+    }
+
+    pub(super) fn ordered_selection(&self, clips: &[ClipEntryMetadata]) -> Vec<u64> {
+        selection::ordered_ids(self.selected, &self.multi_selected, clips)
+    }
+
+    pub(super) fn select_single(&mut self, id: u64) {
+        selection::select_single(&mut self.selected, &mut self.multi_selected, id);
+        self.reset_image_zoom();
+    }
+
+    pub(super) fn toggle_selected(&mut self, id: u64) {
+        selection::toggle(&mut self.selected, &mut self.multi_selected, id);
+        self.reset_image_zoom();
+    }
+
+    pub(super) fn select_range(&mut self, to: u64, clips: &[ClipEntryMetadata]) {
+        selection::select_range(&mut self.selected, &mut self.multi_selected, to, clips);
+        self.reset_image_zoom();
+    }
+
+    pub(super) fn extend_selection(&mut self, delta: isize, clips: &[ClipEntryMetadata]) {
+        selection::extend_range(&mut self.selected, &mut self.multi_selected, clips, delta);
+        self.reset_image_zoom();
+    }
+
+    pub(super) fn select_all(&mut self, clips: &[ClipEntryMetadata]) {
+        selection::select_all(&mut self.selected, &mut self.multi_selected, clips);
+        self.reset_image_zoom();
+    }
+
+    pub(super) fn clear_multi_selection(&mut self) {
+        selection::clear_multi(&mut self.selected, &mut self.multi_selected, &self.clips);
+        self.reset_image_zoom();
+    }
+
+    pub(super) fn prune_image_zoom(&mut self) {
+        let is_image = self.selected.is_some_and(|id| {
+            self.clips.iter().any(|clip| clip.id == id && clip.mime.type_() == mime::IMAGE)
+        });
+        if !is_image {
+            self.image_zoom = None;
         }
     }
 
+    pub(super) const fn reset_image_zoom(&mut self) { self.image_zoom = None; }
+
     pub(super) fn promote_selected(&mut self) -> bool {
+        if self.is_multi_selecting() {
+            self.status =
+                String::from("Multiple clips selected; use Combine (Ctrl+K) or select one clip");
+            return false;
+        }
         let Some(id) = self.selected else {
             self.status = String::from("No clip selected");
             return false;
@@ -58,25 +115,88 @@ impl ManagerApp {
     }
 
     pub(super) fn delete_selected(&mut self) {
-        let Some(id) = self.selected else {
+        let ids = self.ordered_selection(&self.clips);
+        if ids.is_empty() {
             self.status = String::from("No clip selected");
             return;
-        };
-        match self.client.remove_blocking(id).map_err(|err| err.to_string()) {
-            Ok(()) => {
-                let index = self.clips.iter().position(|clip| clip.id == id);
-                self.clips.retain(|clip| clip.id != id);
-                drop(self.previews.remove(&id));
-                self.selected = index.and_then(|i| {
+        }
+        let anchor_index =
+            self.selected.and_then(|id| self.clips.iter().position(|clip| clip.id == id));
+        match self.client.batch_remove_blocking(&ids) {
+            Ok(removed) => {
+                let removed: HashSet<u64> = removed.into_iter().collect();
+                self.clips.retain(|clip| !removed.contains(&clip.id));
+                self.previews.retain(|id, _| !removed.contains(id));
+                if self.edit_state.as_ref().is_some_and(|state| removed.contains(&state.id)) {
+                    self.edit_state = None;
+                }
+                self.multi_selected.clear();
+                self.selected = anchor_index.and_then(|index| {
                     self.clips
-                        .get(i)
-                        .or_else(|| self.clips.get(i.saturating_sub(1)))
+                        .get(index)
+                        .or_else(|| self.clips.get(index.saturating_sub(1)))
                         .map(|clip| clip.id)
                 });
-                self.status.clear();
+                self.scroll_to_selected = true;
+                self.prune_image_zoom();
+                if removed.len() == 1 {
+                    self.status = String::from("Clip deleted");
+                } else {
+                    self.status = format!("Deleted {} clips", removed.len());
+                }
             }
             Err(err) => {
-                self.status = format!("Failed to remove clip: {err}");
+                self.status = format!("Failed to remove clips: {err}");
+            }
+        }
+    }
+
+    pub(super) fn can_combine_selection(&self) -> bool {
+        let ids = self.ordered_selection(&self.clips);
+        ids.len() >= 2
+            && ids.into_iter().all(|id| {
+                self.clips
+                    .iter()
+                    .find(|clip| clip.id == id)
+                    .is_some_and(|clip| clip.mime.type_() == mime::TEXT)
+            })
+    }
+
+    pub(super) fn combine_selected(&mut self) {
+        let ids = self.ordered_selection(&self.clips);
+        if ids.len() < 2 {
+            self.status = String::from("Select at least two clips to combine");
+            return;
+        }
+        if self.is_editing() {
+            self.cancel_edit();
+        }
+        let mut parts = Vec::with_capacity(ids.len());
+        for id in ids {
+            match self.client.get_blocking(id) {
+                Ok(entry) => match entry.content() {
+                    ClipboardContent::Plaintext(text) => parts.push(text.clone()),
+                    ClipboardContent::Image { .. } => {
+                        self.status = String::from("Only text clips can be combined");
+                        return;
+                    }
+                },
+                Err(err) => {
+                    self.status = format!("Failed to load clip for combine: {err}");
+                    return;
+                }
+            }
+        }
+        let combined = combine_text_parts(&parts, &self.combine_separator, self.reverse_combine);
+        match self.client.insert_blocking(combined.into_bytes(), mime::TEXT_PLAIN_UTF_8) {
+            Ok(new_id) => {
+                self.status = format!("Combined {} clips", parts.len());
+                self.multi_selected.clear();
+                self.selected = Some(new_id);
+                self.image_zoom = None;
+            }
+            Err(err) => {
+                self.status = format!("Failed to combine clips: {err}");
             }
         }
     }
@@ -118,6 +238,10 @@ impl ManagerApp {
     pub(super) fn save_selected(&mut self) {
         if self.pending_save.is_some() {
             self.status = String::from("Save dialog is already open");
+            return;
+        }
+        if self.is_multi_selecting() {
+            self.status = String::from("Select one clip to save");
             return;
         }
 
@@ -176,6 +300,10 @@ impl ManagerApp {
     pub(super) const fn is_editing(&self) -> bool { self.edit_state.is_some() }
 
     pub(super) fn begin_edit(&mut self, ctx: &egui::Context) {
+        if self.is_multi_selecting() {
+            self.status = String::from("Select one clip to edit");
+            return;
+        }
         let Some(id) = self.selected else {
             self.status = String::from("No clip selected");
             return;
@@ -264,6 +392,31 @@ impl ManagerApp {
             self.save_edit();
         } else {
             self.begin_edit(ctx);
+        }
+    }
+
+    pub(super) fn ensure_list_thumbnails(
+        &mut self,
+        ctx: &egui::Context,
+        clips: &[ClipEntryMetadata],
+    ) {
+        // Bound per-frame loads because preview loading uses blocking gRPC
+        // calls and full image decoding; thumbnails then appear progressively
+        // as frames are painted.
+        const MAX_LOADS_PER_FRAME: usize = 2;
+        let mut loaded = 0;
+        for clip in clips {
+            if clip.mime.type_() != mime::IMAGE || self.previews.contains_key(&clip.id) {
+                continue;
+            }
+            self.ensure_preview(ctx, clip.id);
+            loaded += 1;
+            if loaded >= MAX_LOADS_PER_FRAME {
+                break;
+            }
+        }
+        if loaded > 0 {
+            ctx.request_repaint();
         }
     }
 
@@ -357,6 +510,7 @@ impl ManagerApp {
         let compare = |a: &ClipEntryMetadata, b: &ClipEntryMetadata| {
             let ordering = match sort_key {
                 ClipSortKey::Timestamp => a.timestamp.cmp(&b.timestamp),
+                ClipSortKey::Index => a.id.cmp(&b.id),
                 ClipSortKey::Type => a
                     .mime
                     .essence_str()
@@ -374,7 +528,8 @@ impl ManagerApp {
                     .cmp(&b.preview.trim().to_lowercase())
                     .then_with(|| a.mime.essence_str().cmp(b.mime.essence_str()))
                     .then_with(|| a.timestamp.cmp(&b.timestamp)),
-            };
+            }
+            .then_with(|| a.id.cmp(&b.id));
             match sort_direction {
                 SortDirection::Ascending => ordering,
                 SortDirection::Descending => ordering.reverse(),
@@ -395,21 +550,28 @@ impl ManagerApp {
         } else {
             (current + delta.unsigned_abs()).min(clips.len().saturating_sub(1))
         };
-        self.selected = clips.get(next).map(|clip| clip.id);
+        if let Some(id) = clips.get(next).map(|clip| clip.id) {
+            self.select_single(id);
+        } else {
+            self.selected = None;
+            self.multi_selected.clear();
+            self.reset_image_zoom();
+        }
     }
 
     pub(super) fn select_index(&mut self, clips: &[ClipEntryMetadata], index: usize) {
-        self.selected = clips.get(index).map(|clip| clip.id);
+        if let Some(id) = clips.get(index).map(|clip| clip.id) {
+            self.select_single(id);
+        } else {
+            self.selected = None;
+            self.multi_selected.clear();
+            self.reset_image_zoom();
+        }
     }
 
     pub(super) fn sync_selection(&mut self, filtered: &[ClipEntryMetadata]) {
-        if let Some(selected) = self.selected {
-            if !filtered.iter().any(|clip| clip.id == selected) {
-                self.selected = filtered.first().map(|clip| clip.id);
-            }
-        } else {
-            self.selected = filtered.first().map(|clip| clip.id);
-        }
+        selection::prune(&mut self.selected, &mut self.multi_selected, filtered);
+        self.prune_image_zoom();
     }
 
     pub(super) fn apply_subscription_events(&mut self, ctx: &egui::Context) {
@@ -457,6 +619,9 @@ impl ManagerApp {
                     if self.selected == Some(old_id) {
                         self.selected = Some(new_id);
                     }
+                    if self.multi_selected.remove(&old_id) {
+                        let _ = self.multi_selected.insert(new_id);
+                    }
                     if self.edit_state.as_ref().is_some_and(|state| state.id == old_id) {
                         self.edit_state = None;
                         self.status = String::from("Edited clip was replaced");
@@ -469,13 +634,8 @@ impl ManagerApp {
             let mut clips = std::mem::take(&mut self.clips);
             Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
             self.clips = clips;
-            if let Some(selected) = self.selected {
-                if !self.clips.iter().any(|clip| clip.id == selected) {
-                    self.selected = self.clips.first().map(|clip| clip.id);
-                }
-            } else {
-                self.selected = self.clips.first().map(|clip| clip.id);
-            }
+            selection::prune(&mut self.selected, &mut self.multi_selected, &self.clips);
+            self.prune_image_zoom();
             ctx.request_repaint();
         }
     }
@@ -561,5 +721,73 @@ fn run_save_job(
         save_dialog::SavePathSelection::Unavailable { tried } => {
             SaveJobResult::Unavailable { tried }
         }
+    }
+}
+
+fn combine_text_parts(parts: &[String], separator: &str, reverse: bool) -> String {
+    let mut ordered: Vec<&str> = parts.iter().map(String::as_str).collect();
+    if reverse {
+        ordered.reverse();
+    }
+    ordered.join(separator)
+}
+
+#[cfg(test)]
+mod tests {
+    use clipcat_base::ClipboardKind;
+    use time::macros::datetime;
+
+    use super::{ClipEntryMetadata, ClipSortKey, ManagerApp, SortDirection, combine_text_parts};
+
+    fn metadata(id: u64, timestamp: time::OffsetDateTime, preview: &str) -> ClipEntryMetadata {
+        ClipEntryMetadata {
+            id,
+            kind: ClipboardKind::Clipboard,
+            timestamp,
+            mime: mime::TEXT_PLAIN_UTF_8,
+            preview: String::from(preview),
+        }
+    }
+
+    #[test]
+    fn sort_by_index_orders_by_clip_id() {
+        let mut clips = vec![
+            metadata(3, datetime!(2026-01-01 00:00:03 UTC), "c"),
+            metadata(1, datetime!(2026-01-01 00:00:01 UTC), "a"),
+            metadata(2, datetime!(2026-01-01 00:00:02 UTC), "b"),
+        ];
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Index, SortDirection::Ascending);
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Index, SortDirection::Descending);
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![3, 2, 1]);
+    }
+
+    #[test]
+    fn sort_by_index_ignores_timestamps() {
+        let mut clips = vec![
+            metadata(1, datetime!(2026-01-03 00:00:00 UTC), "new"),
+            metadata(3, datetime!(2026-01-01 00:00:00 UTC), "old"),
+            metadata(2, datetime!(2026-01-02 00:00:00 UTC), "mid"),
+        ];
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Index, SortDirection::Ascending);
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn sort_by_timestamp_breaks_equal_timestamp_ties_by_id() {
+        let timestamp = datetime!(2026-01-01 00:00:00 UTC);
+        let mut clips = vec![metadata(5, timestamp, "five"), metadata(2, timestamp, "two")];
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Timestamp, SortDirection::Ascending);
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![2, 5]);
+    }
+
+    #[test]
+    fn combine_text_parts_joins_in_display_order_or_reversed() {
+        let parts = vec![String::from("one"), String::from("two"), String::from("three")];
+        assert_eq!(combine_text_parts(&parts, "\n", false), "one\ntwo\nthree");
+        assert_eq!(combine_text_parts(&parts, "\n", true), "three\ntwo\none");
+        assert_eq!(combine_text_parts(&parts, "", false), "onetwothree");
+        assert_eq!(combine_text_parts(&[], "\n", false), "");
     }
 }

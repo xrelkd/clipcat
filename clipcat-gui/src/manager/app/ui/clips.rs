@@ -3,8 +3,8 @@ use eframe::egui;
 use time::{UtcOffset, format_description::well_known::Rfc3339};
 
 use crate::manager::{
-    app::{ClipSortKey, ClipTypeFilter, ManagerApp, SortDirection},
-    preview::{PreviewContent, PreviewData, render_image_preview},
+    app::{ClipSortKey, ClipTypeFilter, ImageZoomState, ManagerApp, SortDirection},
+    preview::{PreviewContent, PreviewData, render_zoomed_image_preview, zoom_scale_for},
 };
 
 impl ManagerApp {
@@ -173,7 +173,12 @@ impl ManagerApp {
                 .selected_text(self.sort_key.label())
                 .width(96.0)
                 .show_ui(ui, |ui| {
-                    for key in [ClipSortKey::Timestamp, ClipSortKey::Type, ClipSortKey::Content] {
+                    for key in [
+                        ClipSortKey::Timestamp,
+                        ClipSortKey::Index,
+                        ClipSortKey::Type,
+                        ClipSortKey::Content,
+                    ] {
                         drop(ui.selectable_value(&mut self.sort_key, key, key.label()));
                     }
                 }),
@@ -236,6 +241,9 @@ impl ManagerApp {
             drop(ui.horizontal(|ui| {
                 drop(ui.heading("Clips"));
                 drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.is_multi_selecting() {
+                        drop(ui.small(format!("{} selected", self.selection_count())));
+                    }
                     drop(ui.small(format!("{}", filtered.len())));
                 }));
             }));
@@ -243,13 +251,14 @@ impl ManagerApp {
             drop(ui.separator());
             ui.add_space(4.0);
 
+            self.ensure_list_thumbnails(ui.ctx(), filtered);
             let _list = egui::ScrollArea::vertical()
                 .id_salt("clips-list")
                 .auto_shrink([false; 2])
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     for clip in filtered {
-                        self.render_list_row(ui, clip);
+                        self.render_list_row(ui, clip, filtered);
                     }
                 });
             self.scroll_to_selected = false;
@@ -260,11 +269,13 @@ impl ManagerApp {
         &mut self,
         ui: &mut egui::Ui,
         clip: &ClipEntryMetadata,
+        filtered: &[ClipEntryMetadata],
     ) {
         let preview = clip.preview.trim().replace('\n', " ");
         let label_text = if preview.is_empty() { format!("[{}]", clip.mime) } else { preview };
-        let selected = self.selected == Some(clip.id);
+        let selected = self.is_id_selected(clip.id);
         let mut clicked = false;
+        let mut double_clicked = false;
 
         drop(ui.horizontal(|ui| {
             ui.set_min_width(ui.available_width());
@@ -288,23 +299,40 @@ impl ManagerApp {
             let response =
                 ui.add_sized([width, 34.0], button).on_hover_cursor(egui::CursorIcon::PointingHand);
             clicked = response.clicked();
-            if self.scroll_to_selected && selected {
+            double_clicked = response.double_clicked();
+            if self.scroll_to_selected && self.selected == Some(clip.id) {
                 response.scroll_to_me(Some(egui::Align::Center));
-            }
-            if response.double_clicked() {
-                if self.is_editing() {
-                    self.cancel_edit();
-                }
-                self.selected = Some(clip.id);
-                self.pending_activate = true;
             }
         }));
 
-        if clicked {
-            if self.edit_state.as_ref().is_some_and(|state| state.id != clip.id) {
+        if double_clicked {
+            if self.is_editing() {
                 self.cancel_edit();
             }
-            self.selected = Some(clip.id);
+            self.select_single(clip.id);
+            self.pending_activate = true;
+            return;
+        }
+        if clicked {
+            let (ctrl_or_cmd, shift) = ui.ctx().input(|input| {
+                (input.modifiers.ctrl || input.modifiers.command, input.modifiers.shift)
+            });
+            if shift {
+                if self.edit_state.as_ref().is_some_and(|state| state.id != clip.id) {
+                    self.cancel_edit();
+                }
+                self.select_range(clip.id, filtered);
+            } else if ctrl_or_cmd {
+                if self.edit_state.as_ref().is_some_and(|state| state.id != clip.id) {
+                    self.cancel_edit();
+                }
+                self.toggle_selected(clip.id);
+            } else {
+                if self.edit_state.as_ref().is_some_and(|state| state.id != clip.id) {
+                    self.cancel_edit();
+                }
+                self.select_single(clip.id);
+            }
         }
     }
 
@@ -343,11 +371,17 @@ impl ManagerApp {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "preview pane renders metadata, controls, and content states"
+    )]
     pub(in crate::manager::app) fn render_preview(&mut self, ui: &mut egui::Ui) {
         let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8));
         let _frame = frame.show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            drop(ui.heading("Preview"));
+            drop(ui.horizontal(|ui| {
+                drop(ui.heading("Preview"));
+            }));
             ui.add_space(4.0);
             drop(ui.separator());
             ui.add_space(4.0);
@@ -416,7 +450,28 @@ impl ManagerApp {
                                 self.render_text_preview(ui, selected, &text);
                             }
                             Some(PreviewData { content: PreviewContent::Image(image), .. }) => {
-                                render_image_preview(ui, &image);
+                                let state =
+                                    self.image_zoom.get_or_insert_with(ImageZoomState::default);
+                                drop(ui.horizontal(|ui| {
+                                    if ui.small_button("-").clicked() {
+                                        state.scale = zoom_scale_for(*state, 1.0 / 1.25, 0.0);
+                                    }
+                                    drop(ui.label(format!("{:.0}%", state.scale * 100.0)));
+                                    if ui.small_button("+").clicked() {
+                                        state.scale = zoom_scale_for(*state, 1.25, 0.0);
+                                    }
+                                    if ui.small_button("Reset").clicked() {
+                                        state.scale = 1.0;
+                                    }
+                                    drop(ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            drop(ui.small("Alt/Ctrl+scroll to zoom"));
+                                        },
+                                    ));
+                                }));
+                                ui.add_space(6.0);
+                                render_zoomed_image_preview(ui, &image, state);
                             }
                             Some(PreviewData {
                                 content: PreviewContent::Unavailable(err), ..
@@ -548,12 +603,26 @@ impl ManagerApp {
         ui.add_space(6.0);
         drop(ui.horizontal(|ui| {
             let editing = self.is_editing();
-            let can_edit = self
-                .selected_metadata()
-                .is_some_and(|metadata| metadata.mime.type_() == mime::TEXT);
+            let multi = self.is_multi_selecting();
+            let selection_count = self.selection_count();
+            let can_edit = !multi
+                && self
+                    .selected_metadata()
+                    .is_some_and(|metadata| metadata.mime.type_() == mime::TEXT);
 
-            let delete = Self::action_button(ui, self.icons.delete.as_ref(), "Delete", true, false)
-                .on_hover_text("Delete selected clip (Del / Ctrl+D)");
+            let delete_label = if multi { "Delete Selected" } else { "Delete" };
+            let delete = Self::action_button(
+                ui,
+                self.icons.delete.as_ref(),
+                delete_label,
+                selection_count > 0,
+                false,
+            )
+            .on_hover_text(if multi {
+                "Delete selected clips (Del / Ctrl+D)"
+            } else {
+                "Delete selected clip (Del / Ctrl+D)"
+            });
             if delete.clicked() {
                 if editing {
                     self.cancel_edit();
@@ -561,7 +630,7 @@ impl ManagerApp {
                 self.delete_selected();
             }
 
-            let save = Self::action_button(ui, self.icons.save.as_ref(), "Save As", true, false)
+            let save = Self::action_button(ui, self.icons.save.as_ref(), "Save As", !multi, false)
                 .on_hover_text("Save selected clip to file (Ctrl+S)");
             if save.clicked() {
                 self.save_selected();
@@ -577,7 +646,7 @@ impl ManagerApp {
                 ui,
                 self.icons.edit.as_ref(),
                 edit_label,
-                can_edit || editing,
+                (can_edit || editing) && !multi,
                 false,
             )
             .on_hover_text(edit_hint);
@@ -585,12 +654,35 @@ impl ManagerApp {
                 self.toggle_edit(ctx);
             }
 
+            let can_combine = self.can_combine_selection();
+            let combine = Self::action_button(ui, None, "Combine", can_combine, false)
+                .on_hover_text(if selection_count >= 2 && !can_combine {
+                    "Only text clips can be combined"
+                } else {
+                    "Combine selected text clips into one clip (Ctrl+K)"
+                });
+            if combine.clicked() {
+                self.combine_selected();
+            }
+            drop(
+                ui.checkbox(&mut self.reverse_combine, "Reverse")
+                    .on_hover_text("Reverse selected clip order when combining"),
+            );
+
             drop(ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let promote =
-                    Self::action_button(ui, self.icons.promote.as_ref(), "Promote", !editing, true)
-                        .on_hover_text("Promote selected clip to clipboard (Enter)");
+                let promote = Self::action_button(
+                    ui,
+                    self.icons.promote.as_ref(),
+                    "Promote",
+                    !editing && !multi,
+                    true,
+                )
+                .on_hover_text("Promote selected clip to clipboard (Enter)");
                 if promote.clicked() && self.promote_selected() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if multi {
+                    drop(ui.small(format!("{selection_count} selected")));
                 }
             }));
         }));
@@ -613,14 +705,20 @@ impl ManagerApp {
                     .show(ui, |ui| {
                         for (key, action) in [
                             ("Enter", "Promote selected clip"),
+                            ("Ctrl+scroll / Alt+scroll", "Zoom image preview"),
                             ("Ctrl+E / i", "Edit text clip / save & exit edit"),
-                            ("Esc", "Cancel edit, or close manager"),
+                            ("Esc", "Cancel edit/selection, or close manager"),
                             ("Ctrl+W / q", "Close manager"),
                             ("Ctrl+S", "Save selected clip as file"),
-                            ("Del / Ctrl+D / x", "Delete selected clip"),
+                            ("Del / Ctrl+D / x", "Delete selected clip(s)"),
                             ("Ctrl+R / F5", "Refresh clips"),
                             ("Ctrl+F / /", "Focus search"),
                             ("j / k / ↑ / ↓ / Ctrl+N / Ctrl+P", "Move selection"),
+                            ("Shift+J/K / Shift+↑/↓", "Extend multi-selection"),
+                            ("Space / Ctrl+Click", "Toggle clip selection"),
+                            ("Shift+Click", "Select range"),
+                            ("Ctrl+A", "Select all visible clips"),
+                            ("Ctrl+K", "Combine selected text clips"),
                             ("PageDown / PageUp / Ctrl+U", "Move selection by page"),
                             ("g / G / Home / End", "Jump to first / last"),
                             ("F1 / ?", "Toggle this help"),

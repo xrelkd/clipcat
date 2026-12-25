@@ -22,6 +22,22 @@ pub enum Error {
         source: std::io::Error,
     },
 
+    /// Reading a configuration file failed.
+    #[snafu(display("Could not read configuration file `{}`, error: {source}", filename.display()))]
+    ReadConfigFile {
+        /// Configuration file path.
+        filename: PathBuf,
+        /// Underlying I/O error.
+        source: std::io::Error,
+    },
+
+    /// Serializing configuration failed.
+    #[snafu(display("Could not serialize configuration, error: {source}"))]
+    SerializeConfig {
+        /// Underlying TOML serialization error.
+        source: toml::ser::Error,
+    },
+
     /// Initializing configuration file failed.
     #[snafu(display("Could not initialize configuration file `{}`, error: {source}", filename.display()))]
     InitializeConfig {

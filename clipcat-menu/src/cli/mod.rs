@@ -102,8 +102,14 @@ pub enum Commands {
 
 #[derive(Clone, Subcommand)]
 pub enum ConfigCommand {
-    #[clap(about = "Print the built-in default configuration template")]
+    #[clap(about = "Print the current effective configuration")]
     Show,
+
+    #[clap(about = "Print the raw configuration file contents")]
+    Cat,
+
+    #[clap(name = "default", about = "Print the built-in default configuration template")]
+    DefaultTemplate,
 
     #[clap(about = "Print the resolved configuration file path")]
     Path,
@@ -153,6 +159,54 @@ impl Cli {
             Some(Commands::Config { command }) => {
                 match command {
                     ConfigCommand::Show => {
+                        let (config_path, explicit) = config_file.as_ref().map_or_else(
+                            || (Config::search_config_file_path(), false),
+                            |path| (path.clone(), true),
+                        );
+                        let mut config = match Config::load(&config_path) {
+                            Ok(config) => config,
+                            Err(err) => {
+                                if !explicit && err.is_not_found() {
+                                    eprintln!(
+                                        "Warning: config file {} not found, using built-in \
+                                         defaults. Run `clipcat-menu config init` to create one.",
+                                        config_path.display()
+                                    );
+                                    Config::default()
+                                } else {
+                                    return Err(Error::Config { source: err });
+                                }
+                            }
+                        };
+                        if let Some(log_level) = log_level {
+                            config.log.level = log_level;
+                        }
+                        let _finder = build_finder(
+                            finder,
+                            rofi_config,
+                            dmenu_config,
+                            fuzzel_config,
+                            custom_finder_config,
+                            &mut config,
+                        );
+                        let toml =
+                            toml::to_string_pretty(&config).context(error::SerializeConfigSnafu)?;
+                        std::io::stdout()
+                            .write_all(toml.as_bytes())
+                            .context(error::WriteStdoutSnafu)?;
+                    }
+                    ConfigCommand::Cat => {
+                        let path = config_file
+                            .as_ref()
+                            .map_or_else(Config::search_config_file_path, Clone::clone);
+                        let data = std::fs::read(&path)
+                            .context(error::ReadConfigFileSnafu { filename: path })?;
+                        std::io::stdout().write_all(&data).context(error::WriteStdoutSnafu)?;
+                        if !data.ends_with(b"\n") {
+                            std::io::stdout().write_all(b"\n").context(error::WriteStdoutSnafu)?;
+                        }
+                    }
+                    ConfigCommand::DefaultTemplate => {
                         std::io::stdout()
                             .write_all(DEFAULT_CONFIG_TOML)
                             .context(error::WriteStdoutSnafu)?;
@@ -506,6 +560,21 @@ mod tests {
     fn parse_config_show() {
         let cli = Cli::try_parse_from(["clipcat-menu", "config", "show"]).unwrap();
         assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Show })));
+    }
+
+    #[test]
+    fn parse_config_default() {
+        let cli = Cli::try_parse_from(["clipcat-menu", "config", "default"]).unwrap();
+        assert!(matches!(
+            cli.commands,
+            Some(Commands::Config { command: ConfigCommand::DefaultTemplate })
+        ));
+    }
+
+    #[test]
+    fn parse_config_cat() {
+        let cli = Cli::try_parse_from(["clipcat-menu", "config", "cat"]).unwrap();
+        assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Cat })));
     }
 
     #[test]

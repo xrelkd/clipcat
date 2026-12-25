@@ -1,6 +1,6 @@
 # Default configuration for clipcat-menu.
 #
-# This file is embedded in the binary and shown by `clipcat-menu config show`.
+# This file is embedded in the binary and shown by `clipcat-menu config default`.
 # Most fields can be omitted; omitted fields use their built-in defaults.
 #
 # Environment-dependent defaults (such as the local gRPC socket path derived

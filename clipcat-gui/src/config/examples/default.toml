@@ -1,6 +1,6 @@
 # Default configuration for clipcat-gui.
 #
-# This file is embedded in the binary and shown by `clipcat-gui config show`.
+# This file is embedded in the binary and shown by `clipcat-gui config default`.
 # Most fields can be omitted; omitted fields use their built-in defaults.
 #
 # Environment-dependent defaults (such as the local gRPC socket path derived
@@ -44,6 +44,10 @@ menu_length = 20
 # Ordered save-file dialog backends to try for "Save As".
 # Supported values: "rfd", "zenity", "kdialog", "yad".
 save_dialog_backends = ["rfd", "zenity", "kdialog", "yad"]
+
+# Separator inserted between clips when combining multiple text clips (Ctrl+K).
+# Supports "\n", "\r", "\t", and "\\" escape sequences.
+combine_separator = "\\n"
 
 [manager.font]
 # Font family names to try first for fallback/proportional rendering.
