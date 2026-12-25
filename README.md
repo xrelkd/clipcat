@@ -178,7 +178,7 @@ On X11 and Wayland, there are multiple clipboard-like selections:
 Clipcat can watch any combination of these selections using `enable_clipboard` and `enable_primary` in the `[watcher]` section of your configuration.
 
 > [!Tip]
-> If you want to track only standard Ctrl+C copying, set `enable_primary = false` and `synchronize_selection_with_clipboard = false`.
+> If you want to track only standard Ctrl+C copying, set `enable_primary = false` and disable selection sync (`synchronize_selection_with_clipboard = false`, or set `[selection_sync]` targets to empty lists).
 
 ### List of Implementations
 
@@ -556,11 +556,20 @@ daemonize = true
 # Maximum number of clips in history.
 max_history = 50
 
-# Synchronize the primary selection with clipboard selection.
-# When enabled, copying to clipboard will also update the primary selection,
-# and vice versa. This is useful for X11 environments where both selections
-# are commonly used together.
-synchronize_selection_with_clipboard = true
+# Legacy toggle: synchronize clipboard and primary selections in both directions.
+# Ignored when `[selection_sync]` is set.
+#synchronize_selection_with_clipboard = true
+
+# Fine-grained selection synchronization rules.
+# When set, this takes precedence over `synchronize_selection_with_clipboard`.
+# Each field lists target selections to update when a clip is captured from
+# that source selection. Supported values: "clipboard", "primary", "secondary".
+# Remove `secondary` entries if you do not use X11 secondary selection.
+# Note: `secondary` is X11-only; on Wayland it is unsupported and will be skipped.
+[selection_sync]
+clipboard = ["primary", "secondary"]
+primary = ["clipboard", "secondary"]
+secondary = ["clipboard", "primary"]
 
 # Clears the history on startup when set to true
 clear_history_on_start = false
