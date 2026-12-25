@@ -14,8 +14,25 @@ use crate::{
 
 fn make_text(text: &str) -> ClipEntry { ClipEntry::from_string(text, ClipboardKind::Clipboard) }
 
-async fn build_coordinator(
+fn no_sync_targets() -> [Vec<ClipboardKind>; ClipboardKind::MAX_LENGTH] {
+    [Vec::new(), Vec::new(), Vec::new()]
+}
+
+fn bidirectional_sync_targets() -> [Vec<ClipboardKind>; ClipboardKind::MAX_LENGTH] {
+    [vec![ClipboardKind::Primary], vec![ClipboardKind::Clipboard], Vec::new()]
+}
+
+fn full_three_way_sync_targets() -> [Vec<ClipboardKind>; ClipboardKind::MAX_LENGTH] {
+    [
+        vec![ClipboardKind::Primary, ClipboardKind::Secondary],
+        vec![ClipboardKind::Clipboard, ClipboardKind::Secondary],
+        vec![ClipboardKind::Clipboard, ClipboardKind::Primary],
+    ]
+}
+
+async fn build_coordinator_with_targets(
     dir: &tempfile::TempDir,
+    selection_sync_targets: [Vec<ClipboardKind>; ClipboardKind::MAX_LENGTH],
 ) -> (Coordinator, Arc<LocalPlatformClipboard>, ClipboardWatcherOptions) {
     let (notification, _worker) = Notification::new_dummy();
     let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
@@ -39,10 +56,16 @@ async fn build_coordinator(
         snippet_manager,
         crate::coordinator::Config {
             history_flush_interval: Duration::from_millis(100),
-            synchronize_selection_with_clipboard: false,
+            selection_sync_targets,
         },
     );
     (coordinator, platform_clipboard, opts)
+}
+
+async fn build_coordinator(
+    dir: &tempfile::TempDir,
+) -> (Coordinator, Arc<LocalPlatformClipboard>, ClipboardWatcherOptions) {
+    build_coordinator_with_targets(dir, no_sync_targets()).await
 }
 
 #[tokio::test]
@@ -230,7 +253,8 @@ async fn remove_handles_snippets_and_regular_clips() {
 #[tokio::test]
 async fn sync_clipboard_to_primary_when_enabled() {
     let dir = tempfile::tempdir().unwrap();
-    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+    let (coordinator, _clipboard, _opts) =
+        build_coordinator_with_targets(&dir, bidirectional_sync_targets()).await;
     let clip = make_text("hello");
     let id = coordinator.insert_normal(clip).await.unwrap();
 
@@ -243,7 +267,8 @@ async fn sync_clipboard_to_primary_when_enabled() {
 #[tokio::test]
 async fn sync_primary_to_clipboard_when_enabled() {
     let dir = tempfile::tempdir().unwrap();
-    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+    let (coordinator, _clipboard, _opts) =
+        build_coordinator_with_targets(&dir, bidirectional_sync_targets()).await;
     let clip = ClipEntry::from_string("from-primary", ClipboardKind::Primary);
     let id = coordinator.insert_normal(clip).await.unwrap();
 
@@ -256,7 +281,8 @@ async fn sync_primary_to_clipboard_when_enabled() {
 #[tokio::test]
 async fn sync_does_not_touch_secondary_selection() {
     let dir = tempfile::tempdir().unwrap();
-    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+    let (coordinator, _clipboard, _opts) =
+        build_coordinator_with_targets(&dir, bidirectional_sync_targets()).await;
 
     let clipboard_clip = make_text("clipboard-only");
     let clipboard_id = coordinator.insert_normal(clipboard_clip).await.unwrap();
@@ -282,7 +308,8 @@ async fn sync_does_not_touch_secondary_selection() {
 #[tokio::test]
 async fn sync_ignores_secondary_source() {
     let dir = tempfile::tempdir().unwrap();
-    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+    let (coordinator, _clipboard, _opts) =
+        build_coordinator_with_targets(&dir, bidirectional_sync_targets()).await;
 
     let secondary_clip = ClipEntry::from_string("secondary", ClipboardKind::Secondary);
     let secondary_id = coordinator.insert_normal(secondary_clip).await.unwrap();
@@ -300,7 +327,8 @@ async fn sync_ignores_secondary_source() {
 #[tokio::test]
 async fn sync_is_idempotent_when_target_already_has_same_clip() {
     let dir = tempfile::tempdir().unwrap();
-    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+    let (coordinator, _clipboard, _opts) =
+        build_coordinator_with_targets(&dir, bidirectional_sync_targets()).await;
 
     let clip = make_text("same");
     let id = coordinator.insert_normal(clip).await.unwrap();
@@ -316,7 +344,8 @@ async fn sync_is_idempotent_when_target_already_has_same_clip() {
 #[tokio::test]
 async fn sync_overwrites_target_when_target_has_different_clip() {
     let dir = tempfile::tempdir().unwrap();
-    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+    let (coordinator, _clipboard, _opts) =
+        build_coordinator_with_targets(&dir, bidirectional_sync_targets()).await;
 
     let old_primary = ClipEntry::from_string("old-primary", ClipboardKind::Primary);
     let old_primary_id = coordinator.insert_normal(old_primary).await.unwrap();
@@ -337,4 +366,99 @@ async fn sync_overwrites_target_when_target_has_different_clip() {
         coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap().id(),
         new_clipboard_id
     );
+}
+
+#[tokio::test]
+async fn sync_three_way_from_clipboard_propagates_to_primary_and_secondary() {
+    let dir = tempfile::tempdir().unwrap();
+    let (coordinator, _clipboard, _opts) =
+        build_coordinator_with_targets(&dir, full_three_way_sync_targets()).await;
+
+    let clip = make_text("all");
+    let id = coordinator.insert_normal(clip).await.unwrap();
+
+    coordinator.sync_clip_across_clipboards(id, ClipboardKind::Clipboard).await;
+
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap().id(), id);
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Primary).await.unwrap().id(), id);
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Secondary).await.unwrap().id(), id);
+}
+
+#[tokio::test]
+async fn sync_three_way_from_secondary_propagates_to_clipboard_and_primary() {
+    let dir = tempfile::tempdir().unwrap();
+    let (coordinator, _clipboard, _opts) =
+        build_coordinator_with_targets(&dir, full_three_way_sync_targets()).await;
+
+    let clip = ClipEntry::from_string("from-secondary", ClipboardKind::Secondary);
+    let id = coordinator.insert_normal(clip).await.unwrap();
+
+    coordinator.sync_clip_across_clipboards(id, ClipboardKind::Secondary).await;
+
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap().id(), id);
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Primary).await.unwrap().id(), id);
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Secondary).await.unwrap().id(), id);
+}
+
+#[tokio::test]
+async fn sync_custom_targets_allow_fine_grained_direction() {
+    let dir = tempfile::tempdir().unwrap();
+    let targets = [vec![ClipboardKind::Secondary], Vec::new(), vec![ClipboardKind::Primary]];
+    let (coordinator, _clipboard, _opts) = build_coordinator_with_targets(&dir, targets).await;
+
+    let clip = make_text("custom");
+    let id = coordinator.insert_normal(clip).await.unwrap();
+    coordinator.sync_clip_across_clipboards(id, ClipboardKind::Clipboard).await;
+
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Secondary).await.unwrap().id(), id);
+    assert!(coordinator.get_current_clip(ClipboardKind::Primary).await.is_none());
+}
+
+#[tokio::test]
+async fn sync_disabled_when_no_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+
+    let clip = make_text("isolated");
+    let id = coordinator.insert_normal(clip).await.unwrap();
+    coordinator.sync_clip_across_clipboards(id, ClipboardKind::Clipboard).await;
+
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap().id(), id);
+    assert!(coordinator.get_current_clip(ClipboardKind::Primary).await.is_none());
+    assert!(coordinator.get_current_clip(ClipboardKind::Secondary).await.is_none());
+}
+
+#[tokio::test]
+async fn sync_self_and_duplicate_targets_are_safe() {
+    let dir = tempfile::tempdir().unwrap();
+    let targets = [
+        vec![
+            ClipboardKind::Clipboard,
+            ClipboardKind::Primary,
+            ClipboardKind::Secondary,
+            ClipboardKind::Clipboard,
+            ClipboardKind::Primary,
+        ],
+        vec![
+            ClipboardKind::Primary,
+            ClipboardKind::Secondary,
+            ClipboardKind::Clipboard,
+            ClipboardKind::Primary,
+        ],
+        vec![
+            ClipboardKind::Primary,
+            ClipboardKind::Secondary,
+            ClipboardKind::Clipboard,
+            ClipboardKind::Secondary,
+        ],
+    ];
+    let (coordinator, _clipboard, _opts) = build_coordinator_with_targets(&dir, targets).await;
+
+    let clip = make_text("loop-safe");
+    let id = coordinator.insert_normal(clip).await.unwrap();
+    coordinator.sync_clip_across_clipboards(id, ClipboardKind::Clipboard).await;
+
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap().id(), id);
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Primary).await.unwrap().id(), id);
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Secondary).await.unwrap().id(), id);
 }

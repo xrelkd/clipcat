@@ -1,5 +1,7 @@
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
+use clipcat_base::ClipboardKind;
+
 use crate::ClipboardWatcherOptions;
 
 pub const DEFAULT_MAX_HISTORY: usize = 50;
@@ -24,7 +26,7 @@ pub struct Config {
 
     pub clear_history_on_start: bool,
 
-    pub synchronize_selection_with_clipboard: bool,
+    pub selection_sync_targets: [Vec<ClipboardKind>; ClipboardKind::MAX_LENGTH],
 
     pub history_file_path: PathBuf,
 
