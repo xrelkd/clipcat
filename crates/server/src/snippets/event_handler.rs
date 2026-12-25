@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 use clipcat_base::{ClipEntry, ClipSnippetMeta, SnippetSourceKind};
@@ -31,14 +32,14 @@ impl SnippetWatcherEventReceiver {
 }
 
 pub struct EventHandler {
-    file_path_to_id: HashMap<PathBuf, u64>,
+    file_path_to_id: Arc<Mutex<HashMap<PathBuf, u64>>>,
     managed_dir: PathBuf,
     event_sender: broadcast::Sender<SnippetWatcherEvent>,
 }
 
 impl EventHandler {
     pub fn new(
-        file_path_to_id: HashMap<PathBuf, u64>,
+        file_path_to_id: Arc<Mutex<HashMap<PathBuf, u64>>>,
         managed_dir: PathBuf,
     ) -> (Self, broadcast::Sender<SnippetWatcherEvent>) {
         let (event_sender, _event_receiver) = broadcast::channel(64);
@@ -59,7 +60,14 @@ impl EventHandler {
             // insert new snippet to clipboard manager
             if let Some((clip, meta)) = load(&file_path, &self.managed_dir) {
                 let id = clip.id();
-                if let Some(old_id) = self.file_path_to_id.insert(file_path, id) {
+                let old_id = {
+                    let mut map = self
+                        .file_path_to_id
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    map.insert(file_path, id)
+                };
+                if let Some(old_id) = old_id {
                     if old_id == id {
                         continue;
                     }
@@ -77,7 +85,12 @@ impl EventHandler {
     pub fn on_snippet_removed(&mut self, paths: Vec<PathBuf>) {
         for file_path in paths {
             tracing::info!("Snippet `{}` is removed", file_path.display());
-            if let Some(id) = self.file_path_to_id.remove(&file_path) {
+            let id = {
+                let mut map =
+                    self.file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                map.remove(&file_path)
+            };
+            if let Some(id) = id {
                 // remove snippet from clipboard manager
                 tracing::info!("Remove clip {id}");
                 drop(self.event_sender.send(SnippetWatcherEvent::Remove(id)));
@@ -168,7 +181,11 @@ fn infer_file_mime(path: &Path, data: &[u8]) -> Option<mime::Mime> {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, io::Write};
+    use std::{
+        collections::HashMap,
+        io::Write,
+        sync::{Arc, Mutex},
+    };
 
     use super::{EventHandler, SnippetWatcherEvent, load};
 
@@ -219,7 +236,8 @@ mod tests {
         let path = dir.path().join("snippet.txt");
         std::fs::write(&path, "first").unwrap();
 
-        let (mut handler, sender) = EventHandler::new(HashMap::new(), dir.path().to_path_buf());
+        let (mut handler, sender) =
+            EventHandler::new(Arc::new(Mutex::new(HashMap::new())), dir.path().to_path_buf());
         let mut receiver = EventHandler::subscribe(&sender);
         handler.on_snippet_modified(vec![path]);
 
@@ -241,7 +259,8 @@ mod tests {
 
         let mut map = HashMap::new();
         let _unused = map.insert(path.clone(), old_clip.id());
-        let (mut handler, sender) = EventHandler::new(map, dir.path().to_path_buf());
+        let (mut handler, sender) =
+            EventHandler::new(Arc::new(Mutex::new(map)), dir.path().to_path_buf());
         let mut receiver = EventHandler::subscribe(&sender);
 
         std::fs::write(&path, "second").unwrap();
@@ -270,7 +289,8 @@ mod tests {
 
         let mut map = HashMap::new();
         let _unused = map.insert(path.clone(), clip.id());
-        let (mut handler, sender) = EventHandler::new(map, dir.path().to_path_buf());
+        let (mut handler, sender) =
+            EventHandler::new(Arc::new(Mutex::new(map)), dir.path().to_path_buf());
         let mut receiver = EventHandler::subscribe(&sender);
 
         handler.on_snippet_removed(vec![path]);
@@ -286,7 +306,8 @@ mod tests {
     fn on_snippet_removed_ignores_unknown_path() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("unknown.txt");
-        let (mut handler, sender) = EventHandler::new(HashMap::new(), dir.path().to_path_buf());
+        let (mut handler, sender) =
+            EventHandler::new(Arc::new(Mutex::new(HashMap::new())), dir.path().to_path_buf());
         let mut receiver = EventHandler::subscribe(&sender);
         handler.on_snippet_removed(vec![path]);
         assert!(receiver.event_receiver.try_recv().is_err());

@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex as StdMutex},
 };
 
 use clipcat_base::{ClipEntry, ClipSnippetMeta, SnippetSourceKind};
@@ -22,6 +23,7 @@ pub(super) struct SnippetManagerInner {
     configs: Vec<config::SnippetConfig>,
     managed_dir: PathBuf,
     records: RwLock<HashMap<u64, ClipSnippetMeta>>,
+    file_path_to_id: Arc<StdMutex<HashMap<PathBuf, u64>>>,
     event_sender: broadcast::Sender<super::SnippetWatcherEvent>,
     _watcher: notify::RecommendedWatcher,
 }
@@ -35,8 +37,8 @@ impl SnippetManagerInner {
             .await
             .context(error::CreateManagedSnippetDirectorySnafu { path: managed_dir.clone() })?;
 
-        let mut file_path_to_id: HashMap<PathBuf, u64> = HashMap::new();
         let mut watch_paths: Vec<PathBuf> = Vec::new();
+        let file_path_to_id = Arc::new(StdMutex::new(HashMap::new()));
         for config in configs {
             match config {
                 config::SnippetConfig::File { path, .. }
@@ -55,11 +57,14 @@ impl SnippetManagerInner {
         );
         for item in &all_loaded {
             if let Some(path) = &item.meta.path {
-                let _ = file_path_to_id.insert(path.clone(), item.entry.id());
+                let mut map =
+                    file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let _ = map.insert(path.clone(), item.entry.id());
             }
         }
 
-        let (event_handler, event_sender) = EventHandler::new(file_path_to_id, managed_dir.clone());
+        let (event_handler, event_sender) =
+            EventHandler::new(file_path_to_id.clone(), managed_dir.clone());
         let mut watcher =
             notify::recommended_watcher(event_handler).context(error::CreateFileWatcherSnafu)?;
         for path in &watch_paths {
@@ -77,6 +82,7 @@ impl SnippetManagerInner {
             configs: configs.to_vec(),
             managed_dir,
             records: RwLock::new(records_map),
+            file_path_to_id,
             event_sender,
             _watcher: watcher,
         })
@@ -130,10 +136,15 @@ impl SnippetManagerInner {
 
         let record = ClipSnippetMeta {
             name: name.unwrap_or_else(|| file_name.clone()),
-            path: Some(path),
+            path: Some(path.clone()),
             writable: true,
             source_kind: SnippetSourceKind::ManagedFile,
         };
+        {
+            let mut map =
+                self.file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = map.insert(path, clip.id());
+        }
         drop(self.records.write().await.insert(clip.id(), record.clone()));
         Ok(LoadedSnippet { entry: clip, meta: record })
     }
@@ -180,6 +191,11 @@ impl SnippetManagerInner {
         )
         .map_err(|_| Error::InvalidSnippetContent)?;
 
+        if let Some(path) = &record.path {
+            let mut map =
+                self.file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = map.insert(path.clone(), clip.id());
+        }
         let mut records = self.records.write().await;
         drop(records.remove(&id));
         drop(records.insert(clip.id(), record.clone()));
@@ -205,12 +221,25 @@ impl SnippetManagerInner {
             }
         }
 
+        if let Some(path) = &record.path {
+            let mut map =
+                self.file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = map.remove(path);
+        }
         drop(self.records.write().await.remove(&id));
         Ok(true)
     }
 
     pub(super) async fn forget_snippet(&self, id: u64) -> bool {
-        self.records.write().await.remove(&id).is_some()
+        let removed = self.records.write().await.remove(&id);
+        if let Some(record) = &removed
+            && let Some(path) = &record.path
+        {
+            let mut map =
+                self.file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = map.remove(path);
+        }
+        removed.is_some()
     }
 
     pub(super) fn subscribe(&self) -> super::SnippetWatcherEventReceiver {
