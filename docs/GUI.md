@@ -65,32 +65,41 @@ The manager window has three pages:
 ### Clips page features
 
 - Search/filter clips by text.
-- Filter by type: `All`, `Text`, `Image`.
+- Filter by type: `All`, `Text`, `Image`, `Snippets`.
 - Sort by `Timestamp`, `Type`, or `Content` (ascending/descending).
 - Preview selected clip (text or image preview).
 - Promote selected clip to the current clipboard.
-- Delete selected clip.
+- Delete selected clip(s) (supports multi-selection).
 - Save selected clip to a file ("Save As").
-- Edit text clips in place.
+- Make a selected clip into a managed snippet on the daemon (**Make Snippet**).
+- Edit text clips in place (including writable text snippets; image snippet editing is not supported).
+- Combine selected text clips into one clip (with optional reverse order).
+- Snippet clips are marked in the list/preview metadata (name, source, path, writable/read-only).
 - Live refresh from daemon subscription events.
 - Persistent UI state (window size, page, filter/sort preferences).
 
 ### Keyboard shortcuts
 
-| Shortcut                                    | Action                                 |
-| ------------------------------------------- | -------------------------------------- |
-| `Enter`                                     | Promote selected clip                  |
-| `Ctrl+E` / `i`                              | Edit text clip / save & exit edit mode |
-| `Esc`                                       | Cancel edit, or close manager          |
-| `Ctrl+W` / `q`                              | Close manager                          |
-| `Ctrl+S`                                    | Save selected clip as file             |
-| `Del` / `Ctrl+D` / `x`                      | Delete selected clip                   |
-| `Ctrl+R` / `F5`                             | Refresh clips                          |
-| `Ctrl+F` / `/`                              | Focus search                           |
-| `j` / `k` / `↑` / `↓` / `Ctrl+N` / `Ctrl+P` | Move selection                         |
-| `PageDown` / `PageUp` / `Ctrl+U`            | Move selection by page                 |
-| `g` / `G` / `Home` / `End`                  | Jump to first / last                   |
-| `F1` / `?`                                  | Toggle help                            |
+| Shortcut                                    | Action                                  |
+| ------------------------------------------- | --------------------------------------- |
+| `Enter`                                     | Promote selected clip                   |
+| `Ctrl+scroll` / `Alt+scroll`                | Zoom image preview                      |
+| `Ctrl+E` / `i`                              | Edit text clip / save & exit edit mode  |
+| `Esc`                                       | Cancel edit/selection, or close manager |
+| `Ctrl+W` / `q`                              | Close manager                           |
+| `Ctrl+S`                                    | Save selected clip as file              |
+| `Del` / `Ctrl+D` / `x`                      | Delete selected clip(s)                 |
+| `Ctrl+R` / `F5`                             | Refresh clips                           |
+| `Ctrl+F` / `/`                              | Focus search                            |
+| `j` / `k` / `↑` / `↓` / `Ctrl+N` / `Ctrl+P` | Move selection                          |
+| `Shift+J/K` / `Shift+↑/↓`                   | Extend multi-selection                  |
+| `Space` / `Ctrl+Click`                      | Toggle clip selection                   |
+| `Shift+Click`                               | Select range                            |
+| `Ctrl+A`                                    | Select all visible clips                |
+| `Ctrl+K`                                    | Combine selected text clips             |
+| `PageDown` / `PageUp` / `Ctrl+U`            | Move selection by page                  |
+| `g` / `G` / `Home` / `End`                  | Jump to first / last                    |
+| `F1` / `?`                                  | Toggle help                             |
 
 Notes:
 

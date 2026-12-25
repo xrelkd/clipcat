@@ -293,7 +293,7 @@ clipcat-gui manager --page status
 - Launch from desktop app launcher (installed `.desktop` entry) or run `clipcat-gui`.
 - Auto-start local `clipcatd` when needed (`daemon.autostart = "if_needed"` by default).
 - Use the **tray menu** to quickly promote recent clips.
-- Use the **manager window** to search/filter/sort clips, preview text/images, promote, delete, save as file, and edit text clips.
+- Use the **manager window** to search/filter/sort clips, preview text/images, promote, delete, save as file, edit text clips, make clips into managed snippets, and combine selected text clips.
 - View **Status/About** pages (daemon version, watcher state, endpoint, config path).
 - Customize behavior via `clipcat-gui config ...` (save dialog backends, fonts, preview length, tray menu length, endpoint/autostart, logging).
 
