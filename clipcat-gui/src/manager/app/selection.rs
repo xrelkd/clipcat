@@ -167,6 +167,7 @@ mod tests {
                 timestamp,
                 mime: mime::TEXT_PLAIN_UTF_8,
                 preview: format!("clip-{id}"),
+                category: clipcat_base::ClipEntryCategory::Normal,
             })
             .collect()
     }

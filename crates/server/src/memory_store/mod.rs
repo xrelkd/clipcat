@@ -10,16 +10,16 @@ use tokio::sync::{Mutex, broadcast};
 
 use self::state::ClipStoreState;
 pub use self::{config::Config, error::Error};
-use crate::platform_clipboard::PlatformClipboard;
+use crate::{platform_clipboard::PlatformClipboard, snippets::LoadedSnippet};
 
 #[derive(Clone, Debug)]
 pub enum ClipStoreEvent {
-    Inserted { entry: ClipEntry },
+    Inserted { entry: ClipEntry, category: clipcat_base::ClipEntryCategory },
     Removed { id: u64 },
     BatchRemoved { ids: Vec<u64> },
     Cleared,
     Marked { id: u64, kind: ClipboardKind },
-    Replaced { old_id: u64, new_entry: ClipEntry },
+    Replaced { old_id: u64, new_entry: ClipEntry, category: clipcat_base::ClipEntryCategory },
 }
 
 #[derive(Clone)]
@@ -40,7 +40,11 @@ impl MemoryStore {
 
     pub async fn import(&self, clips: &[ClipEntry]) { self.state.lock().await.import(clips); }
 
-    pub async fn insert_snippets(&self, snippets: &[ClipEntry]) {
+    pub async fn insert_snippet(&self, snippet: LoadedSnippet) -> u64 {
+        self.state.lock().await.insert_snippet(snippet)
+    }
+
+    pub async fn insert_snippets(&self, snippets: &[LoadedSnippet]) {
         self.state.lock().await.insert_snippets(snippets);
     }
 
@@ -65,10 +69,6 @@ impl MemoryStore {
     #[cfg(test)]
     pub async fn is_empty(&self) -> bool { self.state.lock().await.is_empty() }
 
-    pub async fn remove_snippet(&self, id: u64) -> bool {
-        self.state.lock().await.remove_snippet(id)
-    }
-
     pub async fn remove(&self, id: u64) -> bool { self.state.lock().await.remove(id) }
 
     pub async fn remove_batch(&self, ids: &[u64]) -> Vec<u64> {
@@ -79,6 +79,10 @@ impl MemoryStore {
 
     pub async fn replace(&self, old_id: u64, data: &[u8], mime: &mime::Mime) -> (bool, u64) {
         self.state.lock().await.replace(old_id, data, mime)
+    }
+
+    pub async fn replace_snippet(&self, old_id: u64, snippet: LoadedSnippet) -> (bool, u64) {
+        self.state.lock().await.replace_snippet(old_id, snippet)
     }
 
     pub async fn mark(
@@ -342,7 +346,9 @@ mod tests {
         for expected_id in ids {
             let received = rx.try_recv().expect("subscriber should receive event");
             match received {
-                ClipStoreEvent::Inserted { entry } => assert_eq!(entry.id(), expected_id),
+                ClipStoreEvent::Inserted { entry, category: _ } => {
+                    assert_eq!(entry.id(), expected_id);
+                }
                 other => panic!("expected Inserted event, got {other:?}"),
             }
         }
@@ -376,7 +382,8 @@ mod tests {
 
         let received = rx.try_recv().expect("subscriber should receive replace event");
         match received {
-            ClipStoreEvent::Replaced { old_id: got_old_id, new_entry } => {
+            ClipStoreEvent::Replaced { old_id: got_old_id, new_entry, category } => {
+                assert_eq!(category, clipcat_base::ClipEntryCategory::Normal);
                 assert_eq!(got_old_id, old_id);
                 assert_eq!(new_entry.id(), new_id);
                 assert_eq!(new_entry.as_bytes(), b"transformed");

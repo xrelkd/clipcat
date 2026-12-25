@@ -64,14 +64,20 @@ mod tests {
         let v = d.generate_input(&clips);
         assert_eq!(v, "");
 
-        let clips = vec![ClipEntry::from_string("abcde", KIND).metadata(None)];
+        let clips = vec![
+            ClipEntry::from_string("abcde", KIND)
+                .metadata(None, clipcat_base::ClipEntryCategory::Normal),
+        ];
         let v = d.generate_input(&clips);
         assert_eq!(v, "0: abcde");
 
         let clips = vec![
-            ClipEntry::from_string("abcde", KIND).metadata(None),
-            ClipEntry::from_string("АбВГД", KIND).metadata(None),
-            ClipEntry::from_string("あいうえお", KIND).metadata(None),
+            ClipEntry::from_string("abcde", KIND)
+                .metadata(None, clipcat_base::ClipEntryCategory::Normal),
+            ClipEntry::from_string("АбВГД", KIND)
+                .metadata(None, clipcat_base::ClipEntryCategory::Normal),
+            ClipEntry::from_string("あいうえお", KIND)
+                .metadata(None, clipcat_base::ClipEntryCategory::Normal),
         ];
 
         let v = d.generate_input(&clips);

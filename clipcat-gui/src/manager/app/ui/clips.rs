@@ -28,6 +28,12 @@ impl ManagerApp {
                     self.render_top_bar(ui);
                     self.render_toolbar(ui);
 
+                    // Actions/toolbar may mutate clips in this frame; refresh
+                    // the snapshot so the list reflects the latest state
+                    // immediately.
+                    let filtered = self.filtered_clips();
+                    self.sync_selection(&filtered);
+
                     let total_width = ui.available_width().max(1.0);
                     let gap = 12.0;
                     let left_width = (total_width * 0.42).clamp(300.0, 420.0);
@@ -198,10 +204,14 @@ impl ManagerApp {
                 .selected_text(self.type_filter.label())
                 .width(96.0)
                 .show_ui(ui, |ui| {
-                    for filter in [ClipTypeFilter::All, ClipTypeFilter::Text, ClipTypeFilter::Image]
-                    {
+                    for filter in [
+                        ClipTypeFilter::All,
+                        ClipTypeFilter::Text,
+                        ClipTypeFilter::Image,
+                        ClipTypeFilter::Snippet,
+                    ] {
                         let icon = match filter {
-                            ClipTypeFilter::All => None,
+                            ClipTypeFilter::All | ClipTypeFilter::Snippet => None,
                             ClipTypeFilter::Text => self.icons.text.as_ref(),
                             ClipTypeFilter::Image => self.icons.image.as_ref(),
                         };
@@ -350,6 +360,14 @@ impl ManagerApp {
             ));
         } else {
             let (_id, _rect) = ui.allocate_space(egui::vec2(36.0, 32.0));
+        }
+
+        if let Some(snippet) = clip.category.snippet() {
+            let label = if snippet.writable { "S" } else { "S🔒" };
+            drop(ui.add_sized(
+                [28.0, 32.0],
+                egui::Label::new(egui::RichText::new(label).small().strong()),
+            ));
         }
     }
 
@@ -528,6 +546,27 @@ impl ManagerApp {
                 Self::render_metadata_row(ui, "Type", type_name);
                 Self::render_metadata_row(ui, "MIME", metadata.mime.as_ref());
                 Self::render_metadata_row(ui, "Kind", metadata.kind.as_str());
+                if let Some(snippet) = metadata.category.snippet() {
+                    let source = match snippet.source_kind {
+                        clipcat_base::SnippetSourceKind::Inline => "Snippet (inline)",
+                        clipcat_base::SnippetSourceKind::File => "Snippet (file)",
+                        clipcat_base::SnippetSourceKind::Directory => "Snippet (directory)",
+                        clipcat_base::SnippetSourceKind::ManagedFile => "Snippet (managed)",
+                        clipcat_base::SnippetSourceKind::Unknown => "Snippet",
+                    };
+                    Self::render_metadata_row(ui, "Source", source);
+                    if !snippet.name.is_empty() {
+                        Self::render_metadata_row(ui, "Name", &snippet.name);
+                    }
+                    if let Some(path) = &snippet.path {
+                        Self::render_metadata_row(ui, "Path", &path.to_string_lossy());
+                    }
+                    Self::render_metadata_row(
+                        ui,
+                        "Writable",
+                        if snippet.writable { "Yes" } else { "No (read-only)" },
+                    );
+                }
                 if let Some(dimensions) = dimensions {
                     Self::render_metadata_row(ui, "Dimensions", &dimensions);
                 }
@@ -606,9 +645,10 @@ impl ManagerApp {
             let multi = self.is_multi_selecting();
             let selection_count = self.selection_count();
             let can_edit = !multi
-                && self
-                    .selected_metadata()
-                    .is_some_and(|metadata| metadata.mime.type_() == mime::TEXT);
+                && self.selected_metadata().is_some_and(|metadata| {
+                    metadata.mime.type_() == mime::TEXT
+                        && metadata.category.snippet().is_none_or(|snippet| snippet.writable)
+                });
 
             let delete_label = if multi { "Delete Selected" } else { "Delete" };
             let delete = Self::action_button(
@@ -634,6 +674,20 @@ impl ManagerApp {
                 .on_hover_text("Save selected clip to file (Ctrl+S)");
             if save.clicked() {
                 self.save_selected();
+            }
+
+            let can_make_snippet =
+                !multi && self.selected_metadata().is_some_and(|m| !m.category.is_snippet());
+            let make_snippet = Self::action_button(
+                ui,
+                self.icons.make_snippet.as_ref(),
+                "Make Snippet",
+                can_make_snippet,
+                false,
+            )
+            .on_hover_text("Persist selected clip as a managed snippet on the daemon");
+            if make_snippet.clicked() {
+                self.promote_selected_to_snippet(ctx);
             }
 
             let edit_label = if editing { "Done" } else { "Edit" };

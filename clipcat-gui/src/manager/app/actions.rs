@@ -297,6 +297,49 @@ impl ManagerApp {
         self.clips.iter().find(|clip| clip.id == id)
     }
 
+    pub(super) fn promote_selected_to_snippet(&mut self, ctx: &egui::Context) {
+        if self.is_multi_selecting() {
+            self.status = String::from("Select one clip to make snippet");
+            return;
+        }
+        let Some(id) = self.selected else {
+            self.status = String::from("No clip selected");
+            return;
+        };
+        let Some(metadata) = self.clips.iter().find(|clip| clip.id == id) else {
+            self.status = String::from("No clip selected");
+            return;
+        };
+        if metadata.category.is_snippet() {
+            self.status = String::from("Clip is already a snippet");
+            return;
+        }
+
+        match self.client.promote_to_snippet_blocking(id, None) {
+            Ok(new_id) => {
+                // Use the same refresh path as the manual Refresh button.
+                self.refresh();
+                if self.clips.iter().any(|clip| clip.id == new_id) {
+                    self.selected = Some(new_id);
+                    self.multi_selected.clear();
+                    self.scroll_to_selected = true;
+                    self.status = format!("Clip saved as snippet (id {new_id})");
+                } else if let Some(err) = self.daemon_status.last_error.clone() {
+                    self.status =
+                        format!("Clip saved as snippet (id {new_id}), but refresh failed: {err}");
+                } else {
+                    self.status =
+                        format!("Clip saved as snippet (id {new_id}, not in refreshed list)");
+                }
+                ctx.request_repaint();
+            }
+            Err(err) => {
+                self.status = format!("Failed to make snippet: {err}");
+                ctx.request_repaint();
+            }
+        }
+    }
+
     pub(super) const fn is_editing(&self) -> bool { self.edit_state.is_some() }
 
     pub(super) fn begin_edit(&mut self, ctx: &egui::Context) {
@@ -315,6 +358,16 @@ impl ManagerApp {
         if metadata.mime.type_() != mime::TEXT {
             self.status = String::from("Only text clips can be edited");
             return;
+        }
+        if let Some(snippet) = metadata.category.snippet() {
+            if !snippet.writable {
+                self.status = String::from("Snippet is read-only; edit the backing file directly");
+                return;
+            }
+            if metadata.mime.type_() != mime::TEXT {
+                self.status = String::from("Editing image snippets is not supported");
+                return;
+            }
         }
         if self.edit_state.as_ref().is_some_and(|state| state.id == id) {
             return;
@@ -746,6 +799,7 @@ mod tests {
             timestamp,
             mime: mime::TEXT_PLAIN_UTF_8,
             preview: String::from(preview),
+            category: clipcat_base::ClipEntryCategory::Normal,
         }
     }
 

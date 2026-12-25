@@ -13,10 +13,10 @@ use crate::{coordinator::Coordinator, memory_store::ClipStoreEvent};
 
 fn store_event_to_proto(event: ClipStoreEvent, preview_length: usize) -> proto::SubscribeEvent {
     let kind = match event {
-        ClipStoreEvent::Inserted { entry } => {
+        ClipStoreEvent::Inserted { entry, category } => {
             proto::subscribe_event::Kind::Inserted(proto::ClipInserted {
                 metadata: Some(proto::ClipEntryMetadata::from(
-                    entry.metadata(Some(preview_length)),
+                    entry.metadata(Some(preview_length), category),
                 )),
             })
         }
@@ -35,11 +35,11 @@ fn store_event_to_proto(event: ClipStoreEvent, preview_length: usize) -> proto::
                 kind: proto::ClipboardKind::from(kind) as i32,
             })
         }
-        ClipStoreEvent::Replaced { old_id, new_entry } => {
+        ClipStoreEvent::Replaced { old_id, new_entry, category } => {
             proto::subscribe_event::Kind::Replaced(proto::ClipReplaced {
                 old_id,
                 new_metadata: Some(proto::ClipEntryMetadata::from(
-                    new_entry.metadata(Some(preview_length)),
+                    new_entry.metadata(Some(preview_length), category),
                 )),
             })
         }
@@ -68,19 +68,55 @@ impl proto::Clips for ClipsService {
         &self,
         request: Request<proto::InsertRequest>,
     ) -> Result<Response<proto::InsertResponse>, Status> {
-        let proto::InsertRequest { data, mime, kind } = request.into_inner();
+        let proto::InsertRequest { data, mime, target } = request.into_inner();
         let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        let id = self
-            .service
-            .insert(
-                clipcat_base::ClipEntry::new(&data, &mime, kind.into(), None).unwrap_or_default(),
-            )
-            .await
-            .map_err(|err| Status::internal(format!("Failed to insert clip: {err}")))?;
-        if let Err(err) = self.service.mark(id, kind.into()).await {
-            tracing::warn!("Failed to mark inserted clip {id}: {err}");
-        }
+
+        let id = match target {
+            Some(proto::insert_request::Target::Snippet(snippet)) => self
+                .service
+                .insert_snippet(snippet.name, &data, &mime)
+                .await
+                .map_err(|err| Status::internal(format!("Failed to insert snippet: {err}")))?,
+            Some(proto::insert_request::Target::Clipboard(clipboard)) => {
+                let kind = clipcat_base::ClipboardKind::from(clipboard.kind);
+                let entry =
+                    clipcat_base::ClipEntry::new(&data, &mime, kind, None).unwrap_or_default();
+                let id = self
+                    .service
+                    .insert_normal(entry)
+                    .await
+                    .map_err(|err| Status::internal(format!("Failed to insert clip: {err}")))?;
+                if let Err(err) = self.service.mark(id, kind).await {
+                    tracing::warn!("Failed to mark inserted clip {id}: {err}");
+                }
+                id
+            }
+            None => {
+                return Err(Status::invalid_argument("InsertRequest.target is required"));
+            }
+        };
+
         Ok(Response::new(proto::InsertResponse { id }))
+    }
+
+    async fn promote_to_snippet(
+        &self,
+        request: Request<proto::PromoteToSnippetRequest>,
+    ) -> Result<Response<proto::PromoteToSnippetResponse>, Status> {
+        let proto::PromoteToSnippetRequest { id, name } = request.into_inner();
+        let new_id = self.service.promote_to_snippet(id, name).await.map_err(|err| match err {
+            crate::error::Error::ClipNotFound { .. } => Status::not_found(err.to_string()),
+            crate::error::Error::ClipAlreadySnippet { .. }
+            | crate::error::Error::UnsupportedSnippetMime { .. }
+            | crate::error::Error::EmptySnippetContent
+            | crate::error::Error::InvalidSnippetUtf8 { .. }
+            | crate::error::Error::InvalidSnippetContent => {
+                Status::invalid_argument(err.to_string())
+            }
+            _ => Status::internal(format!("Failed to promote clip to snippet: {err}")),
+        })?;
+
+        Ok(Response::new(proto::PromoteToSnippetResponse { new_id }))
     }
 
     async fn remove(
@@ -88,7 +124,11 @@ impl proto::Clips for ClipsService {
         request: Request<proto::RemoveRequest>,
     ) -> Result<Response<proto::RemoveResponse>, Status> {
         let id = request.into_inner().id;
-        let ok = self.service.remove(id).await;
+        let ok = self
+            .service
+            .remove(id)
+            .await
+            .map_err(|err| Status::internal(format!("Failed to remove clip/snippet: {err}")))?;
         Ok(Response::new(proto::RemoveResponse { ok }))
     }
 
@@ -147,7 +187,19 @@ impl proto::Clips for ClipsService {
     ) -> Result<Response<proto::UpdateResponse>, Status> {
         let proto::UpdateRequest { id, data, mime } = request.into_inner();
         let mime = mime::Mime::from_str(&mime).unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        let (ok, new_id) = self.service.replace(id, &data, &mime).await;
+        let (ok, new_id) =
+            self.service.replace(id, &data, &mime).await.map_err(|err| match err {
+                crate::error::Error::ClipNotFound { .. } => Status::not_found(err.to_string()),
+                crate::error::Error::SnippetNotEditable { .. }
+                | crate::error::Error::SnippetImageEditUnsupported
+                | crate::error::Error::UnsupportedSnippetMime { .. }
+                | crate::error::Error::EmptySnippetContent
+                | crate::error::Error::InvalidSnippetUtf8 { .. }
+                | crate::error::Error::InvalidSnippetContent => {
+                    Status::invalid_argument(err.to_string())
+                }
+                _ => Status::internal(format!("Failed to update clip: {err}")),
+            })?;
         Ok(Response::new(proto::UpdateResponse { ok, new_id }))
     }
 

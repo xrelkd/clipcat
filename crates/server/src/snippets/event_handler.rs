@@ -1,15 +1,17 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
-use clipcat_base::ClipEntry;
+use clipcat_base::{ClipEntry, ClipSnippetMeta, SnippetSourceKind};
 use notify::{Event, EventKind, event};
+use time::OffsetDateTime;
 use tokio::sync::broadcast;
 
 #[derive(Clone, Debug)]
 pub enum SnippetWatcherEvent {
-    Add(ClipEntry),
+    Add { clip: Box<ClipEntry>, meta: ClipSnippetMeta },
     Remove(u64),
 }
 
@@ -30,17 +32,19 @@ impl SnippetWatcherEventReceiver {
 }
 
 pub struct EventHandler {
-    file_path_to_id: HashMap<PathBuf, u64>,
+    file_path_to_id: Arc<Mutex<HashMap<PathBuf, u64>>>,
+    managed_dir: PathBuf,
     event_sender: broadcast::Sender<SnippetWatcherEvent>,
 }
 
 impl EventHandler {
     pub fn new(
-        file_path_to_id: HashMap<PathBuf, u64>,
+        file_path_to_id: Arc<Mutex<HashMap<PathBuf, u64>>>,
+        managed_dir: PathBuf,
     ) -> (Self, broadcast::Sender<SnippetWatcherEvent>) {
         let (event_sender, _event_receiver) = broadcast::channel(64);
         let sender = event_sender.clone();
-        (Self { file_path_to_id, event_sender }, sender)
+        (Self { file_path_to_id, managed_dir, event_sender }, sender)
     }
 
     #[must_use]
@@ -50,26 +54,43 @@ impl EventHandler {
         SnippetWatcherEventReceiver { event_receiver: event_sender.subscribe() }
     }
 
-    pub fn on_snippet_modified(&mut self, paths: Vec<PathBuf>) {
+    pub fn on_snippet_modified(&self, paths: Vec<PathBuf>) {
         for file_path in paths {
             tracing::info!("Snippet `{}` is modified", file_path.display());
             // insert new snippet to clipboard manager
-            if let Some(clip) = load(&file_path) {
+            if let Some((clip, meta)) = load(&file_path, &self.managed_dir) {
                 let id = clip.id();
-                if let Some(id) = self.file_path_to_id.insert(file_path, id) {
+                let old_id = {
+                    let mut map = self
+                        .file_path_to_id
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    map.insert(file_path, id)
+                };
+                if let Some(old_id) = old_id {
+                    if old_id == id {
+                        continue;
+                    }
                     // remove old snippet from clipboard manager
-                    tracing::info!("Remove clip {id}");
-                    drop(self.event_sender.send(SnippetWatcherEvent::Remove(id)));
+                    tracing::info!("Remove clip {old_id}");
+                    drop(self.event_sender.send(SnippetWatcherEvent::Remove(old_id)));
                 }
-                drop(self.event_sender.send(SnippetWatcherEvent::Add(clip)));
+                drop(
+                    self.event_sender.send(SnippetWatcherEvent::Add { clip: Box::new(clip), meta }),
+                );
             }
         }
     }
 
-    pub fn on_snippet_removed(&mut self, paths: Vec<PathBuf>) {
+    pub fn on_snippet_removed(&self, paths: Vec<PathBuf>) {
         for file_path in paths {
             tracing::info!("Snippet `{}` is removed", file_path.display());
-            if let Some(id) = self.file_path_to_id.remove(&file_path) {
+            let id = {
+                let mut map =
+                    self.file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                map.remove(&file_path)
+            };
+            if let Some(id) = id {
                 // remove snippet from clipboard manager
                 tracing::info!("Remove clip {id}");
                 drop(self.event_sender.send(SnippetWatcherEvent::Remove(id)));
@@ -82,10 +103,13 @@ impl notify::EventHandler for EventHandler {
     fn handle_event(&mut self, event: notify::Result<Event>) {
         match event {
             Ok(event) => match event.kind {
-                EventKind::Modify(event::ModifyKind::Data(_)) => {
+                EventKind::Create(event::CreateKind::File)
+                | EventKind::Modify(event::ModifyKind::Data(_) | event::ModifyKind::Name(_)) => {
                     self.on_snippet_modified(event.paths);
                 }
-                EventKind::Remove(event::RemoveKind::File) => self.on_snippet_removed(event.paths),
+                EventKind::Remove(event::RemoveKind::File | event::RemoveKind::Any) => {
+                    self.on_snippet_removed(event.paths);
+                }
                 _ => {}
             },
             Err(err) => tracing::warn!("Error occurs while watching file system, error: {err:?}"),
@@ -93,7 +117,7 @@ impl notify::EventHandler for EventHandler {
     }
 }
 
-fn load<P>(path: P) -> Option<ClipEntry>
+fn load<P>(path: P, managed_dir: &Path) -> Option<(ClipEntry, ClipSnippetMeta)>
 where
     P: AsRef<Path>,
 {
@@ -111,18 +135,57 @@ where
         return None;
     }
 
-    if let Err(err) = simdutf8::basic::from_utf8(&data) {
-        tracing::warn!("Contents of `{}` is not valid UTF-8, error: {err}", path.display());
-        return None;
+    let mime = infer_file_mime(&path, &data)?;
+    let clip = ClipEntry::new(
+        &data,
+        &mime,
+        clipcat_base::ClipboardKind::Clipboard,
+        Some(OffsetDateTime::now_utc()),
+    )
+    .ok()?;
+
+    let source_kind = if path.starts_with(managed_dir) {
+        SnippetSourceKind::ManagedFile
+    } else {
+        SnippetSourceKind::File
+    };
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("snippet").to_owned();
+    let writable = std::fs::metadata(&path).is_ok_and(|m| !m.permissions().readonly());
+
+    Some((clip, ClipSnippetMeta { name, path: Some(path), writable, source_kind }))
+}
+
+fn infer_file_mime(path: &Path, data: &[u8]) -> Option<mime::Mime> {
+    if simdutf8::basic::from_utf8(data).is_ok() {
+        return Some(mime::TEXT_PLAIN_UTF_8);
     }
 
-    ClipEntry::new(&data, &mime::TEXT_PLAIN_UTF_8, clipcat_base::ClipboardKind::Clipboard, None)
-        .ok()
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => mime::IMAGE_PNG,
+        "jpg" | "jpeg" => mime::IMAGE_JPEG,
+        "gif" => mime::IMAGE_GIF,
+        "bmp" => mime::IMAGE_BMP,
+        _ => return None,
+    };
+
+    let _clip = ClipEntry::new(
+        data,
+        &mime,
+        clipcat_base::ClipboardKind::Clipboard,
+        Some(OffsetDateTime::UNIX_EPOCH),
+    )
+    .ok()?;
+    Some(mime)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, io::Write};
+    use std::{
+        collections::HashMap,
+        io::Write,
+        sync::{Arc, Mutex},
+    };
 
     use super::{EventHandler, SnippetWatcherEvent, load};
 
@@ -131,16 +194,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         let missing = dir.path().join("missing.txt");
-        assert!(load(&missing).is_none());
+        assert!(load(&missing, dir.path()).is_none());
 
         let empty = dir.path().join("empty.txt");
         drop(std::fs::File::create(&empty).unwrap());
-        assert!(load(&empty).is_none());
+        assert!(load(&empty, dir.path()).is_none());
 
         let invalid = dir.path().join("invalid.bin");
         let mut file = std::fs::File::create(&invalid).unwrap();
         file.write_all(&[0xff, 0xfe, 0xfd]).unwrap();
-        assert!(load(&invalid).is_none());
+        assert!(load(&invalid, dir.path()).is_none());
     }
 
     #[test]
@@ -149,9 +212,22 @@ mod tests {
         let path = dir.path().join("snippet.txt");
         std::fs::write(&path, "hello snippet").unwrap();
 
-        let clip = load(&path).unwrap();
+        let (clip, meta) = load(&path, dir.path()).unwrap();
         assert_eq!(clip.as_utf8_string(), "hello snippet");
         assert_eq!(clip.mime().essence_str(), "text/plain");
+        assert_eq!(meta.name, "snippet.txt");
+    }
+
+    #[test]
+    fn load_returns_clip_for_supported_image_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snippet.png");
+        let png = clipcat_base::encode_raw_rgba_as_png(1, 1, &[255, 0, 0, 255]).unwrap();
+        std::fs::write(&path, png).unwrap();
+
+        let (clip, meta) = load(&path, dir.path()).unwrap();
+        assert_eq!(clip.mime(), mime::IMAGE_PNG);
+        assert_eq!(meta.name, "snippet.png");
     }
 
     #[tokio::test]
@@ -160,12 +236,13 @@ mod tests {
         let path = dir.path().join("snippet.txt");
         std::fs::write(&path, "first").unwrap();
 
-        let (mut handler, sender) = EventHandler::new(HashMap::new());
+        let (handler, sender) =
+            EventHandler::new(Arc::new(Mutex::new(HashMap::new())), dir.path().to_path_buf());
         let mut receiver = EventHandler::subscribe(&sender);
         handler.on_snippet_modified(vec![path]);
 
         match receiver.recv().await {
-            Some(SnippetWatcherEvent::Add(clip)) => {
+            Some(SnippetWatcherEvent::Add { clip, .. }) => {
                 assert_eq!(clip.as_utf8_string(), "first");
             }
             Some(SnippetWatcherEvent::Remove(_)) => panic!("expected add event"),
@@ -178,11 +255,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("snippet.txt");
         std::fs::write(&path, "first").unwrap();
-        let old_clip = load(&path).unwrap();
+        let (old_clip, _) = load(&path, dir.path()).unwrap();
 
         let mut map = HashMap::new();
         let _unused = map.insert(path.clone(), old_clip.id());
-        let (mut handler, sender) = EventHandler::new(map);
+        let (handler, sender) =
+            EventHandler::new(Arc::new(Mutex::new(map)), dir.path().to_path_buf());
         let mut receiver = EventHandler::subscribe(&sender);
 
         std::fs::write(&path, "second").unwrap();
@@ -190,11 +268,11 @@ mod tests {
 
         match receiver.recv().await {
             Some(SnippetWatcherEvent::Remove(id)) => assert_eq!(id, old_clip.id()),
-            Some(SnippetWatcherEvent::Add(_)) => panic!("expected remove event first"),
+            Some(SnippetWatcherEvent::Add { .. }) => panic!("expected remove event first"),
             None => panic!("expected remove event"),
         }
         match receiver.recv().await {
-            Some(SnippetWatcherEvent::Add(clip)) => {
+            Some(SnippetWatcherEvent::Add { clip, .. }) => {
                 assert_eq!(clip.as_utf8_string(), "second");
                 assert_ne!(clip.id(), old_clip.id());
             }
@@ -207,18 +285,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("snippet.txt");
         std::fs::write(&path, "first").unwrap();
-        let clip = load(&path).unwrap();
+        let (clip, _) = load(&path, dir.path()).unwrap();
 
         let mut map = HashMap::new();
         let _unused = map.insert(path.clone(), clip.id());
-        let (mut handler, sender) = EventHandler::new(map);
+        let (handler, sender) =
+            EventHandler::new(Arc::new(Mutex::new(map)), dir.path().to_path_buf());
         let mut receiver = EventHandler::subscribe(&sender);
 
         handler.on_snippet_removed(vec![path]);
 
         match receiver.recv().await {
             Some(SnippetWatcherEvent::Remove(id)) => assert_eq!(id, clip.id()),
-            Some(SnippetWatcherEvent::Add(_)) => panic!("expected remove event"),
+            Some(SnippetWatcherEvent::Add { .. }) => panic!("expected remove event"),
             None => panic!("expected event"),
         }
     }
@@ -227,7 +306,8 @@ mod tests {
     fn on_snippet_removed_ignores_unknown_path() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("unknown.txt");
-        let (mut handler, sender) = EventHandler::new(HashMap::new());
+        let (handler, sender) =
+            EventHandler::new(Arc::new(Mutex::new(HashMap::new())), dir.path().to_path_buf());
         let mut receiver = EventHandler::subscribe(&sender);
         handler.on_snippet_removed(vec![path]);
         assert!(receiver.event_receiver.try_recv().is_err());

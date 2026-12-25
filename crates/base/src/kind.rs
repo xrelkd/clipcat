@@ -10,6 +10,33 @@ pub enum Kind {
     Secondary,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SnippetSourceKind {
+    #[default]
+    Unknown,
+    Inline,
+    File,
+    Directory,
+    ManagedFile,
+}
+
+impl SnippetSourceKind {
+    #[must_use]
+    pub const fn is_writable_by_default(self) -> bool { matches!(self, Self::ManagedFile) }
+}
+
+impl From<i32> for SnippetSourceKind {
+    fn from(v: i32) -> Self {
+        match v {
+            1 => Self::Inline,
+            2 => Self::File,
+            3 => Self::Directory,
+            4 => Self::ManagedFile,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 impl Kind {
     pub const MAX_LENGTH: usize = 3;
 
