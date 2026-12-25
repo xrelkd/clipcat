@@ -203,7 +203,10 @@ fn handle_clipboard_event(
 ) {
     let mime_types = match event {
         ClipboardEvent::Changed { mime_types, .. } => mime_types,
-        ClipboardEvent::Cleared { .. } => return,
+        ClipboardEvent::Cleared { .. } => {
+            notifier.notify_unavailable();
+            return;
+        }
     };
 
     if clip_filter.filter_sensitive_mime_type(mime_types.iter()) {
@@ -219,6 +222,8 @@ fn handle_clipboard_event(
         // Fall back so subscribers still observe the change.
         tracing::debug!("No parseable MIME type in clipboard event, using fallback");
         notifier.notify_all(mime::APPLICATION_OCTET_STREAM);
+    } else {
+        notifier.notify_unavailable();
     }
 }
 
