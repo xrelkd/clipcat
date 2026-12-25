@@ -252,3 +252,89 @@ async fn sync_primary_to_clipboard_when_enabled() {
     let current = coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
     assert_eq!(current.id(), id);
 }
+
+#[tokio::test]
+async fn sync_does_not_touch_secondary_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+
+    let clipboard_clip = make_text("clipboard-only");
+    let clipboard_id = coordinator.insert_normal(clipboard_clip).await.unwrap();
+    coordinator.sync_clip_across_clipboards(clipboard_id, ClipboardKind::Clipboard).await;
+
+    assert!(coordinator.get_current_clip(ClipboardKind::Secondary).await.is_none());
+    assert_eq!(
+        coordinator.get_current_clip(ClipboardKind::Primary).await.unwrap().id(),
+        clipboard_id
+    );
+
+    let primary_clip = ClipEntry::from_string("primary-only", ClipboardKind::Primary);
+    let primary_id = coordinator.insert_normal(primary_clip).await.unwrap();
+    coordinator.sync_clip_across_clipboards(primary_id, ClipboardKind::Primary).await;
+
+    assert!(coordinator.get_current_clip(ClipboardKind::Secondary).await.is_none());
+    assert_eq!(
+        coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap().id(),
+        primary_id
+    );
+}
+
+#[tokio::test]
+async fn sync_ignores_secondary_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+
+    let secondary_clip = ClipEntry::from_string("secondary", ClipboardKind::Secondary);
+    let secondary_id = coordinator.insert_normal(secondary_clip).await.unwrap();
+
+    coordinator.sync_clip_across_clipboards(secondary_id, ClipboardKind::Secondary).await;
+
+    assert!(coordinator.get_current_clip(ClipboardKind::Clipboard).await.is_none());
+    assert!(coordinator.get_current_clip(ClipboardKind::Primary).await.is_none());
+    assert_eq!(
+        coordinator.get_current_clip(ClipboardKind::Secondary).await.unwrap().id(),
+        secondary_id
+    );
+}
+
+#[tokio::test]
+async fn sync_is_idempotent_when_target_already_has_same_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+
+    let clip = make_text("same");
+    let id = coordinator.insert_normal(clip).await.unwrap();
+
+    coordinator.sync_clip_across_clipboards(id, ClipboardKind::Clipboard).await;
+    coordinator.sync_clip_across_clipboards(id, ClipboardKind::Clipboard).await;
+
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap().id(), id);
+    assert_eq!(coordinator.get_current_clip(ClipboardKind::Primary).await.unwrap().id(), id);
+    assert!(coordinator.get_current_clip(ClipboardKind::Secondary).await.is_none());
+}
+
+#[tokio::test]
+async fn sync_overwrites_target_when_target_has_different_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let (coordinator, _clipboard, _opts) = build_coordinator(&dir).await;
+
+    let old_primary = ClipEntry::from_string("old-primary", ClipboardKind::Primary);
+    let old_primary_id = coordinator.insert_normal(old_primary).await.unwrap();
+    assert_eq!(
+        coordinator.get_current_clip(ClipboardKind::Primary).await.unwrap().id(),
+        old_primary_id
+    );
+
+    let new_clipboard = make_text("new-clipboard");
+    let new_clipboard_id = coordinator.insert_normal(new_clipboard).await.unwrap();
+    coordinator.sync_clip_across_clipboards(new_clipboard_id, ClipboardKind::Clipboard).await;
+
+    assert_eq!(
+        coordinator.get_current_clip(ClipboardKind::Primary).await.unwrap().id(),
+        new_clipboard_id
+    );
+    assert_eq!(
+        coordinator.get_current_clip(ClipboardKind::Clipboard).await.unwrap().id(),
+        new_clipboard_id
+    );
+}
