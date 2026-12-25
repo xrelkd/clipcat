@@ -75,6 +75,12 @@ pub fn validate_file<P: AsRef<Path>>(path: P) -> Result<ValidationReport, Error>
         }
     }
 
+    if let Some(action) = &config.after_insert
+        && action.program.trim().is_empty()
+    {
+        report.push_error("after_insert.program is empty");
+    }
+
     for (name, finder) in [
         ("rofi", config.rofi.as_ref().map(|f| (f.line_length, f.menu_length))),
         ("dmenu", config.dmenu.as_ref().map(|f| (f.line_length, f.menu_length))),
@@ -111,6 +117,7 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
         "fuzzel",
         "choose",
         "custom_finder",
+        "after_insert",
         "log",
     ]
     .into_iter()
@@ -151,6 +158,7 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
         report,
     );
     check_nested_unknown_keys(table, "custom_finder", &["program", "args"], report);
+    check_nested_unknown_keys(table, "after_insert", &["program", "args"], report);
 }
 
 fn check_nested_unknown_keys(

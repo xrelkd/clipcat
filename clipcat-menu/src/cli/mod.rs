@@ -307,6 +307,7 @@ impl Cli {
             };
             let clips = client.list(config.preview_length).await?;
 
+            let after_insert = config.after_insert.as_ref();
             match commands {
                 Some(Commands::Version { .. }) => print_version(&client).await?,
                 Some(Commands::Insert { mut kinds }) => {
@@ -317,9 +318,18 @@ impl Cli {
                         kinds.dedup();
                     }
 
-                    insert_clip(&clips, &finder, &client, &kinds).await?;
+                    insert_clip(&clips, &finder, &client, &kinds, after_insert).await?;
                 }
-                None => insert_clip(&clips, &finder, &client, &[ClipboardKind::Clipboard]).await?,
+                None => {
+                    insert_clip(
+                        &clips,
+                        &finder,
+                        &client,
+                        &[ClipboardKind::Clipboard],
+                        after_insert,
+                    )
+                    .await?;
+                }
                 Some(Commands::Remove) => {
                     let result = finder.multiple_select(&clips).await?;
                     match result {
@@ -381,6 +391,7 @@ async fn insert_clip(
     finder: &FinderRunner,
     client: &Client,
     clipboard_kinds: &[ClipboardKind],
+    after_insert: Option<&crate::config::CommandAction>,
 ) -> Result<(), Error> {
     let result = finder.single_select(clips).await?;
     match result {
@@ -389,6 +400,7 @@ async fn insert_clip(
             for &clipboard_kind in clipboard_kinds {
                 let _ok = client.mark(clip.id, clipboard_kind).await?;
             }
+            run_after_insert_action(after_insert).await?;
         }
         SingleSelectionResult::Delete(index, clip) => {
             tracing::info!("Deleting clip (index: {index}, id: {:016x})", clip.id);
@@ -400,6 +412,30 @@ async fn insert_clip(
     }
 
     Ok(())
+}
+
+async fn run_after_insert_action(
+    action: Option<&crate::config::CommandAction>,
+) -> Result<(), Error> {
+    let Some(action) = action else {
+        return Ok(());
+    };
+
+    if action.program.trim().is_empty() {
+        return Err(Error::Operation { error: "after_insert.program is empty".to_string() });
+    }
+
+    let status = tokio::process::Command::new(&action.program)
+        .args(&action.args)
+        .status()
+        .await
+        .context(error::RunAfterInsertCommandSnafu { program: action.program.clone() })?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::AfterInsertCommandFailed { program: action.program.clone(), status })
+    }
 }
 
 fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
