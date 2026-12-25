@@ -16,6 +16,7 @@ service Clips {
   rpc Clear(google.protobuf.Empty) returns (google.protobuf.Empty);
 
   rpc Insert(InsertRequest) returns (InsertResponse);
+  rpc PromoteToSnippet(PromoteToSnippetRequest) returns (PromoteToSnippetResponse);
   rpc Update(UpdateRequest) returns (UpdateResponse);
 
   rpc Mark(MarkRequest) returns (MarkResponse);
@@ -33,12 +34,33 @@ enum ClipboardKind {
   Secondary = 2;
 }
 
+enum SnippetSourceKind {
+  SNIPPET_SOURCE_KIND_UNKNOWN = 0;
+  SNIPPET_SOURCE_KIND_INLINE = 1;
+  SNIPPET_SOURCE_KIND_FILE = 2;
+  SNIPPET_SOURCE_KIND_DIRECTORY = 3;
+  SNIPPET_SOURCE_KIND_MANAGED_FILE = 4;
+}
+
+message SnippetMetadata {
+  string name = 1;
+  string path = 2;
+  bool writable = 3;
+  SnippetSourceKind source_kind = 4;
+}
+
+message NormalCategory {}
+
 message ClipEntryMetadata {
   uint64 id = 1;
   string mime = 2;
   ClipboardKind kind = 3;
   google.protobuf.Timestamp timestamp = 4;
   string preview = 5;
+  oneof category {
+    NormalCategory normal = 6;
+    SnippetMetadata snippet = 7;
+  }
 }
 
 message ClipEntry {
@@ -49,13 +71,33 @@ message ClipEntry {
   google.protobuf.Timestamp timestamp = 5;
 }
 
-message InsertRequest {
+message ClipboardInsertTarget {
   ClipboardKind kind = 1;
-  bytes data = 2;
-  string mime = 3;
+}
+
+message SnippetInsertTarget {
+  optional string name = 1;
+}
+
+message InsertRequest {
+  bytes data = 1;
+  string mime = 2;
+  oneof target {
+    ClipboardInsertTarget clipboard = 3;
+    SnippetInsertTarget snippet = 4;
+  }
 }
 message InsertResponse {
   uint64 id = 1;
+}
+
+message PromoteToSnippetRequest {
+  uint64 id = 1;
+  optional string name = 2;
+}
+
+message PromoteToSnippetResponse {
+  uint64 new_id = 1;
 }
 
 message GetRequest {

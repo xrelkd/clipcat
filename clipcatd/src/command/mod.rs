@@ -85,8 +85,14 @@ pub enum Commands {
 
 #[derive(Clone, Subcommand)]
 pub enum ConfigCommand {
-    #[clap(about = "Print the built-in default configuration template")]
+    #[clap(about = "Print the current effective configuration")]
     Show,
+
+    #[clap(about = "Print the raw configuration file contents")]
+    Cat,
+
+    #[clap(name = "default", about = "Print the built-in default configuration template")]
+    DefaultTemplate,
 
     #[clap(about = "Print the resolved configuration file path")]
     Path,
@@ -108,7 +114,7 @@ impl Default for Cli {
 
 impl Cli {
     pub fn run(self) -> Result<(), Error> {
-        match self.subcommand {
+        match &self.subcommand {
             Some(Commands::Version) => {
                 std::io::stdout()
                     .write_all(Self::command().render_long_version().as_bytes())
@@ -118,11 +124,33 @@ impl Cli {
             Some(Commands::Completions { shell }) => {
                 let mut app = Self::command();
                 let bin_name = app.get_name().to_string();
-                clap_complete::generate(shell, &mut app, bin_name, &mut std::io::stdout());
+                clap_complete::generate(*shell, &mut app, bin_name, &mut std::io::stdout());
                 Ok(())
             }
             Some(Commands::Config { command }) => match command {
                 ConfigCommand::Show => {
+                    let config = self.load_config()?;
+                    let toml =
+                        toml::to_string_pretty(&config).context(error::SerializeConfigSnafu)?;
+                    std::io::stdout()
+                        .write_all(toml.as_bytes())
+                        .context(error::WriteStdoutSnafu)?;
+                    Ok(())
+                }
+                ConfigCommand::Cat => {
+                    let path = self
+                        .config_file
+                        .as_ref()
+                        .map_or_else(Config::search_config_file_path, Clone::clone);
+                    let data = std::fs::read(&path)
+                        .context(error::ReadConfigFileSnafu { filename: path })?;
+                    std::io::stdout().write_all(&data).context(error::WriteStdoutSnafu)?;
+                    if !data.ends_with(b"\n") {
+                        std::io::stdout().write_all(b"\n").context(error::WriteStdoutSnafu)?;
+                    }
+                    Ok(())
+                }
+                ConfigCommand::DefaultTemplate => {
                     std::io::stdout()
                         .write_all(config::DEFAULT_CONFIG_TOML)
                         .context(error::WriteStdoutSnafu)?;
@@ -160,7 +188,7 @@ impl Cli {
                 ConfigCommand::Init { force } => {
                     let path =
                         self.config_file.as_ref().map_or_else(Config::default_path, Clone::clone);
-                    init_config_file(&path, force)?;
+                    init_config_file(&path, *force)?;
                     std::io::stdout()
                         .write_all(
                             format!("Configuration file written to {}\n", path.display())

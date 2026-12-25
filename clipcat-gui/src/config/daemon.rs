@@ -12,7 +12,8 @@ pub enum DaemonAutostart {
 
     /// Start `clipcatd` when no daemon is reachable.
     #[default]
-    #[value(name = "if-needed", alias = "if_needed")]
+    #[serde(alias = "if-needed", alias = "ifneeded")]
+    #[value(name = "if-needed", alias = "if_needed", alias = "ifneeded")]
     IfNeeded,
 }
 
@@ -40,7 +41,8 @@ impl std::str::FromStr for DaemonAutostart {
             "never" => Ok(Self::Never),
             "if_needed" | "if-needed" | "ifneeded" => Ok(Self::IfNeeded),
             other => Err(format!(
-                "invalid daemon autostart mode `{other}`, expected one of: never, if_needed"
+                "invalid daemon autostart mode `{other}`, expected one of: never, if_needed (or \
+                 if-needed)"
             )),
         }
     }

@@ -47,6 +47,19 @@ fn deserialize_manager_font_config() {
 }
 
 #[test]
+fn combine_separator_resolves_escape_sequences() {
+    let config: Config = toml::from_str(
+        r#"
+            [manager]
+            combine_separator = "\\n---\\t"
+            "#,
+    )
+    .unwrap_or_else(|err| panic!("config should parse: {err}"));
+    assert_eq!(config.manager.resolved_combine_separator(), "\n---\t");
+    assert_eq!(Config::default().manager.resolved_combine_separator(), "\n");
+}
+
+#[test]
 fn embedded_default_config_is_deserializable() {
     let config: Config =
         toml::from_slice(DEFAULT_CONFIG_TOML).expect("embedded default config must parse");
@@ -57,6 +70,7 @@ fn embedded_default_config_is_deserializable() {
     assert_eq!(config.daemon.program, default.daemon.program);
     assert_eq!(config.tray.menu_length, default.tray.menu_length);
     assert_eq!(config.manager.save_dialog_backends, default.manager.save_dialog_backends);
+    assert_eq!(config.manager.combine_separator, default.manager.combine_separator);
     assert_eq!(config.log.level, default.log.level);
 
     drop(toml::to_string_pretty(&config).expect("parsed default config should serialize"));
@@ -67,6 +81,27 @@ fn daemon_autostart_defaults_to_if_needed() {
     let config = Config::default();
     assert_eq!(config.daemon.autostart, crate::config::DaemonAutostart::IfNeeded);
     assert_eq!(config.daemon.program, std::path::PathBuf::from("clipcatd"));
+}
+
+#[test]
+fn daemon_autostart_accepts_kebab_case_alias() {
+    let config: Config = toml::from_str(
+        r#"
+[daemon]
+autostart = "if-needed"
+"#,
+    )
+    .expect("config should parse");
+    assert_eq!(config.daemon.autostart, crate::config::DaemonAutostart::IfNeeded);
+
+    let config: Config = toml::from_str(
+        r#"
+[daemon]
+autostart = "ifneeded"
+"#,
+    )
+    .expect("config should parse");
+    assert_eq!(config.daemon.autostart, crate::config::DaemonAutostart::IfNeeded);
 }
 
 #[test]

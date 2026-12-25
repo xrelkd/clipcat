@@ -1,0 +1,74 @@
+name: Feature request
+description: Suggest an improvement or new capability
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the problem you want to solve before proposing a solution.
+        Clipcat supports Linux only.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What is the current limitation or workflow problem?
+      placeholder: |
+        I want to ..., but currently ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should change? Include concrete behavior when possible (CLI flags, config keys, UI behavior, etc.).
+      placeholder: |
+        Desired behavior:
+        ...
+
+        Possible interface (example):
+        # CLI
+        clipcatctl ...
+
+        # config
+        [section]
+        key = "value"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - clipcatd (daemon)
+        - clipcatctl (CLI)
+        - clipcat-menu
+        - clipcat-notify
+        - clipcat-gui
+        - config / UX / docs
+        - packaging / integration
+        - other
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / workaround
+      description: How do you work around this today, if at all?
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Related issues, references, or X11/Wayland compatibility notes.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find the same request.
+          required: true

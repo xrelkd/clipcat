@@ -2,6 +2,7 @@ use std::{
     cmp::Ordering,
     fmt,
     hash::{Hash, Hasher},
+    path::PathBuf,
 };
 
 use bytes::Bytes;
@@ -10,7 +11,7 @@ use sha2::{Digest, Sha256};
 use snafu::{ResultExt, Snafu};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
-use crate::{ClipboardContent, ClipboardKind};
+use crate::{ClipboardContent, ClipboardKind, SnippetSourceKind};
 
 #[derive(Clone, Debug, Eq)]
 pub struct Entry {
@@ -195,13 +196,14 @@ impl Entry {
     pub fn mime(&self) -> mime::Mime { self.content.mime() }
 
     #[inline]
-    pub fn metadata(&self, preview_length: Option<usize>) -> Metadata {
+    pub fn metadata(&self, preview_length: Option<usize>, category: ClipEntryCategory) -> Metadata {
         Metadata {
             id: self.id(),
             kind: self.clipboard_kind,
             timestamp: self.timestamp,
             mime: self.mime(),
             preview: self.preview_information(preview_length),
+            category,
         }
     }
 
@@ -247,6 +249,34 @@ impl AsRef<ClipboardContent> for Entry {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SnippetMeta {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub writable: bool,
+    pub source_kind: SnippetSourceKind,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum ClipEntryCategory {
+    #[default]
+    Normal,
+    Snippet(SnippetMeta),
+}
+
+impl ClipEntryCategory {
+    #[must_use]
+    pub const fn is_snippet(&self) -> bool { matches!(self, Self::Snippet(_)) }
+
+    #[must_use]
+    pub const fn snippet(&self) -> Option<&SnippetMeta> {
+        match self {
+            Self::Snippet(meta) => Some(meta),
+            Self::Normal => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Metadata {
     pub id: u64,
 
@@ -257,6 +287,16 @@ pub struct Metadata {
     pub mime: mime::Mime,
 
     pub preview: String,
+
+    pub category: ClipEntryCategory,
+}
+
+impl Metadata {
+    #[must_use]
+    pub const fn is_snippet(&self) -> bool { self.category.is_snippet() }
+
+    #[must_use]
+    pub const fn snippet(&self) -> Option<&SnippetMeta> { self.category.snippet() }
 }
 
 impl PartialOrd for Metadata {

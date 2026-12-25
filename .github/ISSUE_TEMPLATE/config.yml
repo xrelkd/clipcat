@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: README / Usage
+    url: https://github.com/xrelkd/clipcat#readme
+    about: Installation, quick start, and usage
+  - name: GUI documentation
+    url: https://github.com/xrelkd/clipcat/blob/main/docs/GUI.md
+    about: clipcat-gui usage and configuration
+  - name: GNOME Wayland notes
+    url: https://github.com/xrelkd/clipcat/blob/main/docs/GNOME_WAYLAND.md
+    about: Known GNOME Wayland watcher limitation and workaround
+  - name: Deployment guide
+    url: https://github.com/xrelkd/clipcat/blob/main/docs/DEPLOYMENT.md
+    about: Running clipcatd as a long-running user service

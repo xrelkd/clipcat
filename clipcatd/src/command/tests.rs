@@ -1,6 +1,8 @@
 use std::{
     os::unix::process::CommandExt,
+    path::Path,
     process::{Child, Command, ExitStatus},
+    time::{Duration, Instant},
 };
 
 use clap::Parser;
@@ -11,20 +13,28 @@ use super::{
 };
 
 const FAKE_DAEMON_ENV: &str = "CLIPCATD_TEST_FAKE_DAEMON";
+const FAKE_DAEMON_READY_FILE_ENV: &str = "CLIPCATD_TEST_FAKE_DAEMON_READY_FILE";
 const FAKE_DAEMON_TEST: &str = "command::tests::fake_daemon_process";
+const FAKE_DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs the current test binary as a child process named `clipcatd-<hash>`,
 /// whose `/proc/<pid>/cmdline` satisfies `is_running_clipcatd`.
 struct FakeDaemon(Child);
 
 impl FakeDaemon {
-    fn spawn(arg0: Option<&str>) -> Self {
+    fn spawn(arg0: Option<&str>, ready_file: &Path) -> Self {
         let mut cmd = Command::new(std::env::current_exe().expect("current exe"));
-        let _unused = cmd.arg("--exact").arg(FAKE_DAEMON_TEST).env(FAKE_DAEMON_ENV, "1");
+        let _unused = cmd
+            .arg("--exact")
+            .arg(FAKE_DAEMON_TEST)
+            .env(FAKE_DAEMON_ENV, "1")
+            .env(FAKE_DAEMON_READY_FILE_ENV, ready_file);
         if let Some(arg0) = arg0 {
             let _unused = cmd.arg0(arg0);
         }
-        Self(cmd.spawn().expect("spawn fake daemon"))
+        let daemon = Self(cmd.spawn().expect("spawn fake daemon"));
+        wait_for_ready_file(ready_file);
+        daemon
     }
 
     fn pid(&self) -> libc::pid_t { libc::pid_t::try_from(self.0.id()).expect("pid fits") }
@@ -39,10 +49,21 @@ impl Drop for FakeDaemon {
     }
 }
 
+fn wait_for_ready_file(path: &Path) {
+    let deadline = Instant::now() + FAKE_DAEMON_READY_TIMEOUT;
+    while !path.exists() {
+        assert!(Instant::now() < deadline, "fake daemon did not become ready: {}", path.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Helper test: with `FAKE_DAEMON_ENV` set, stays alive until signalled.
 #[test]
 fn fake_daemon_process() {
     if std::env::var_os(FAKE_DAEMON_ENV).is_some() {
+        if let Some(ready_file) = std::env::var_os(FAKE_DAEMON_READY_FILE_ENV) {
+            std::fs::write(ready_file, b"ready").expect("write fake daemon ready file");
+        }
         loop {
             std::thread::park();
         }
@@ -66,7 +87,7 @@ fn stale_pid_file_is_removed() {
 fn unrelated_live_process_is_not_terminated() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pid_file = PidFile::from(dir.path().join("clipcatd.pid"));
-    let mut daemon = FakeDaemon::spawn(Some("unrelated-process"));
+    let mut daemon = FakeDaemon::spawn(Some("unrelated-process"), &dir.path().join("ready"));
     let pid = daemon.pid();
     std::fs::write(pid_file.path(), pid.to_string()).expect("write pid file");
 
@@ -78,7 +99,7 @@ fn unrelated_live_process_is_not_terminated() {
 #[test]
 fn terminate_instance_kills_previous_clipcatd_and_removes_pid_file() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut daemon = FakeDaemon::spawn(None);
+    let mut daemon = FakeDaemon::spawn(None, &dir.path().join("ready"));
     let pid = daemon.pid();
     let pid_file = PidFile::from(dir.path().join("clipcatd.pid"));
     std::fs::write(pid_file.path(), pid.to_string()).expect("write pid file");
@@ -95,6 +116,21 @@ fn terminate_instance_kills_previous_clipcatd_and_removes_pid_file() {
 fn parse_config_show() {
     let cli = Cli::try_parse_from(["clipcatd", "config", "show"]).unwrap();
     assert!(matches!(cli.subcommand, Some(Commands::Config { command: ConfigCommand::Show })));
+}
+
+#[test]
+fn parse_config_default() {
+    let cli = Cli::try_parse_from(["clipcatd", "config", "default"]).unwrap();
+    assert!(matches!(
+        cli.subcommand,
+        Some(Commands::Config { command: ConfigCommand::DefaultTemplate })
+    ));
+}
+
+#[test]
+fn parse_config_cat() {
+    let cli = Cli::try_parse_from(["clipcatd", "config", "cat"]).unwrap();
+    assert!(matches!(cli.subcommand, Some(Commands::Config { command: ConfigCommand::Cat })));
 }
 
 #[test]

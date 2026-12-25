@@ -11,6 +11,12 @@ pub enum Error {
     #[snafu(display("Could not write to stdout, error: {source}"))]
     WriteStdout { source: std::io::Error },
 
+    #[snafu(display("Could not read configuration file {}, error: {source}", filename.display()))]
+    ReadConfigFile { filename: std::path::PathBuf, source: std::io::Error },
+
+    #[snafu(display("Could not serialize configuration, error: {source}"))]
+    SerializeConfig { source: toml::ser::Error },
+
     #[snafu(display("Could not initialize configuration file {}, error: {source}", filename.display()))]
     InitConfig { filename: std::path::PathBuf, source: std::io::Error },
 
@@ -64,10 +70,11 @@ pub trait CommandError {
 impl CommandError for Error {
     fn exit_code(&self) -> exitcode::ExitCode {
         match self {
-            Self::Application { .. } => exitcode::SOFTWARE,
+            Self::Application { .. } | Self::SerializeConfig { .. } => exitcode::SOFTWARE,
             Self::Config { .. } | Self::ConfigValidation { .. } => exitcode::CONFIG,
             Self::InitializeTokioRuntime { .. }
             | Self::WriteStdout { .. }
+            | Self::ReadConfigFile { .. }
             | Self::InitConfig { .. }
             | Self::ConfigFileExists { .. }
             | Self::Daemonize { .. }

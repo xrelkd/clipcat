@@ -19,7 +19,7 @@ use crate::{
     memory_store::{ClipStoreEvent, Error as MemoryStoreError, MemoryStore},
     notification::Notification,
     persistence::Persistence,
-    snippets::{SnippetManager, SnippetWatcherEvent},
+    snippets::{LoadedSnippet, SnippetManager, SnippetWatcherEvent},
     watcher::ClipboardWatcher,
 };
 
@@ -36,7 +36,7 @@ pub struct Coordinator {
 
 enum Event {
     NewClip(ClipEntry),
-    NewSnippet(ClipEntry),
+    NewSnippet(LoadedSnippet),
     RemoveSnippet(u64),
     Flush,
     Shutdown,
@@ -73,12 +73,6 @@ impl Coordinator {
     #[inline]
     pub async fn import(&self, clips: &[ClipEntry]) { self.store.import(clips).await; }
 
-    #[inline]
-    pub async fn insert_snippets(&self, snippets: &[ClipEntry]) {
-        self.store.insert_snippets(snippets).await;
-    }
-
-    #[inline]
     pub async fn list(&self, preview_length: usize) -> Vec<ClipEntryMetadata> {
         self.store.list(preview_length).await
     }
@@ -94,33 +88,101 @@ impl Coordinator {
     #[inline]
     pub async fn len(&self) -> usize { self.store.len().await }
 
-    pub async fn insert(&self, data: ClipEntry) -> Result<u64, crate::persistence::Error> {
-        self.notify_inserted(&data);
-        let id = self.store.insert(data.clone()).await;
+    pub async fn insert_normal(&self, entry: ClipEntry) -> Result<u64, Error> {
+        self.notify_inserted(&entry);
+        let id = self.store.insert(entry.clone()).await;
         if !self.store.is_snippet(id).await {
-            self.history.put(&data).await?;
+            self.history.put(&entry).await.map_err(|source| Error::PersistHistory { source })?;
         }
         Ok(id)
     }
 
+    pub async fn insert_snippet(
+        &self,
+        name: Option<String>,
+        data: &[u8],
+        mime: &mime::Mime,
+    ) -> Result<u64, Error> {
+        let name = name.filter(|n| !n.trim().is_empty());
+        let snippet = self.snippet_manager.add_managed_snippet(name, data, mime).await?;
+        let id = self.store.insert_snippet(snippet).await;
+        Ok(id)
+    }
+
+    pub async fn promote_to_snippet(&self, id: u64, name: Option<String>) -> Result<u64, Error> {
+        let Some(entry) = self.store.get(id).await else {
+            return Err(Error::ClipNotFound { id });
+        };
+        if self.store.is_snippet(id).await {
+            return Err(Error::ClipAlreadySnippet { id });
+        }
+
+        let name = name.filter(|n| !n.trim().is_empty());
+        let snippet =
+            self.snippet_manager.add_managed_snippet(name, entry.as_bytes(), &entry.mime()).await?;
+
+        // Remove the original normal clip before inserting the promoted
+        // snippet. `ClipEntry` id is content-hash based, so promoting identical
+        // content produces the same id; inserting then removing would delete
+        // the snippet.
+        let removed = self.store.remove(id).await;
+        let new_id = self.store.insert_snippet(snippet).await;
+        if removed && let Err(err) = self.history.remove(id).await {
+            tracing::warn!(
+                "Failed to persist clipboard removal after promoting clip {id} to snippet: {err}"
+            );
+            self.dirty.store(true, Ordering::Release);
+        }
+
+        Ok(new_id)
+    }
+
     #[inline]
-    pub async fn remove(&self, id: u64) -> bool {
+    pub async fn insert_snippets(&self, snippets: &[LoadedSnippet]) {
+        self.store.insert_snippets(snippets).await;
+    }
+
+    pub async fn remove(&self, id: u64) -> Result<bool, Error> {
+        if self.store.is_snippet(id).await {
+            return self.remove_snippet(id).await;
+        }
         let removed = self.store.remove(id).await;
         if removed && let Err(err) = self.history.remove(id).await {
             tracing::warn!("Failed to persist clipboard removal, id {id}, error: {err}");
             self.dirty.store(true, Ordering::Release);
         }
-        removed
+        Ok(removed)
     }
 
     pub async fn batch_remove(&self, ids: &[u64]) -> Vec<u64> {
-        let removed = self.store.remove_batch(ids).await;
-        for &id in &removed {
+        let mut removed = Vec::new();
+        let mut normal_ids = Vec::new();
+
+        for &id in ids {
+            if self.store.is_snippet(id).await {
+                match self.snippet_manager.remove_snippet(id).await {
+                    Ok(true) => {
+                        let _ = self.store.remove(id).await;
+                        removed.push(id);
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        tracing::warn!("Failed to remove snippet {id}: {err}");
+                    }
+                }
+            } else {
+                normal_ids.push(id);
+            }
+        }
+
+        let mut normal_removed = self.store.remove_batch(&normal_ids).await;
+        for &id in &normal_removed {
             if let Err(err) = self.history.remove(id).await {
                 tracing::warn!("Failed to persist clipboard removal, id {id}, error: {err}");
                 self.dirty.store(true, Ordering::Release);
             }
         }
+        removed.append(&mut normal_removed);
         removed
     }
 
@@ -132,12 +194,44 @@ impl Coordinator {
         Ok(())
     }
 
-    pub async fn replace(&self, old_id: u64, data: &[u8], mime: &mime::Mime) -> (bool, u64) {
+    pub async fn replace(
+        &self,
+        old_id: u64,
+        data: &[u8],
+        mime: &mime::Mime,
+    ) -> Result<(bool, u64), Error> {
+        if self.store.is_snippet(old_id).await {
+            return self.replace_snippet(old_id, data, mime).await;
+        }
         let (ok, new_id) = self.store.replace(old_id, data, mime).await;
         if ok {
             self.dirty.store(true, Ordering::Release);
         }
-        (ok, new_id)
+        Ok((ok, new_id))
+    }
+
+    async fn replace_snippet(
+        &self,
+        old_id: u64,
+        data: &[u8],
+        mime: &mime::Mime,
+    ) -> Result<(bool, u64), Error> {
+        let Some(old_clip) = self.store.get(old_id).await else {
+            return Err(Error::ClipNotFound { id: old_id });
+        };
+        if old_clip.mime().type_() == mime::IMAGE {
+            // Requested policy: do not support image snippet editing.
+            // Also reject editing an image snippet even if a text payload is
+            // sent.
+            return Err(Error::SnippetImageEditUnsupported);
+        }
+        if mime.type_() != mime::TEXT {
+            return Err(Error::SnippetImageEditUnsupported);
+        }
+
+        let snippet = self.snippet_manager.update_snippet(old_id, data, mime).await?;
+        let (ok, new_id) = self.store.replace_snippet(old_id, snippet).await;
+        Ok((ok, new_id))
     }
 
     pub async fn mark(
@@ -153,8 +247,13 @@ impl Coordinator {
         Ok(false)
     }
 
-    #[inline]
-    pub async fn remove_snippet(&self, id: u64) -> bool { self.store.remove_snippet(id).await }
+    async fn remove_snippet(&self, id: u64) -> Result<bool, Error> {
+        let removed = self.snippet_manager.remove_snippet(id).await?;
+        if removed {
+            let _ = self.store.remove(id).await;
+        }
+        Ok(removed)
+    }
 
     #[inline]
     pub async fn flush(&self) -> Result<(), crate::persistence::Error> {
@@ -255,7 +354,9 @@ impl Coordinator {
             async move {
                 while let Some(event) = snippet_event_receiver.recv().await {
                     let event = match event {
-                        SnippetWatcherEvent::Add(clip) => Event::NewSnippet(clip),
+                        SnippetWatcherEvent::Add { clip, meta } => {
+                            Event::NewSnippet(LoadedSnippet { entry: *clip, meta })
+                        }
                         SnippetWatcherEvent::Remove(id) => Event::RemoveSnippet(id),
                     };
                     drop(send.send(event));
@@ -318,10 +419,13 @@ impl Coordinator {
                     }
                 }
                 Event::RemoveSnippet(clip_id) => {
-                    let _ = self.remove_snippet(clip_id).await;
+                    let removed = self.snippet_manager.forget_snippet(clip_id).await;
+                    if removed {
+                        let _ = self.store.remove(clip_id).await;
+                    }
                 }
                 Event::NewSnippet(snippet) => {
-                    self.insert_snippets(&[snippet]).await;
+                    self.insert_snippets(std::slice::from_ref(&snippet)).await;
                 }
                 Event::NewClip(clip) => {
                     tracing::debug!(
@@ -330,7 +434,7 @@ impl Coordinator {
                         basic_info = clip.basic_information()
                     );
 
-                    match self.insert(clip.clone()).await {
+                    match self.insert_normal(clip.clone()).await {
                         Ok(id) => {
                             if self.config.synchronize_selection_with_clipboard {
                                 self.sync_clip_across_clipboards(id, clip.kind()).await;

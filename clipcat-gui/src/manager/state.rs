@@ -68,6 +68,7 @@ impl ManagerUiState {
 pub(super) enum ClipSortKey {
     #[default]
     Timestamp,
+    Index,
     Type,
     Content,
 }
@@ -76,6 +77,7 @@ impl ClipSortKey {
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Timestamp => "Timestamp",
+            Self::Index => "Index",
             Self::Type => "Type",
             Self::Content => "Content",
         }
@@ -95,6 +97,7 @@ pub(super) enum ClipTypeFilter {
     All,
     Text,
     Image,
+    Snippet,
 }
 
 impl ClipTypeFilter {
@@ -103,6 +106,7 @@ impl ClipTypeFilter {
             Self::All => "All",
             Self::Text => "Text",
             Self::Image => "Image",
+            Self::Snippet => "Snippets",
         }
     }
 
@@ -111,6 +115,7 @@ impl ClipTypeFilter {
             Self::All => true,
             Self::Text => metadata.mime.type_() == mime::TEXT,
             Self::Image => metadata.mime.type_() == mime::IMAGE,
+            Self::Snippet => metadata.category.is_snippet(),
         }
     }
 }

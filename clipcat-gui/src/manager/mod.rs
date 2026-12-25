@@ -29,6 +29,9 @@ pub struct RunOptions {
     pub save_dialog_backends: Vec<SaveDialogBackend>,
     /// Font settings for the manager window.
     pub font: FontConfig,
+
+    /// Resolved separator used when combining multiple text clips.
+    pub combine_separator: String,
     /// Initial page to show.
     pub page: ManagerPage,
     /// Displayed server endpoint.
@@ -43,8 +46,15 @@ pub struct RunOptions {
 ///
 /// Returns an error if the manager window cannot be created.
 pub fn run(handle: &Handle, options: RunOptions) -> Result<()> {
-    let RunOptions { daemon, save_dialog_backends, font, page, server_endpoint, config_file } =
-        options;
+    let RunOptions {
+        daemon,
+        save_dialog_backends,
+        font,
+        combine_separator,
+        page,
+        server_endpoint,
+        config_file,
+    } = options;
 
     let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
     control::spawn_listener(control_tx)?;
@@ -90,6 +100,7 @@ pub fn run(handle: &Handle, options: RunOptions) -> Result<()> {
                     server_endpoint,
                     config_file,
                     font,
+                    combine_separator,
                     ui_state,
                 },
             )))

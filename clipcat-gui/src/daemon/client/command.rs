@@ -15,9 +15,9 @@ pub enum Command {
         id: u64,
         reply: oneshot::Sender<Result<(), Error>>,
     },
-    Remove {
-        id: u64,
-        reply: oneshot::Sender<Result<(), Error>>,
+    BatchRemove {
+        ids: Vec<u64>,
+        reply: oneshot::Sender<Result<Vec<u64>, Error>>,
     },
     Update {
         id: u64,
@@ -28,6 +28,11 @@ pub enum Command {
     Insert {
         data: Vec<u8>,
         mime: mime::Mime,
+        reply: oneshot::Sender<Result<u64, Error>>,
+    },
+    PromoteToSnippet {
+        id: u64,
+        name: Option<String>,
         reply: oneshot::Sender<Result<u64, Error>>,
     },
     GetVersion {

@@ -215,8 +215,14 @@ pub enum Commands {
 
 #[derive(Clone, Subcommand)]
 pub enum ConfigCommand {
-    #[clap(about = "Print the built-in default configuration template")]
+    #[clap(about = "Print the current effective configuration")]
     Show,
+
+    #[clap(about = "Print the raw configuration file contents")]
+    Cat,
+
+    #[clap(name = "default", about = "Print the built-in default configuration template")]
+    DefaultTemplate,
 
     #[clap(about = "Print the resolved configuration file path")]
     Path,
@@ -292,6 +298,26 @@ impl Cli {
             Some(Commands::Config { command }) => {
                 match command {
                     ConfigCommand::Show => {
+                        let config = self.load_config()?;
+                        let toml =
+                            toml::to_string_pretty(&config).context(error::SerializeConfigSnafu)?;
+                        std::io::stdout()
+                            .write_all(toml.as_bytes())
+                            .context(error::WriteStdoutSnafu)?;
+                    }
+                    ConfigCommand::Cat => {
+                        let path = self
+                            .config_file
+                            .as_ref()
+                            .map_or_else(Config::search_config_file_path, Clone::clone);
+                        let data = std::fs::read(&path)
+                            .context(error::ReadConfigFileSnafu { filename: path })?;
+                        std::io::stdout().write_all(&data).context(error::WriteStdoutSnafu)?;
+                        if !data.ends_with(b"\n") {
+                            std::io::stdout().write_all(b"\n").context(error::WriteStdoutSnafu)?;
+                        }
+                    }
+                    ConfigCommand::DefaultTemplate => {
                         std::io::stdout()
                             .write_all(config::DEFAULT_CONFIG_TOML)
                             .context(error::WriteStdoutSnafu)?;
@@ -701,6 +727,21 @@ mod tests {
     fn parse_config_show() {
         let cli = Cli::try_parse_from(["clipcatctl", "config", "show"]).unwrap();
         assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Show })));
+    }
+
+    #[test]
+    fn parse_config_default() {
+        let cli = Cli::try_parse_from(["clipcatctl", "config", "default"]).unwrap();
+        assert!(matches!(
+            cli.commands,
+            Some(Commands::Config { command: ConfigCommand::DefaultTemplate })
+        ));
+    }
+
+    #[test]
+    fn parse_config_cat() {
+        let cli = Cli::try_parse_from(["clipcatctl", "config", "cat"]).unwrap();
+        assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Cat })));
     }
 
     #[test]

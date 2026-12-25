@@ -1,6 +1,6 @@
 # Default configuration for clipcatd.
 #
-# This file is embedded in the binary and shown by `clipcatd config show`.
+# This file is embedded in the binary and shown by `clipcatd config default`.
 # Most fields can be omitted; omitted fields use their built-in defaults.
 #
 # Environment-dependent defaults (such as paths under your home/runtime
