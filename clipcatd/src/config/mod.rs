@@ -98,7 +98,20 @@ impl Default for Config {
             snippet_directory: Self::default_snippet_directory(),
             synchronize_selection_with_clipboard:
                 Self::default_synchronize_selection_with_clipboard(),
-            selection_sync: None,
+            selection_sync: Some(SelectionSyncConfig {
+                clipboard: vec![
+                    clipcat_base::ClipboardKind::Primary,
+                    clipcat_base::ClipboardKind::Secondary,
+                ],
+                primary: vec![
+                    clipcat_base::ClipboardKind::Clipboard,
+                    clipcat_base::ClipboardKind::Secondary,
+                ],
+                secondary: vec![
+                    clipcat_base::ClipboardKind::Clipboard,
+                    clipcat_base::ClipboardKind::Primary,
+                ],
+            }),
             history_flush_interval_seconds: Self::default_history_flush_interval_seconds(),
             log: clipcat_cli::config::LogConfig::default(),
             watcher: WatcherConfig::default(),
