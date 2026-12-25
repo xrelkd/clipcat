@@ -14,6 +14,8 @@ pub struct Options {
 
     pub capture_image: bool,
 
+    pub preserve_last_content_on_unavailable: bool,
+
     pub filter_text_min_length: usize,
 
     pub filter_text_max_length: usize,
@@ -61,6 +63,7 @@ impl Default for Options {
             enable_primary: true,
             enable_secondary: false,
             capture_image: true,
+            preserve_last_content_on_unavailable: false,
             filter_text_min_length: 1,
             filter_text_max_length: 5 * (1 << 20),
             // 5 MiB
@@ -110,6 +113,7 @@ mod tests {
         assert!(opts.enable_primary);
         assert!(!opts.enable_secondary);
         assert!(opts.capture_image);
+        assert!(!opts.preserve_last_content_on_unavailable);
         assert_eq!(opts.filter_text_min_length, 1);
         assert_eq!(opts.filter_text_max_length, 5 * (1 << 20));
         assert_eq!(opts.filter_image_max_size, 5 * (1 << 20));

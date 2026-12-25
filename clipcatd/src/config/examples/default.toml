@@ -82,6 +82,11 @@ enable_secondary = false
 # Capture image content from the clipboard.
 capture_image = true
 
+# Re-store the last captured clipboard content when the selection becomes
+# unavailable (for example, when the source application exits on X11).
+# Default: false
+preserve_last_content_on_unavailable = false
+
 # Ignore text shorter than this many characters.
 # Default: 1
 #filter_text_min_length = 1
