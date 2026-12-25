@@ -1,8 +1,12 @@
 use std::{fmt, str::FromStr};
 
+use serde::{Deserialize, Serialize};
 use snafu::Snafu;
 
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     #[default]
     Clipboard,
