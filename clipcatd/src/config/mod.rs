@@ -19,11 +19,11 @@ use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 
-pub use self::error::Error;
 use self::{
     dbus::DBusConfig, desktop_notification::DesktopNotificationConfig, grpc::GrpcConfig,
     metrics::MetricsConfig, snippet::SnippetConfig, watcher::WatcherConfig,
 };
+pub use self::{error::Error, validate::validate_file};
 
 pub const DEFAULT_CONFIG_TOML: &[u8] = include_bytes!("examples/default.toml");
 
@@ -53,6 +53,14 @@ pub struct Config {
     pub clear_history_on_start: bool,
 
     pub synchronize_selection_with_clipboard: bool,
+
+    /// Fine-grained selection synchronization rules.
+    ///
+    /// When set, this takes precedence over
+    /// `synchronize_selection_with_clipboard`. Each field lists target
+    /// selections to update when a clip is captured from that source selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_sync: Option<SelectionSyncConfig>,
 
     pub history_file_path: PathBuf,
 
@@ -90,6 +98,7 @@ impl Default for Config {
             snippet_directory: Self::default_snippet_directory(),
             synchronize_selection_with_clipboard:
                 Self::default_synchronize_selection_with_clipboard(),
+            selection_sync: None,
             history_flush_interval_seconds: Self::default_history_flush_interval_seconds(),
             log: clipcat_cli::config::LogConfig::default(),
             watcher: WatcherConfig::default(),
@@ -235,6 +244,27 @@ impl Config {
     }
 }
 
+impl Config {
+    #[must_use]
+    pub fn resolved_selection_sync_targets(
+        &self,
+    ) -> [Vec<clipcat_base::ClipboardKind>; clipcat_base::ClipboardKind::MAX_LENGTH] {
+        if let Some(selection_sync) = &self.selection_sync {
+            return selection_sync.clone().into_targets();
+        }
+
+        if self.synchronize_selection_with_clipboard {
+            [
+                vec![clipcat_base::ClipboardKind::Primary],
+                vec![clipcat_base::ClipboardKind::Clipboard],
+                Vec::new(),
+            ]
+        } else {
+            [Vec::new(), Vec::new(), Vec::new()]
+        }
+    }
+}
+
 impl From<Config> for clipcat_server::Config {
     fn from(
         Config {
@@ -244,6 +274,7 @@ impl From<Config> for clipcat_server::Config {
             max_history,
             clear_history_on_start,
             synchronize_selection_with_clipboard,
+            selection_sync,
             history_file_path,
             snippet_directory,
             history_flush_interval_seconds,
@@ -275,6 +306,20 @@ impl From<Config> for clipcat_server::Config {
         let snippets =
             snippets.into_iter().map(clipcat_server::config::SnippetConfig::from).collect();
         let history_flush_interval = Duration::from_secs(history_flush_interval_seconds);
+        let selection_sync_targets = selection_sync.map_or_else(
+            || {
+                if synchronize_selection_with_clipboard {
+                    [
+                        vec![clipcat_base::ClipboardKind::Primary],
+                        vec![clipcat_base::ClipboardKind::Clipboard],
+                        Vec::new(),
+                    ]
+                } else {
+                    [Vec::new(), Vec::new(), Vec::new()]
+                }
+            },
+            SelectionSyncConfig::into_targets,
+        );
 
         Self {
             grpc_listen_address,
@@ -284,7 +329,7 @@ impl From<Config> for clipcat_server::Config {
             max_incremental_change_chars,
             max_history,
             clear_history_on_start,
-            synchronize_selection_with_clipboard,
+            selection_sync_targets,
             history_file_path,
             snippet_directory,
             history_flush_interval,
@@ -297,7 +342,30 @@ impl From<Config> for clipcat_server::Config {
     }
 }
 
-pub use self::validate::validate_file;
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SelectionSyncConfig {
+    #[serde(default)]
+    pub clipboard: Vec<clipcat_base::ClipboardKind>,
+    #[serde(default)]
+    pub primary: Vec<clipcat_base::ClipboardKind>,
+    #[serde(default)]
+    pub secondary: Vec<clipcat_base::ClipboardKind>,
+}
+
+impl SelectionSyncConfig {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.clipboard.is_empty() && self.primary.is_empty() && self.secondary.is_empty()
+    }
+
+    #[must_use]
+    pub fn into_targets(
+        self,
+    ) -> [Vec<clipcat_base::ClipboardKind>; clipcat_base::ClipboardKind::MAX_LENGTH] {
+        [self.clipboard, self.primary, self.secondary]
+    }
+}
 
 fn expand_path<P>(path: P) -> Result<PathBuf, Error>
 where

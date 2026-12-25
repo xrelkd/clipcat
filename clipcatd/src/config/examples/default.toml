@@ -28,8 +28,20 @@ primary_threshold_ms = 5000
 # single-character incremental updates.
 #max_incremental_change_chars = 1
 
-# When true, selecting a "primary" clip also updates the regular clipboard.
+# Legacy toggle: when true, clipboard and primary selections are synchronized
+# in both directions. Ignored when `[selection_sync]` is set.
 synchronize_selection_with_clipboard = true
+
+# Fine-grained selection synchronization rules.
+# When set, this takes precedence over `synchronize_selection_with_clipboard`.
+# Each field lists target selections to update when a clip is captured from
+# that source selection. Supported values: "clipboard", "primary", "secondary".
+#
+# Example: full three-way sync
+#[selection_sync]
+#clipboard = ["primary", "secondary"]
+#primary = ["clipboard", "secondary"]
+#secondary = ["clipboard", "primary"]
 
 # How often (seconds) history is flushed to disk. Use 0 to disable periodic flush.
 # Default: 30
