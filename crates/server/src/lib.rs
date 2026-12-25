@@ -139,7 +139,7 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
         snippet_manager,
         coordinator::Config {
             history_flush_interval: config.history_flush_interval,
-            synchronize_selection_with_clipboard: config.synchronize_selection_with_clipboard,
+            selection_sync_targets: config.selection_sync_targets.clone(),
         },
     );
 

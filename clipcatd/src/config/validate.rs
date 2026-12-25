@@ -138,6 +138,27 @@ pub fn validate_file<P: AsRef<Path>>(path: P) -> Result<ValidationReport, Error>
         );
     }
 
+    if let Some(selection_sync) = &config.selection_sync {
+        if !config.synchronize_selection_with_clipboard {
+            report.push_warning(
+                "selection_sync is set; it takes precedence over \
+                 synchronize_selection_with_clipboard=false",
+            );
+        }
+        for (name, targets) in [
+            ("selection_sync.clipboard", &selection_sync.clipboard),
+            ("selection_sync.primary", &selection_sync.primary),
+            ("selection_sync.secondary", &selection_sync.secondary),
+        ] {
+            let mut seen = HashSet::new();
+            for target in targets {
+                if !seen.insert(*target) {
+                    report.push_warning(format!("{name} contains duplicate target {target:?}"));
+                }
+            }
+        }
+    }
+
     // Path existence/permission hints (non-fatal where appropriate).
     check_parent_writable(&config.history_file_path, "history_file_path", &mut report);
     check_parent_writable(&config.pid_file, "pid_file", &mut report);
@@ -223,6 +244,7 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
         "max_history",
         "clear_history_on_start",
         "synchronize_selection_with_clipboard",
+        "selection_sync",
         "history_file_path",
         "history_flush_interval_seconds",
         "log",
@@ -258,6 +280,12 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
     );
     check_nested_unknown_keys(table, "metrics", &["enable", "host", "port"], report);
     check_nested_unknown_keys(table, "dbus", &["enable", "identifier"], report);
+    check_nested_unknown_keys(
+        table,
+        "selection_sync",
+        &["clipboard", "primary", "secondary"],
+        report,
+    );
     check_nested_unknown_keys(
         table,
         "desktop_notification",
