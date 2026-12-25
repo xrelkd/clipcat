@@ -7,7 +7,11 @@ use std::sync::{
 };
 
 use clipcat_base::{ClipEntry, ClipFilter, ClipboardContent, ClipboardKind, ClipboardWatcherState};
-use tokio::sync::broadcast;
+use clipcat_clipboard::ClipboardChange;
+use tokio::{
+    sync::{broadcast, mpsc},
+    task::JoinSet,
+};
 use tokio_util::sync::CancellationToken;
 
 pub use self::{
@@ -165,8 +169,9 @@ impl Worker {
 
     pub async fn serve(self, shutdown_token: CancellationToken) -> Result<(), Error> {
         let enabled_kinds = self.opts.get_enable_kinds();
+        let preserve_last_content_on_unavailable = self.opts.preserve_last_content_on_unavailable;
         let Self { platform_clipboard, is_watching, clip_sender, clip_filter, .. } = self;
-        let mut subscriber = platform_clipboard.subscribe()?;
+        let subscriber = platform_clipboard.subscribe()?;
         let mut current_contents: [ClipboardContent; ClipboardKind::MAX_LENGTH] =
             [ClipboardContent::default(), ClipboardContent::default(), ClipboardContent::default()];
 
@@ -179,25 +184,7 @@ impl Worker {
         )
         .await?;
 
-        let (mut event_rx, forward_handle, shutdown_handle) = {
-            let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
-            let forward_handle = tokio::spawn({
-                let event_tx = event_tx.clone();
-                async move {
-                    while let Some((kind, mime)) = subscriber.next().await {
-                        if event_tx.send(Event::Clipboard { kind, mime }).is_err() {
-                            return;
-                        }
-                    }
-                    drop(event_tx.send(Event::SubscriberClosed));
-                }
-            });
-            let shutdown_handle = tokio::spawn(async move {
-                shutdown_token.cancelled().await;
-                drop(event_tx.send(Event::Shutdown));
-            });
-            (event_rx, forward_handle, shutdown_handle)
-        };
+        let (mut event_rx, mut tasks) = spawn_event_bridge(subscriber, shutdown_token);
 
         let mut result = Ok(());
         while let Some(event) = event_rx.recv().await {
@@ -207,30 +194,50 @@ impl Worker {
                     result = Err(Error::SubscriberClosed);
                     break;
                 }
-                Event::Clipboard { kind, mime } => {
-                    if is_watching.load(Ordering::Relaxed) && enabled_kinds[usize::from(kind)] {
-                        match platform_clipboard.load(kind, Some(mime)).await {
-                            Ok(new_content)
-                                if !clip_filter.filter_clipboard_content(new_content.as_ref())
-                                    && current_contents[usize::from(kind)] != new_content =>
-                            {
-                                current_contents[usize::from(kind)] = new_content.clone();
-                                let clip =
-                                    ClipEntry::from_clipboard_content(new_content, kind, None);
-                                if let Err(_err) = clip_sender.send(clip) {
-                                    tracing::info!("ClipEntry receiver is closed.");
-                                    result = Err(Error::SendClipEntry);
-                                    break;
+                Event::Clipboard { kind, change } => {
+                    if !is_watching.load(Ordering::Relaxed) || !enabled_kinds[usize::from(kind)] {
+                        continue;
+                    }
+                    match change {
+                        ClipboardChange::Available(mime) => {
+                            match platform_clipboard.load(kind, Some(mime)).await {
+                                Ok(new_content)
+                                    if !clip_filter
+                                        .filter_clipboard_content(new_content.as_ref())
+                                        && current_contents[usize::from(kind)] != new_content =>
+                                {
+                                    current_contents[usize::from(kind)] = new_content.clone();
+                                    let clip =
+                                        ClipEntry::from_clipboard_content(new_content, kind, None);
+                                    if let Err(_err) = clip_sender.send(clip) {
+                                        tracing::info!("ClipEntry receiver is closed.");
+                                        result = Err(Error::SendClipEntry);
+                                        break;
+                                    }
+                                }
+                                Ok(_)
+                                | Err(
+                                    PlatformClipboardError::EmptyClipboard
+                                    | PlatformClipboardError::MatchMime { .. }
+                                    | PlatformClipboardError::UnknownContentType,
+                                ) => {}
+                                Err(error) => {
+                                    tracing::error!("Failed to load clipboard, error: {error}");
                                 }
                             }
-                            Ok(_)
-                            | Err(
-                                PlatformClipboardError::EmptyClipboard
-                                | PlatformClipboardError::MatchMime { .. }
-                                | PlatformClipboardError::UnknownContentType,
-                            ) => {}
-                            Err(error) => {
-                                tracing::error!("Failed to load clipboard, error: {error}");
+                        }
+                        ClipboardChange::Unavailable => {
+                            if should_restore_last_content(
+                                preserve_last_content_on_unavailable,
+                                kind,
+                                &current_contents[usize::from(kind)],
+                            ) {
+                                restore_last_content(
+                                    &platform_clipboard,
+                                    kind,
+                                    &current_contents[usize::from(kind)],
+                                )
+                                .await;
                             }
                         }
                     }
@@ -238,14 +245,89 @@ impl Worker {
             }
         }
 
-        forward_handle.abort();
-        shutdown_handle.abort();
+        tasks.abort_all();
         result
     }
 }
 
+fn spawn_event_bridge(
+    mut subscriber: crate::platform_clipboard::Subscriber,
+    shutdown_token: CancellationToken,
+) -> (mpsc::UnboundedReceiver<Event>, JoinSet<()>) {
+    let (event_tx, event_rx) = mpsc::unbounded_channel();
+    let mut tasks = JoinSet::new();
+
+    drop(tasks.spawn({
+        let event_tx = event_tx.clone();
+        async move {
+            while let Some((kind, change)) = subscriber.next().await {
+                if event_tx.send(Event::Clipboard { kind, change }).is_err() {
+                    return;
+                }
+            }
+            drop(event_tx.send(Event::SubscriberClosed));
+        }
+    }));
+
+    drop(tasks.spawn(async move {
+        shutdown_token.cancelled().await;
+        drop(event_tx.send(Event::Shutdown));
+    }));
+
+    (event_rx, tasks)
+}
+
+async fn restore_last_content(
+    platform_clipboard: &Arc<dyn PlatformClipboard>,
+    kind: ClipboardKind,
+    content: &ClipboardContent,
+) {
+    match platform_clipboard.store(kind, content.clone()).await {
+        Ok(()) => {
+            tracing::debug!("Restored last {kind} clipboard content after it became unavailable");
+        }
+        Err(error) => {
+            tracing::warn!(
+                "Failed to restore last {kind} clipboard content after it became unavailable: \
+                 {error}"
+            );
+        }
+    }
+}
+
 enum Event {
-    Clipboard { kind: ClipboardKind, mime: mime::Mime },
+    Clipboard { kind: ClipboardKind, change: ClipboardChange },
     Shutdown,
     SubscriberClosed,
+}
+
+#[inline]
+const fn should_restore_last_content(
+    preserve_last_content_on_unavailable: bool,
+    kind: ClipboardKind,
+    last_content: &ClipboardContent,
+) -> bool {
+    preserve_last_content_on_unavailable
+        && matches!(kind, ClipboardKind::Clipboard)
+        && !last_content.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use clipcat_base::{ClipboardContent, ClipboardKind};
+
+    use super::should_restore_last_content;
+
+    #[test]
+    fn restore_only_for_enabled_clipboard_with_content() {
+        let content = ClipboardContent::Plaintext("hello".to_owned());
+        assert!(should_restore_last_content(true, ClipboardKind::Clipboard, &content));
+        assert!(!should_restore_last_content(false, ClipboardKind::Clipboard, &content));
+        assert!(!should_restore_last_content(true, ClipboardKind::Primary, &content));
+        assert!(!should_restore_last_content(
+            true,
+            ClipboardKind::Clipboard,
+            &ClipboardContent::default()
+        ));
+    }
 }
