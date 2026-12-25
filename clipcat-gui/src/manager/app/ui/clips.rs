@@ -678,9 +678,14 @@ impl ManagerApp {
 
             let can_make_snippet =
                 !multi && self.selected_metadata().is_some_and(|m| !m.category.is_snippet());
-            let make_snippet =
-                Self::action_button(ui, None, "Make Snippet", can_make_snippet, false)
-                    .on_hover_text("Persist selected clip as a managed snippet on the daemon");
+            let make_snippet = Self::action_button(
+                ui,
+                self.icons.make_snippet.as_ref(),
+                "Make Snippet",
+                can_make_snippet,
+                false,
+            )
+            .on_hover_text("Persist selected clip as a managed snippet on the daemon");
             if make_snippet.clicked() {
                 self.promote_selected_to_snippet(ctx);
             }

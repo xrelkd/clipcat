@@ -11,6 +11,7 @@ const EMBEDDED_WINDOW_ICON_PNG: &[u8] = include_bytes!(concat!(
 pub(super) struct ActionIcons {
     pub(super) refresh: Option<egui::TextureHandle>,
     pub(super) promote: Option<egui::TextureHandle>,
+    pub(super) make_snippet: Option<egui::TextureHandle>,
     pub(super) edit: Option<egui::TextureHandle>,
     pub(super) save: Option<egui::TextureHandle>,
     pub(super) delete: Option<egui::TextureHandle>,
@@ -32,6 +33,18 @@ impl ActionIcons {
                 ctx,
                 "icon-promote",
                 &["edit-copy", "edit-paste", "emblem-documents"],
+            ),
+            make_snippet: load_first(
+                ctx,
+                "icon-make-snippet",
+                &[
+                    "bookmark-new",
+                    "bookmark-new-symbolic",
+                    "bookmark-add",
+                    "pin",
+                    "view-pin",
+                    "starred-symbolic",
+                ],
             ),
             edit: load_first(
                 ctx,
