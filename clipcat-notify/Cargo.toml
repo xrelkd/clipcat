@@ -24,8 +24,9 @@ shadow-rs     = { workspace = true }
 snafu         = { workspace = true }
 time          = { workspace = true }
 
-clipcat-base   = { workspace = true }
-clipcat-server = { workspace = true }
+clipcat-base      = { workspace = true }
+clipcat-clipboard = { workspace = true }
+clipcat-server    = { workspace = true }
 
 [build-dependencies]
 shadow-rs = { workspace = true }

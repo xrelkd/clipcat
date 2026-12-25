@@ -995,6 +995,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "clipcat-base",
+ "clipcat-clipboard",
  "clipcat-server",
  "mime",
  "serde",

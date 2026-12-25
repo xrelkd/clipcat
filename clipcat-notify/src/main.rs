@@ -11,6 +11,7 @@ use std::{io::Write, sync::Arc};
 
 use clap::{CommandFactory, Parser, Subcommand};
 use clipcat_base::{ClipFilter, ClipboardKind};
+use clipcat_clipboard::ClipboardChange;
 use serde::Serialize;
 use snafu::ResultExt;
 use time::OffsetDateTime;
@@ -101,13 +102,17 @@ impl Cli {
                             .subscribe()
                             .context(error::SubscribeClipboardSnafu)?;
 
-                        while let Some((kind, mime)) = subscriber.next().await {
+                        while let Some((kind, change)) = subscriber.next().await {
                             match kind {
                                 ClipboardKind::Clipboard if enable_clipboard => {}
                                 ClipboardKind::Primary if enable_primary => {}
                                 ClipboardKind::Secondary if enable_secondary => {}
                                 _ => continue,
                             }
+
+                            let ClipboardChange::Available(mime) = change else {
+                                continue;
+                            };
 
                             let info = {
                                 let now = OffsetDateTime::now_local()
