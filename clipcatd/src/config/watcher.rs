@@ -31,6 +31,9 @@ pub struct WatcherConfig {
 
     pub capture_image: bool,
 
+    #[serde(default = "WatcherConfig::default_preserve_last_content_on_unavailable")]
+    pub preserve_last_content_on_unavailable: bool,
+
     #[serde(default = "WatcherConfig::default_filter_image_max_size")]
     pub filter_image_max_size: usize,
 }
@@ -42,6 +45,8 @@ impl Default for WatcherConfig {
             enable_primary: true,
             enable_secondary: Self::default_enable_secondary(),
             capture_image: true,
+            preserve_last_content_on_unavailable:
+                Self::default_preserve_last_content_on_unavailable(),
             filter_text_min_length: Self::default_filter_text_min_length(),
             filter_text_max_length: Self::default_filter_text_max_length(),
             denied_text_regex_patterns: HashSet::new(),
@@ -59,6 +64,7 @@ impl From<WatcherConfig> for clipcat_server::ClipboardWatcherOptions {
             enable_primary,
             enable_secondary,
             capture_image,
+            preserve_last_content_on_unavailable,
             filter_text_min_length,
             filter_text_max_length,
             denied_text_regex_patterns,
@@ -72,6 +78,7 @@ impl From<WatcherConfig> for clipcat_server::ClipboardWatcherOptions {
             enable_primary,
             enable_secondary,
             capture_image,
+            preserve_last_content_on_unavailable,
             filter_text_min_length,
             filter_text_max_length,
             filter_image_max_size,
@@ -93,6 +100,8 @@ impl WatcherConfig {
 
     pub const fn default_enable_secondary() -> bool { false }
 
+    pub const fn default_preserve_last_content_on_unavailable() -> bool { false }
+
     pub fn default_sensitive_mime_types() -> HashSet<String> {
         HashSet::from(["x-kde-passwordManagerHint".to_string()])
     }
@@ -111,6 +120,10 @@ enable_primary = false
         assert!(config.enable_clipboard, "enable_clipboard should default to true");
         assert!(!config.enable_primary, "enable_primary explicitly set to false");
         assert!(config.capture_image, "capture_image should default to true");
+        assert!(
+            !config.preserve_last_content_on_unavailable,
+            "preserve_last_content_on_unavailable should default to false"
+        );
     }
 
     #[test]
@@ -120,12 +133,14 @@ enable_clipboard = false
 enable_primary = false
 enable_secondary = true
 capture_image = false
+preserve_last_content_on_unavailable = true
 ";
         let config: WatcherConfig = toml::from_str(toml_str).unwrap();
         assert!(!config.enable_clipboard);
         assert!(!config.enable_primary);
         assert!(config.enable_secondary);
         assert!(!config.capture_image);
+        assert!(config.preserve_last_content_on_unavailable);
     }
 
     #[test]
@@ -135,5 +150,6 @@ capture_image = false
         assert!(defaults.enable_primary);
         assert!(!defaults.enable_secondary);
         assert!(defaults.capture_image);
+        assert!(!defaults.preserve_last_content_on_unavailable);
     }
 }
