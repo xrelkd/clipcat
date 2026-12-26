@@ -31,11 +31,7 @@ pub enum ControlCommand {
 }
 
 pub fn socket_path() -> PathBuf {
-    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("TMPDIR").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
-    runtime_dir.join("clipcat-gui").join("manager.sock")
+    clipcat_base::paths::runtime_dir().join(clipcat_base::GUI_PROGRAM_NAME).join("manager.sock")
 }
 
 pub async fn send_show_page(page: ManagerPage) -> Result<(), Error> {

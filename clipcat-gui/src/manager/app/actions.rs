@@ -577,12 +577,7 @@ impl ManagerApp {
         sort_key: ClipSortKey,
         sort_direction: SortDirection,
     ) {
-        Self::sort_clips_with_activity(
-            clips,
-            sort_key,
-            sort_direction,
-            &HashMap::new(),
-        );
+        Self::sort_clips_with_activity(clips, sort_key, sort_direction, &HashMap::new());
     }
 
     pub(super) fn sort_clips_with_activity(
@@ -627,9 +622,7 @@ impl ManagerApp {
         clips.sort_by(compare);
     }
 
-    pub(super) fn build_activity_ranks(
-        clips: &[ClipEntryMetadata],
-    ) -> (HashMap<u64, u64>, u64) {
+    pub(super) fn build_activity_ranks(clips: &[ClipEntryMetadata]) -> (HashMap<u64, u64>, u64) {
         let mut ranks = HashMap::with_capacity(clips.len());
         // Server list is in activity order (newest first). Assign descending
         // ranks so that higher rank = more recent activity.
