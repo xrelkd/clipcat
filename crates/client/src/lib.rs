@@ -90,7 +90,28 @@ impl ClientBuilder {
     ///
     /// This function will an error if the server is not connected.
     async fn connect_local_socket(uri: http::Uri) -> Result<tonic::transport::Channel> {
-        let socket_path = uri.path();
+        let socket_path = uri.path().to_owned();
+        let new_default = clipcat_base::paths::daemon_grpc_socket_path();
+        let legacy = clipcat_base::paths::legacy_daemon_grpc_socket_path();
+
+        match Self::connect_local_socket_path(&socket_path).await {
+            Ok(channel) => Ok(channel),
+            Err(err) => {
+                if socket_path == new_default.to_string_lossy() && new_default != legacy {
+                    tracing::debug!(
+                        "Failed to connect gRPC socket `{socket_path}`, trying legacy socket \
+                         `{}`: {err}",
+                        legacy.display()
+                    );
+                    Self::connect_local_socket_path(&legacy.to_string_lossy()).await
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+
+    async fn connect_local_socket_path(socket_path: &str) -> Result<tonic::transport::Channel> {
         let endpoint = format!("file://[::]/{socket_path}");
 
         // We will ignore this uri because uds do not use it.
@@ -107,7 +128,7 @@ impl ClientBuilder {
             }))
             .await
             .with_context(|_| error::ConnectToClipcatServerViaLocalSocketSnafu {
-                socket: socket_path,
+                socket: socket_path.to_owned(),
             })?;
         Ok(channel)
     }
