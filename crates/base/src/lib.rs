@@ -2,6 +2,7 @@ pub mod config;
 mod entry;
 mod filter;
 mod kind;
+pub mod paths;
 pub mod serde;
 pub mod utils;
 mod watcher_state;
@@ -15,7 +16,6 @@ use std::{
 };
 
 use bytes::Bytes;
-use directories::ProjectDirs;
 
 pub use self::{
     entry::{
@@ -75,21 +75,7 @@ pub const DEFAULT_METRICS_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 pub const DEFAULT_MENU_PROMPT: &str = "Clipcat";
 
-/// User configuration directory for Clipcat.
-pub static PROJECT_CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    ProjectDirs::from("", PROJECT_NAME, PROJECT_NAME).map_or_else(
-        || std::env::temp_dir().join(PROJECT_NAME),
-        |dirs| dirs.config_dir().to_path_buf(),
-    )
-});
-
-/// User state directory for Clipcat.
-pub static PROJECT_STATE_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    ProjectDirs::from("", PROJECT_NAME, PROJECT_NAME).map_or_else(
-        || std::env::temp_dir().join(PROJECT_NAME).join("state"),
-        |dirs| dirs.state_dir().unwrap_or_else(|| dirs.data_local_dir()).to_path_buf(),
-    )
-});
+pub use self::paths::{PROJECT_CACHE_DIR, PROJECT_CONFIG_DIR, PROJECT_DATA_DIR, PROJECT_STATE_DIR};
 
 #[must_use]
 pub fn fallback_project_config_directories() -> Vec<PathBuf> {

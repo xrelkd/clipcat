@@ -1,17 +1,10 @@
-use std::path::{Path, PathBuf};
-
-use directories::BaseDirs;
+use std::path::PathBuf;
 
 /// Returns the default Unix domain socket path for the gRPC service.
 #[inline]
 #[must_use]
 pub fn default_unix_domain_socket() -> PathBuf {
-    let runtime_dir = BaseDirs::new()
-        .and_then(|base_dirs| base_dirs.runtime_dir().map(Path::to_path_buf))
-        .unwrap_or_else(std::env::temp_dir);
-    [runtime_dir, PathBuf::from(crate::PROJECT_NAME), PathBuf::from("grpc.sock")]
-        .into_iter()
-        .collect()
+    crate::paths::project_runtime_dir().join("grpc.sock")
 }
 
 /// Returns the default gRPC server endpoint URI.
