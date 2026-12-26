@@ -81,6 +81,45 @@ impl Entry {
         })
     }
 
+    /// Creates an entry from clipboard data, deferring image payload bytes.
+    ///
+    /// For image data, this parses dimensions and computes the digest from
+    /// `data` without keeping the image bytes in memory. For plaintext data,
+    /// this behaves like [`Self::new`].
+    ///
+    /// # Errors
+    #[inline]
+    pub fn new_deferred(
+        data: &[u8],
+        mime: &mime::Mime,
+        clipboard_kind: ClipboardKind,
+        timestamp: Option<OffsetDateTime>,
+    ) -> Result<Self, Error> {
+        if mime.type_() != mime::IMAGE {
+            return Self::new(data, mime, clipboard_kind, timestamp);
+        }
+
+        let image_format = image_format_from_mime(mime).ok_or(Error::FormatNotAvailable)?;
+        let cursor = std::io::Cursor::new(&data);
+        let mut reader = image::ImageReader::new(cursor);
+        reader.set_format(image_format);
+        let (width, height) = reader.into_dimensions().context(ConvertImageSnafu {})?;
+
+        let mut hasher = Sha256::new();
+        hasher.update(data);
+        let sha256_digest = hasher.finalize().to_vec();
+
+        Ok(Self::deferred_image(DeferredImageMeta {
+            width: width as usize,
+            height: height as usize,
+            byte_length: data.len(),
+            mime: mime.clone(),
+            sha256_digest,
+            clipboard_kind,
+            timestamp,
+        }))
+    }
+
     #[inline]
     pub fn from_string<S: fmt::Display>(s: S, clipboard_kind: ClipboardKind) -> Self {
         Self::new(s.to_string().as_bytes(), &mime::TEXT_PLAIN_UTF_8, clipboard_kind, None)
