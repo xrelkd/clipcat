@@ -148,11 +148,11 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
         },
     );
 
-    tracing::info!("Import {clip_count} clip(s) into MemoryStore");
-    coordinator.import(&history_clips).await;
-
     tracing::info!("Import {snippet_count} snippet(s) into MemoryStore");
     coordinator.insert_snippets(&initial_clips).await;
+
+    tracing::info!("Import {clip_count} clip(s) into MemoryStore");
+    coordinator.import(&history_clips).await;
 
     Ok(RuntimeComponents {
         coordinator,
