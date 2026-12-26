@@ -2,7 +2,7 @@ mod fs;
 
 use clipcat_base::ClipEntry;
 
-pub use self::fs::FileSystemDriver;
+pub use self::fs::{FileSystemDriver, ImageStore};
 use crate::persistence::Error;
 
 #[async_trait::async_trait]

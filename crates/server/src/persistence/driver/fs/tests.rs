@@ -157,7 +157,12 @@ async fn sentinel_png_images_do_not_collide_on_persist() {
     loaded.sort_unstable();
 
     assert_eq!(loaded.len(), 2);
-    assert_ne!(loaded[0].as_bytes(), loaded[1].as_bytes());
+    assert_ne!(loaded[0].sha256_digest(), loaded[1].sha256_digest());
+
+    let store = super::ImageStore::new(dir.path());
+    let a = store.load(loaded[0].sha256_digest()).unwrap();
+    let b = store.load(loaded[1].sha256_digest()).unwrap();
+    assert_ne!(a, b);
 }
 
 #[tokio::test]
@@ -246,7 +251,7 @@ async fn load_respects_capacity_and_compacts_history() {
 
     // Newest-first by timestamp: "こんにちは", then image_c.
     assert_eq!(loaded[0].as_utf8_string(), "こんにちは");
-    assert!(loaded[1].mime().type_() == mime::IMAGE);
+    assert_eq!(loaded[1].mime().type_(), mime::IMAGE);
 
     // Reload with large capacity to verify compaction persisted.
     let mut driver3 = FileSystemDriver::new(dir.path()).await.unwrap();

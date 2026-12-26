@@ -10,7 +10,9 @@ use tokio::sync::{Mutex, broadcast};
 
 use self::state::ClipStoreState;
 pub use self::{config::Config, error::Error};
-use crate::{platform_clipboard::PlatformClipboard, snippets::LoadedSnippet};
+use crate::{
+    persistence::ImageStore, platform_clipboard::PlatformClipboard, snippets::LoadedSnippet,
+};
 
 #[derive(Clone, Debug)]
 pub enum ClipStoreEvent {
@@ -25,11 +27,21 @@ pub enum ClipStoreEvent {
 #[derive(Clone)]
 pub struct MemoryStore {
     state: Arc<Mutex<ClipStoreState>>,
+    image_store: Option<ImageStore>,
 }
 
 impl MemoryStore {
     pub fn new(platform_clipboard: Arc<dyn PlatformClipboard>, config: Config) -> Self {
-        Self { state: Arc::new(Mutex::new(ClipStoreState::new(platform_clipboard, config))) }
+        Self {
+            state: Arc::new(Mutex::new(ClipStoreState::new(platform_clipboard, config))),
+            image_store: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_image_store(mut self, image_store: ImageStore) -> Self {
+        self.image_store = Some(image_store);
+        self
     }
 
     pub async fn subscribe(&self) -> broadcast::Receiver<ClipStoreEvent> {
@@ -56,10 +68,12 @@ impl MemoryStore {
         self.state.lock().await.list(preview_length)
     }
 
-    pub async fn get(&self, id: u64) -> Option<ClipEntry> { self.state.lock().await.get(id) }
+    pub async fn get(&self, id: u64) -> Option<ClipEntry> {
+        self.state.lock().await.get(id).map(|clip| self.materialize(clip))
+    }
 
     pub async fn get_current_clip(&self, kind: ClipboardKind) -> Option<ClipEntry> {
-        self.state.lock().await.get_current_clip(kind)
+        self.state.lock().await.get_current_clip(kind).map(|clip| self.materialize(clip))
     }
 
     pub async fn insert(&self, data: ClipEntry) -> u64 { self.state.lock().await.insert(data) }
@@ -99,6 +113,7 @@ impl MemoryStore {
         let Some(clip) = clip else {
             return Ok(None);
         };
+        let clip = self.materialize(clip);
 
         platform_clipboard
             .store(clipboard_kind, clip.as_ref().clone())
@@ -106,6 +121,22 @@ impl MemoryStore {
             .context(error::StoreClipboardContentSnafu)?;
         self.state.lock().await.emit_marked(id, clipboard_kind);
         Ok(Some(clip))
+    }
+
+    fn materialize(&self, mut clip: ClipEntry) -> ClipEntry {
+        if !clip.is_image_deferred() {
+            return clip;
+        }
+        let Some(store) = &self.image_store else {
+            tracing::warn!("Deferred image clip cannot be materialized: no image store configured");
+            return clip;
+        };
+        let Some(bytes) = store.load(clip.sha256_digest()) else {
+            tracing::warn!("Missing image payload for deferred clip (id: {id})", id = clip.id());
+            return clip;
+        };
+        clip.materialize_image(bytes);
+        clip
     }
 
     pub async fn is_snippet(&self, id: u64) -> bool { self.state.lock().await.is_snippet(id) }
@@ -717,6 +748,35 @@ mod tests {
         store.import(&clips).await;
         let exported = store.export(false).await;
         assert_eq!(exported, clips);
+    }
+
+    #[tokio::test]
+    async fn test_get_materializes_deferred_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = clipcat_base::encode_raw_rgba_as_png(
+            2,
+            2,
+            &[10_u8, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255],
+        )
+        .unwrap();
+        let mut full =
+            ClipEntry::new(&png, &mime::IMAGE_PNG, ClipboardKind::Clipboard, None).unwrap();
+        let digest_hex = hex::encode(full.sha256_digest());
+        let image_dir = dir.path().join("images");
+        std::fs::create_dir_all(&image_dir).unwrap();
+        std::fs::write(image_dir.join(format!("{digest_hex}.png")), &png).unwrap();
+
+        full.defer_image_payload();
+        assert!(full.is_image_deferred());
+
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard, Config::default())
+            .with_image_store(crate::persistence::ImageStore::new(dir.path()));
+        let id = store.insert(full).await;
+
+        let got = store.get(id).await.unwrap();
+        assert!(!got.is_image_deferred());
+        assert_eq!(got.encoded().unwrap(), png);
     }
 
     #[tokio::test]

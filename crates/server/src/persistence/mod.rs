@@ -10,8 +10,8 @@ use std::{
 use clipcat_base::ClipEntry;
 use tokio::sync::{mpsc, oneshot};
 
-pub use self::error::Error;
 use self::state::State;
+pub use self::{driver::ImageStore, error::Error};
 
 #[derive(Clone)]
 pub struct Persistence {
@@ -63,6 +63,10 @@ impl Persistence {
 
     #[must_use]
     pub fn path(&self) -> &Path { self.file_path.as_ref() }
+
+    /// A handle for reading image payload bytes back from history storage.
+    #[must_use]
+    pub fn image_store(&self) -> ImageStore { ImageStore::new(self.file_path.as_ref()) }
 
     pub async fn put(&self, data: &ClipEntry) -> Result<(), Error> {
         let (reply_sender, reply_receiver) = oneshot::channel();

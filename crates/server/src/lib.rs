@@ -134,7 +134,8 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
             primary_threshold: config.primary_threshold,
             max_incremental_change_chars: config.max_incremental_change_chars,
         },
-    );
+    )
+    .with_image_store(history_persistence.image_store());
     let coordinator = Coordinator::new(
         memory_store,
         history_persistence,

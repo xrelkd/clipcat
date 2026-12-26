@@ -168,6 +168,13 @@ impl FileSystemDriver {
         if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
             return Ok(());
         }
+        if clip.is_image_deferred() {
+            tracing::warn!(
+                "Deferred image payload missing on disk, cannot persist: {}",
+                file_path.display()
+            );
+            return Ok(());
+        }
         let content = match clip.encoded() {
             Ok(content) => content,
             Err(err) => {
@@ -405,7 +412,11 @@ fn decode_value(value: model::v3::ClipboardValue, image_dir_path: &Path) -> Opti
     } else {
         value.data.clone()
     };
-    value.into_clip_entry(&data)
+    let mut clip = value.into_clip_entry(&data)?;
+    if clip.mime().type_() == mime::IMAGE {
+        clip.defer_image_payload();
+    }
+    Some(clip)
 }
 
 fn read_snapshot_values(path: &Path) -> Result<(Vec<model::v3::ClipboardValue>, bool), Error> {
@@ -590,6 +601,39 @@ where
 #[inline]
 fn image_file_name(digest: &[u8]) -> String {
     format!("{digest}.png", digest = hex::encode(digest))
+}
+
+/// Reads image payload bytes back from the content-addressed image store.
+#[derive(Clone, Debug)]
+pub struct ImageStore {
+    image_dir_path: PathBuf,
+}
+
+impl ImageStore {
+    #[must_use]
+    pub fn new<P>(file_path: P) -> Self
+    where
+        P: AsRef<Path>,
+    {
+        Self { image_dir_path: image_dir_path(file_path) }
+    }
+
+    /// Loads encoded image bytes by sha256 digest.
+    #[must_use]
+    #[allow(
+        unused_qualifications,
+        reason = "clippy/check disagree on bytes crate path in this target"
+    )]
+    pub fn load(&self, sha256_digest: &[u8]) -> Option<tokio_util::bytes::Bytes> {
+        let file_path = image_file_path_from_digest(&self.image_dir_path, sha256_digest);
+        match std::fs::read(&file_path) {
+            Ok(content) => Some(tokio_util::bytes::Bytes::from(content)),
+            Err(err) => {
+                tracing::error!("Failed to read image file `{}`: {err}", file_path.display());
+                None
+            }
+        }
+    }
 }
 
 fn manifest_file_path<P>(file_path: P) -> PathBuf
