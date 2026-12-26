@@ -366,7 +366,8 @@ impl SnippetManagerInner {
             key ^= u64::from(*byte);
             key = key.wrapping_mul(FNV_PRIME);
         }
-        clipcat_base::PROJECT_CACHE_DIR.join(format!("snippet-image-cache-{key:016x}.json"))
+        clipcat_base::paths::program_cache_dir(clipcat_base::DAEMON_PROGRAM_NAME)
+            .join(format!("snippet-image-cache-{key:016x}.json"))
     }
 
     async fn load_image_cache(managed_dir: &Path) -> HashMap<String, CachedImageMeta> {
