@@ -53,6 +53,10 @@ secondary = ["clipboard", "primary"]
 # Default: $XDG_CACHE_HOME/clipcat/clipcatd-history.
 #history_file_path = "/home/<user>/.cache/clipcat/clipcatd-history"
 
+# Path to the snippet directory.
+# Default: $XDG_DATA_HOME/clipcat/snippets.
+#snippet_directory = "/home/<user>/.local/share/clipcat/snippets"
+
 [log]
 # Write logs to journald.
 emit_journald = true
@@ -76,7 +80,7 @@ enable_clipboard = true
 # Enable watching the primary selection.
 enable_primary = true
 
-# Enable watching the secondary selection.
+# Enable watching the secondary selection (X11 only; unsupported on Wayland).
 enable_secondary = false
 
 # Capture image content from the clipboard.
