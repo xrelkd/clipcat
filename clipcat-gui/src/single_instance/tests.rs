@@ -6,7 +6,7 @@ fn acquire_creates_lock_file() {
     let guard = SingleInstance::try_acquire_in("tray", runtime_dir.path());
     assert!(guard.is_ok());
 
-    let lock_path = runtime_dir.path().join("clipcat-gui").join("tray.lock");
+    let lock_path = runtime_dir.path().join("clipcat").join("clipcat-gui").join("tray.lock");
     assert!(lock_path.is_file());
 
     drop(guard);

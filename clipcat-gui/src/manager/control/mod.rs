@@ -31,7 +31,7 @@ pub enum ControlCommand {
 }
 
 pub fn socket_path() -> PathBuf {
-    clipcat_base::paths::runtime_dir().join(clipcat_base::GUI_PROGRAM_NAME).join("manager.sock")
+    clipcat_base::paths::program_runtime_dir(clipcat_base::GUI_PROGRAM_NAME).join("manager.sock")
 }
 
 pub async fn send_show_page(page: ManagerPage) -> Result<(), Error> {

@@ -67,5 +67,8 @@ impl SingleInstance {
 fn default_runtime_dir() -> PathBuf { clipcat_base::paths::runtime_dir() }
 
 fn lock_file_path(name: &str, runtime_dir: &Path) -> PathBuf {
-    runtime_dir.join(clipcat_base::GUI_PROGRAM_NAME).join(format!("{name}.lock"))
+    runtime_dir
+        .join(clipcat_base::PROJECT_NAME)
+        .join(clipcat_base::GUI_PROGRAM_NAME)
+        .join(format!("{name}.lock"))
 }
