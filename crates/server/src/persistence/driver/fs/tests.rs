@@ -2,8 +2,13 @@ use std::io::Write;
 
 use clipcat_base::{ClipEntry, ClipboardKind};
 
-use super::{FileSystemDriver, image_dir_path, image_file_path_from_digest, model};
-use crate::persistence::driver::Driver;
+use crate::persistence::{
+    ImageStore,
+    driver::{
+        Driver,
+        fs::{FileSystemDriver, image_dir_path, image_file_path_from_digest, migrate, model},
+    },
+};
 
 fn make_text(text: &str) -> ClipEntry { ClipEntry::from_string(text, ClipboardKind::Clipboard) }
 
@@ -159,10 +164,37 @@ async fn sentinel_png_images_do_not_collide_on_persist() {
     assert_eq!(loaded.len(), 2);
     assert_ne!(loaded[0].sha256_digest(), loaded[1].sha256_digest());
 
-    let store = super::ImageStore::new(dir.path());
+    let store = ImageStore::new(dir.path());
     let a = store.load(loaded[0].sha256_digest()).unwrap();
     let b = store.load(loaded[1].sha256_digest()).unwrap();
     assert_ne!(a, b);
+}
+
+#[tokio::test]
+async fn migrate_v3_history_to_v4_on_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let file_path = dir.path();
+    tokio::fs::create_dir_all(file_path).await.unwrap();
+
+    let text_clip = make_text("v3-text");
+    let image_clip = make_image([1_u8, 2, 3, 255]);
+    migrate::v3::migrate_to(file_path, vec![text_clip.clone(), image_clip.clone()]).await.unwrap();
+
+    let mut driver = FileSystemDriver::new(file_path).await.unwrap();
+    let loaded = driver.load(usize::MAX).await.unwrap();
+    assert_eq!(loaded.len(), 2);
+    assert!(loaded.iter().any(|c| c.as_utf8_string() == "v3-text"));
+    let img = loaded.iter().find(|c| c.mime().type_() == mime::IMAGE).unwrap();
+    assert!(img.is_image_deferred());
+    assert_eq!(img.sha256_digest(), image_clip.sha256_digest());
+
+    let store = ImageStore::new(file_path);
+    let bytes = store.load(img.sha256_digest()).unwrap();
+    let materialized = img.clone().with_image_bytes(bytes);
+    assert_eq!(materialized.encoded().unwrap(), image_clip.encoded().unwrap());
+
+    let manifest = std::fs::read_to_string(file_path.join("manifest.json")).unwrap();
+    assert!(manifest.contains("\"schema\": 4"));
 }
 
 #[tokio::test]
@@ -247,6 +279,13 @@ async fn load_respects_capacity_and_compacts_history() {
 
     let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
     let loaded = driver2.load(2).await.unwrap();
+    eprintln!(
+        "loaded={:?}",
+        loaded
+            .iter()
+            .map(|c| (c.mime().essence_str().to_owned(), c.as_utf8_string(), c.is_image_deferred()))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(loaded.len(), 2);
 
     // Newest-first by timestamp: "こんにちは", then image_c.

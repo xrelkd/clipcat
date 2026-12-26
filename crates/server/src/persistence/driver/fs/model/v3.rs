@@ -20,15 +20,6 @@ impl Manifest {
     pub const LOG_FILE_NAME: &'static str = "history.log";
     pub const SCHEMA_VERSION: u64 = 3;
     pub const SNAPSHOT_FILE_NAME: &'static str = "snapshot.bin";
-
-    pub fn new(last_compact: OffsetDateTime) -> Self {
-        Self {
-            schema: Self::SCHEMA_VERSION,
-            snapshot: Self::SNAPSHOT_FILE_NAME.to_owned(),
-            log: Self::LOG_FILE_NAME.to_owned(),
-            last_compact,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Eq, Deserialize, Serialize)]
@@ -44,6 +35,7 @@ pub struct ClipboardValue {
 }
 
 impl ClipboardValue {
+    #[cfg(test)]
     #[must_use]
     pub fn from_clip(clip: &ClipEntry) -> Self {
         let data = if clip.mime().type_() == mime::IMAGE {

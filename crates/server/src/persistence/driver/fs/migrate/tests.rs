@@ -3,10 +3,13 @@ use std::{io::Write, path::Path};
 use clipcat_base::{ClipEntry, ClipboardKind};
 use tokio::fs as tokio_fs;
 
-use super::{v1, v2, v3};
 use crate::persistence::driver::{
     Driver,
-    fs::{FileSystemDriver, header_file_path, image_dir_path, image_file_path_from_digest, model},
+    fs::{
+        FileSystemDriver, header_file_path, image_dir_path, image_file_path_from_digest,
+        migrate::{v1, v2, v4},
+        model,
+    },
 };
 
 fn make_text_clip(text: &str) -> ClipEntry {
@@ -76,11 +79,11 @@ async fn migrate_v2_to_v3_writes_manifest_snapshot_and_log() {
     let loaded = v2::load(dir.join("clips"), image_dir_path(dir)).await.unwrap();
     assert_eq!(loaded.len(), 2);
 
-    v3::migrate_to(dir, loaded).await.unwrap();
+    v4::migrate_to(dir, loaded).await.unwrap();
 
-    let manifest: model::v3::Manifest =
+    let manifest: model::v4::Manifest =
         serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest.schema, model::v3::Manifest::SCHEMA_VERSION);
+    assert_eq!(manifest.schema, model::v4::Manifest::SCHEMA_VERSION);
     assert!(dir.join("snapshot.bin").exists());
     assert!(dir.join("history.log").exists());
     assert_eq!(std::fs::metadata(dir.join("history.log")).unwrap().len(), 0);
@@ -112,7 +115,7 @@ async fn migrate_v2_to_v3_preserves_image_digest_reference() {
     write_v2_files(dir, std::slice::from_ref(&clip)).await;
 
     let loaded = v2::load(dir.join("clips"), image_dir_path(dir)).await.unwrap();
-    v3::migrate_to(dir, loaded).await.unwrap();
+    v4::migrate_to(dir, loaded).await.unwrap();
 
     let image_path = image_file_path_from_digest(image_dir_path(dir), clip.sha256_digest());
     assert!(image_path.exists());
@@ -133,11 +136,11 @@ async fn migrate_v1_to_v3_writes_manifest_snapshot_and_log() {
     let loaded = v1::load(dir.join("clips")).await.unwrap();
     assert_eq!(loaded.len(), 2);
 
-    v3::migrate_to(dir, loaded).await.unwrap();
+    v4::migrate_to(dir, loaded).await.unwrap();
 
-    let manifest: model::v3::Manifest =
+    let manifest: model::v4::Manifest =
         serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest.schema, model::v3::Manifest::SCHEMA_VERSION);
+    assert_eq!(manifest.schema, model::v4::Manifest::SCHEMA_VERSION);
     assert!(dir.join("snapshot.bin").exists());
     assert!(dir.join("history.log").exists());
     assert_eq!(std::fs::metadata(dir.join("history.log")).unwrap().len(), 0);
@@ -169,7 +172,7 @@ async fn migrate_v1_to_v3_preserves_image_digest_reference() {
     write_v1_files(dir, std::slice::from_ref(&clip)).await;
 
     let loaded = v1::load(dir.join("clips")).await.unwrap();
-    v3::migrate_to(dir, loaded).await.unwrap();
+    v4::migrate_to(dir, loaded).await.unwrap();
 
     let image_path = image_file_path_from_digest(image_dir_path(dir), clip.sha256_digest());
     assert!(image_path.exists());

@@ -1,24 +1,26 @@
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
 use clipcat_base::ClipEntry;
 use snafu::ResultExt;
+#[cfg(test)]
 use time::OffsetDateTime;
-use tokio::{
-    fs::OpenOptions,
-    io::{AsyncSeekExt, AsyncWriteExt, SeekFrom},
-};
+#[cfg(test)]
+use tokio::fs::OpenOptions;
+use tokio::io::AsyncWriteExt;
 
+#[cfg(test)]
+use crate::persistence::driver::fs::{image_dir_path, image_file_path_from_digest};
 use crate::persistence::{
     Error,
-    driver::fs::{error, image_dir_path, image_file_path_from_digest, model},
+    driver::fs::{error, model},
 };
 
+#[cfg(test)]
 pub async fn migrate_to<P>(file_path: P, clips: Vec<ClipEntry>) -> Result<(), Error>
 where
     P: AsRef<Path> + Send,
 {
-    tracing::info!("Migrate clips to v3 schema");
-
     let file_path = file_path.as_ref().to_path_buf();
     let image_dir_path = image_dir_path(&file_path);
     tokio::fs::create_dir_all(&image_dir_path)
@@ -76,28 +78,17 @@ where
     log_file.set_len(0).await.context(error::TruncateFileSnafu { file_path: log_path.clone() })?;
     log_file.flush().await.context(error::WriteFileSnafu { file_path: log_path })?;
 
-    let mut manifest_file = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .read(true)
-        .open(&manifest_path)
-        .await
-        .context(error::OpenFileSnafu { file_path: manifest_path.clone() })?;
-    manifest_file
-        .set_len(0)
-        .await
-        .context(error::TruncateFileSnafu { file_path: manifest_path.clone() })?;
-    drop(manifest_file.seek(SeekFrom::Start(0)).await);
-    let manifest = model::v3::Manifest::new(OffsetDateTime::now_utc());
+    let manifest = model::v3::Manifest {
+        schema: model::v3::Manifest::SCHEMA_VERSION,
+        snapshot: model::v3::Manifest::SNAPSHOT_FILE_NAME.to_owned(),
+        log: model::v3::Manifest::LOG_FILE_NAME.to_owned(),
+        last_compact: OffsetDateTime::now_utc(),
+    };
     let content =
         serde_json::to_string_pretty(&manifest).context(error::SeriailizeManifestSnafu)?;
-    manifest_file
-        .write_all(content.as_bytes())
+    tokio::fs::write(&manifest_path, content)
         .await
-        .context(error::WriteFileSnafu { file_path: manifest_path.clone() })?;
-    manifest_file.flush().await.context(error::WriteFileSnafu { file_path: manifest_path })?;
-
+        .context(error::WriteFileSnafu { file_path: manifest_path })?;
     Ok(())
 }
 
