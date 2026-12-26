@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use clipcat_base::{ClipFilter, ClipboardKind};
 use snafu::Snafu;
 
+use crate::watcher::{TextTransformer, TransformRule};
+
 #[expect(clippy::struct_excessive_bools, reason = "Option struct intentionally has many bools")]
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -25,6 +27,8 @@ pub struct Options {
     pub denied_text_regex_patterns: HashSet<String>,
 
     pub sensitive_mime_types: HashSet<String>,
+
+    pub transforms: Vec<TransformRule>,
 }
 
 impl Options {
@@ -38,6 +42,11 @@ impl Options {
         filter.set_regex_patterns(regex::RegexSet::new(&self.denied_text_regex_patterns)?);
         filter.add_sensitive_atoms(self.sensitive_mime_types.clone());
         Ok(filter)
+    }
+
+    /// # Errors
+    pub fn generate_text_transformer(&self) -> Result<TextTransformer, Error> {
+        Ok(TextTransformer::try_from_rules(&self.transforms)?)
     }
 
     #[must_use]
@@ -70,6 +79,7 @@ impl Default for Options {
             filter_image_max_size: 5 * (1 << 20),
             denied_text_regex_patterns: HashSet::new(),
             sensitive_mime_types: HashSet::new(),
+            transforms: Vec::new(),
         }
     }
 }
@@ -96,10 +106,17 @@ impl Options {
 pub enum Error {
     #[snafu(display("Failed to parse regular expression, error: {error}"))]
     ParseRegularExpressions { error: regex::Error },
+
+    #[snafu(display("{source}"))]
+    Transform { source: crate::watcher::ClipboardTransformError },
 }
 
 impl From<regex::Error> for Error {
     fn from(error: regex::Error) -> Self { Self::ParseRegularExpressions { error } }
+}
+
+impl From<crate::watcher::ClipboardTransformError> for Error {
+    fn from(source: crate::watcher::ClipboardTransformError) -> Self { Self::Transform { source } }
 }
 
 #[cfg(test)]
@@ -119,6 +136,7 @@ mod tests {
         assert_eq!(opts.filter_image_max_size, 5 * (1 << 20));
         assert!(opts.denied_text_regex_patterns.is_empty());
         assert!(opts.sensitive_mime_types.is_empty());
+        assert_eq!(opts.transforms, Vec::<crate::watcher::TransformRule>::new());
     }
 
     #[test]

@@ -38,10 +38,12 @@ async fn build_coordinator_with_targets(
     let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
     let opts = ClipboardWatcherOptions::default();
     let clip_filter = Arc::new(opts.generate_clip_filter().unwrap());
+    let text_transformer = Arc::new(opts.generate_text_transformer().unwrap());
     let (watcher, _watcher_worker) = ClipboardWatcher::new(
         platform_clipboard.clone(),
         opts.clone(),
         clip_filter,
+        text_transformer,
         notification.clone(),
     );
     let store =

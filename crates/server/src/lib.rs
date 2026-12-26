@@ -39,7 +39,7 @@ use tokio_util::sync::CancellationToken;
 pub use self::{
     config::Config,
     error::{Error, Result},
-    watcher::ClipboardWatcherOptions,
+    watcher::{ClipboardWatcherOptions, TransformRule},
 };
 use self::{
     coordinator::Coordinator,
@@ -59,6 +59,9 @@ struct RuntimeComponents {
 async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
     let clip_filter =
         Arc::new(config.watcher.generate_clip_filter().context(error::GenerateClipFilterSnafu)?);
+    let text_transformer = Arc::new(
+        config.watcher.generate_text_transformer().context(error::GenerateTextTransformerSnafu)?,
+    );
 
     let (notification, notification_worker) = notification::Notification::new_desktop(
         config.desktop_notification.timeout,
@@ -116,6 +119,7 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
         platform_clipboard.clone(),
         config.watcher.clone(),
         clip_filter,
+        text_transformer,
         notification.clone(),
     );
 
