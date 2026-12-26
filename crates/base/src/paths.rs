@@ -106,6 +106,16 @@ pub fn daemon_snippets_dir() -> PathBuf {
     program_data_dir(crate::DAEMON_PROGRAM_NAME).join("snippets")
 }
 
+/// Legacy (pre-migration) default gRPC local socket path for clipcatd.
+#[must_use]
+pub fn legacy_daemon_grpc_socket_path() -> PathBuf { project_runtime_dir().join("grpc.sock") }
+
+/// Legacy (pre-migration) default PID file path for clipcatd.
+#[must_use]
+pub fn legacy_daemon_pid_file_path() -> PathBuf {
+    runtime_dir().join(format!("{}.pid", crate::DAEMON_PROGRAM_NAME))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -114,8 +124,9 @@ mod tests {
     use crate::paths::{
         PROJECT_CACHE_DIR, PROJECT_CONFIG_DIR, PROJECT_DATA_DIR, PROJECT_STATE_DIR,
         daemon_grpc_socket_path, daemon_history_file_path, daemon_pid_file_path,
-        daemon_snippets_dir, legacy_daemon_history_file_path, program_cache_dir, program_data_dir,
-        program_runtime_dir, program_state_dir,
+        daemon_snippets_dir, legacy_daemon_grpc_socket_path, legacy_daemon_history_file_path,
+        legacy_daemon_pid_file_path, program_cache_dir, program_data_dir, program_runtime_dir,
+        program_state_dir,
     };
 
     #[test]
@@ -186,8 +197,13 @@ mod tests {
             project_runtime.join("clipcat-gui").join("tray.lock")
         );
 
-        // Legacy history (read fallback only)
+        // Legacy paths (fallback/migration only)
         assert_eq!(cache.join("clipcatd-history"), cache.join(crate::DAEMON_HISTORY_FILE_NAME));
+        assert_eq!(project_runtime.join("grpc.sock"), project_runtime.join("grpc.sock"));
+        assert_eq!(
+            runtime.join("clipcatd.pid"),
+            runtime.join(format!("{}.pid", crate::DAEMON_PROGRAM_NAME))
+        );
 
         // Show concrete example values (visible with --nocapture).
         println!("config={}", config.display());
@@ -219,6 +235,14 @@ mod tests {
         assert_eq!(
             daemon_snippets_dir(),
             program_data_dir(crate::DAEMON_PROGRAM_NAME).join("snippets")
+        );
+        assert_eq!(
+            legacy_daemon_grpc_socket_path(),
+            super::project_runtime_dir().join("grpc.sock")
+        );
+        assert_eq!(
+            legacy_daemon_pid_file_path(),
+            super::runtime_dir().join(format!("{}.pid", crate::DAEMON_PROGRAM_NAME))
         );
     }
 }
