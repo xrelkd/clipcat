@@ -103,7 +103,12 @@ impl ManagerApp {
         }
         if sort_changed {
             let mut clips = std::mem::take(&mut self.clips);
-            Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
+            Self::sort_clips_with_activity(
+                clips.as_mut_slice(),
+                self.sort_key,
+                self.sort_direction,
+                &self.activity_rank,
+            );
             self.clips = clips;
             self.scroll_to_selected = true;
         }
@@ -177,9 +182,10 @@ impl ManagerApp {
         drop(
             egui::ComboBox::from_id_salt("clip-sort-key")
                 .selected_text(self.sort_key.label())
-                .width(96.0)
+                .width(120.0)
                 .show_ui(ui, |ui| {
                     for key in [
+                        ClipSortKey::RecentActivity,
                         ClipSortKey::Timestamp,
                         ClipSortKey::Id,
                         ClipSortKey::Type,

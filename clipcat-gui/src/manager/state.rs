@@ -67,6 +67,7 @@ impl ManagerUiState {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 pub(super) enum ClipSortKey {
     #[default]
+    RecentActivity,
     Timestamp,
     Id,
     Type,
@@ -76,6 +77,7 @@ pub(super) enum ClipSortKey {
 impl ClipSortKey {
     pub(super) const fn label(self) -> &'static str {
         match self {
+            Self::RecentActivity => "Recent activity",
             Self::Timestamp => "Timestamp",
             Self::Id => "ID",
             Self::Type => "Type",

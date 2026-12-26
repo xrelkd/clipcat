@@ -1,4 +1,7 @@
-use std::{collections::HashSet, sync::mpsc as std_mpsc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::mpsc as std_mpsc,
+};
 
 use clipcat_base::{ClipEntryMetadata, ClipboardContent};
 use clipcat_client::ClipEvent;
@@ -20,7 +23,15 @@ impl ManagerApp {
     pub(super) fn refresh(&mut self) {
         match self.client.list_blocking() {
             Ok(mut clips) => {
-                Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
+                let (activity_rank, next_activity_rank) = Self::build_activity_ranks(&clips);
+                self.activity_rank = activity_rank;
+                self.next_activity_rank = next_activity_rank;
+                Self::sort_clips_with_activity(
+                    clips.as_mut_slice(),
+                    self.sort_key,
+                    self.sort_direction,
+                    &self.activity_rank,
+                );
                 self.clips = clips;
                 self.daemon_status.clip_count = Some(self.clips.len());
                 self.daemon_status.last_error = None;
@@ -552,16 +563,41 @@ impl ManagerApp {
     }
 
     pub(super) fn sort_clips(&self, clips: &mut [ClipEntryMetadata]) {
-        Self::sort_clips_with(clips, self.sort_key, self.sort_direction);
+        Self::sort_clips_with_activity(
+            clips,
+            self.sort_key,
+            self.sort_direction,
+            &self.activity_rank,
+        );
     }
 
+    #[cfg(test)]
     pub(super) fn sort_clips_with(
         clips: &mut [ClipEntryMetadata],
         sort_key: ClipSortKey,
         sort_direction: SortDirection,
     ) {
+        Self::sort_clips_with_activity(
+            clips,
+            sort_key,
+            sort_direction,
+            &HashMap::new(),
+        );
+    }
+
+    pub(super) fn sort_clips_with_activity(
+        clips: &mut [ClipEntryMetadata],
+        sort_key: ClipSortKey,
+        sort_direction: SortDirection,
+        activity_rank: &HashMap<u64, u64>,
+    ) {
         let compare = |a: &ClipEntryMetadata, b: &ClipEntryMetadata| {
             let ordering = match sort_key {
+                ClipSortKey::RecentActivity => {
+                    let rank_a = activity_rank.get(&a.id).copied().unwrap_or(0);
+                    let rank_b = activity_rank.get(&b.id).copied().unwrap_or(0);
+                    rank_a.cmp(&rank_b).then_with(|| a.timestamp.cmp(&b.timestamp))
+                }
                 ClipSortKey::Timestamp => a.timestamp.cmp(&b.timestamp),
                 ClipSortKey::Id => a.id.cmp(&b.id),
                 ClipSortKey::Type => a
@@ -589,6 +625,26 @@ impl ManagerApp {
             }
         };
         clips.sort_by(compare);
+    }
+
+    pub(super) fn build_activity_ranks(
+        clips: &[ClipEntryMetadata],
+    ) -> (HashMap<u64, u64>, u64) {
+        let mut ranks = HashMap::with_capacity(clips.len());
+        // Server list is in activity order (newest first). Assign descending
+        // ranks so that higher rank = more recent activity.
+        let mut rank = u64::try_from(clips.len()).unwrap_or(u64::MAX);
+        for clip in clips {
+            let _ = ranks.insert(clip.id, rank);
+            rank = rank.saturating_sub(1);
+        }
+        let next = u64::try_from(clips.len()).unwrap_or(u64::MAX).saturating_add(1);
+        (ranks, next)
+    }
+
+    pub(super) fn touch_activity_rank(&mut self, id: u64) {
+        let _ = self.activity_rank.insert(id, self.next_activity_rank);
+        self.next_activity_rank = self.next_activity_rank.saturating_add(1);
     }
 
     pub(super) fn move_selection(&mut self, clips: &[ClipEntryMetadata], delta: isize) {
@@ -635,11 +691,13 @@ impl ManagerApp {
                 ClipEvent::Inserted { metadata } => {
                     drop(self.previews.remove(&metadata.id));
                     self.clips.retain(|clip| clip.id != metadata.id);
+                    self.touch_activity_rank(metadata.id);
                     self.clips.insert(0, metadata);
                 }
                 ClipEvent::Removed { id } => {
                     self.clips.retain(|clip| clip.id != id);
                     drop(self.previews.remove(&id));
+                    let _ = self.activity_rank.remove(&id);
                     if self.edit_state.as_ref().is_some_and(|state| state.id == id) {
                         self.edit_state = None;
                         self.status = String::from("Edited clip was removed");
@@ -649,6 +707,7 @@ impl ManagerApp {
                     for id in ids {
                         self.clips.retain(|clip| clip.id != id);
                         drop(self.previews.remove(&id));
+                        let _ = self.activity_rank.remove(&id);
                         if self.edit_state.as_ref().is_some_and(|state| state.id == id) {
                             self.edit_state = None;
                             self.status = String::from("Edited clip was removed");
@@ -658,16 +717,26 @@ impl ManagerApp {
                 ClipEvent::Cleared => {
                     self.clips.clear();
                     self.previews.clear();
+                    self.activity_rank.clear();
+                    self.next_activity_rank = 1;
                     if self.is_editing() {
                         self.edit_state = None;
                     }
                 }
-                ClipEvent::Marked { .. } => {}
+                ClipEvent::Marked { id, .. } => {
+                    if let Some(pos) = self.clips.iter().position(|clip| clip.id == id) {
+                        let clip = self.clips.remove(pos);
+                        self.clips.insert(0, clip);
+                    }
+                    self.touch_activity_rank(id);
+                }
                 ClipEvent::Replaced { old_id, new_metadata } => {
                     let new_id = new_metadata.id;
                     self.clips.retain(|clip| clip.id != old_id && clip.id != new_id);
                     drop(self.previews.remove(&old_id));
                     drop(self.previews.remove(&new_id));
+                    let _ = self.activity_rank.remove(&old_id);
+                    self.touch_activity_rank(new_id);
                     self.clips.insert(0, new_metadata);
                     if self.selected == Some(old_id) {
                         self.selected = Some(new_id);
@@ -685,7 +754,12 @@ impl ManagerApp {
 
         if changed {
             let mut clips = std::mem::take(&mut self.clips);
-            Self::sort_clips_with(clips.as_mut_slice(), self.sort_key, self.sort_direction);
+            Self::sort_clips_with_activity(
+                clips.as_mut_slice(),
+                self.sort_key,
+                self.sort_direction,
+                &self.activity_rank,
+            );
             self.clips = clips;
             selection::prune(&mut self.selected, &mut self.multi_selected, &self.clips);
             self.prune_image_zoom();
@@ -834,6 +908,38 @@ mod tests {
         let mut clips = vec![metadata(5, timestamp, "five"), metadata(2, timestamp, "two")];
         ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Timestamp, SortDirection::Ascending);
         assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![2, 5]);
+    }
+
+    #[test]
+    fn sort_by_recent_activity_uses_activity_rank() {
+        let mut clips = vec![
+            metadata(1, datetime!(2026-01-03 00:00:00 UTC), "newest-ts"),
+            metadata(2, datetime!(2026-01-01 00:00:00 UTC), "oldest-ts"),
+            metadata(3, datetime!(2026-01-02 00:00:00 UTC), "mid-ts"),
+        ];
+        let activity_rank =
+            std::collections::HashMap::from([(1, 10_u64), (2, 30_u64), (3, 20_u64)]);
+
+        ManagerApp::sort_clips_with_activity(
+            &mut clips,
+            ClipSortKey::RecentActivity,
+            SortDirection::Descending,
+            &activity_rank,
+        );
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![2, 3, 1]);
+
+        ManagerApp::sort_clips_with_activity(
+            &mut clips,
+            ClipSortKey::RecentActivity,
+            SortDirection::Ascending,
+            &activity_rank,
+        );
+        assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![1, 3, 2]);
+    }
+
+    #[test]
+    fn default_sort_key_is_recent_activity() {
+        assert_eq!(ClipSortKey::default(), ClipSortKey::RecentActivity);
     }
 
     #[test]
