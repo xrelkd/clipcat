@@ -321,9 +321,10 @@ Clipcat Daemon
 Usage: clipcatd [OPTIONS] [COMMAND]
 
 Commands:
-  version         Print version information
-  completions     Output shell completion code for the specified shell (bash, zsh, fish)
-  help            Print this message or the help of the given subcommand(s)
+  version      Print version information
+  completions  Output shell completion code for the specified shell (bash, zsh, fish)
+  config       Manage configuration file
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
       --no-daemon
@@ -556,6 +557,22 @@ daemonize = true
 # Maximum number of clips in history.
 max_history = 50
 
+# Clears the history on startup when set to true.
+clear_history_on_start = false
+
+# Time window (milliseconds) for collapsing incremental selection updates of the
+# same clipboard kind. Some applications (e.g. Chrome, VSCode, Meld) update the
+# selection for every character while dragging, which can flood history with
+# near-duplicate entries. Within this window, a prefix/suffix grow-or-shrink
+# plaintext update replaces the previous current entry instead of creating a new one.
+# Applies to both primary and clipboard selections. Set to 0 to disable.
+primary_threshold_ms = 5000
+
+# Maximum character-count difference for incremental deduplication.
+# Omit (or set to null) for no limit (default). Set to a small number (e.g. 1)
+# to only collapse single-character incremental updates.
+#max_incremental_change_chars = 1
+
 # Legacy toggle: synchronize clipboard and primary selections in both directions.
 # Ignored when `[selection_sync]` is set.
 #synchronize_selection_with_clipboard = true
@@ -568,36 +585,28 @@ max_history = 50
 # Note: `secondary` is X11-only; on Wayland it is unsupported and will be skipped.
 [selection_sync]
 clipboard = ["primary", "secondary"]
-primary = ["clipboard", "secondary"]
+primary   = ["clipboard", "secondary"]
 secondary = ["clipboard", "primary"]
 
-# Clears the history on startup when set to true
-clear_history_on_start = false
+# How often (seconds) history is flushed to disk. Use 0 to disable periodic flush.
+#history_flush_interval_seconds = 30
 
 # File path for clip history.
 # If this value is omitted, `clipcatd` will persist history in `$XDG_CACHE_HOME/clipcat/clipcatd-history`.
-history_file_path = "/home/<username>/.cache/clipcat/clipcatd-history"
+#history_file_path = "/home/<username>/.cache/clipcat/clipcatd-history"
+
+# Directory for loading snippets.
+# Default: $XDG_DATA_HOME/clipcat/snippets.
+#snippet_directory = "/home/<username>/.local/share/clipcat/snippets"
 
 # File path for the PID file.
 # If this value is omitted, `clipcatd` will place the PID file in `$XDG_RUNTIME_DIR/clipcatd.pid`.
-pid_file = "/run/user/<user-id>/clipcatd.pid"
-
-# Time window (milliseconds) for collapsing incremental selection updates of the same clipboard kind.
-# Some applications (e.g. Chrome, VSCode, Meld) update the selection for every character while dragging,
-# which can flood history with near-duplicate entries. Within this window, a prefix/suffix grow-or-shrink
-# plaintext update replaces the previous current entry instead of creating a new one.
-# Applies to both primary and clipboard selections. Set to 0 to disable.
-primary_threshold_ms = 5000
-
-# Maximum character-count difference for incremental deduplication.
-# Omit (or set to null) for no limit (default). Set to a small number (e.g. 1)
-# to only collapse single-character incremental updates.
-# max_incremental_change_chars = 1
+#pid_file = "/run/user/<user-id>/clipcatd.pid"
 
 [log]
 # Emit log messages to a log file.
 # If this value is omitted, `clipcatd` will disable logging to a file.
-file_path = "/path/to/log/file"
+#file_path = "/path/to/log/file"
 
 # Emit log messages to systemd-journald.
 emit_journald = true
@@ -608,23 +617,30 @@ emit_stdout = false
 # Emit log messages to stderr.
 emit_stderr = false
 
-# Log level.
+# Log level: "TRACE", "DEBUG", "INFO", "WARN", or "ERROR".
 level = "INFO"
 
 [watcher]
 # Enable watching the X11/Wayland clipboard selection.
-# This is the standard clipboard - content copied with Ctrl+C / Ctrl+V (or Cmd+C / Cmd+V on macOS).
+# This is the standard clipboard - content copied with Ctrl+C / Ctrl+V.
 enable_clipboard = true
 
 # Enable watching the X11/Wayland primary selection.
-# This is the "primary" selection - text highlighted with mouse selection.
-# In X11, there are three selections: clipboard, primary, and secondary.
-# - Primary: text highlighted with mouse (paste with middle mouse button)
-# - Secondary: less commonly used, rarely used in practice
-# - Clipboard: standard clipboard (paste with Ctrl+V)
+# Primary selection is text highlighted with the mouse (paste with middle click on X11).
 enable_primary = true
 
-# Ignore clips that match any of the MIME types.
+# Enable watching the X11/Wayland secondary selection.
+# Secondary selection is rarely used.
+enable_secondary = false
+
+# Enable or disable capturing images.
+capture_image = true
+
+# Re-store the last captured clipboard content when the selection becomes
+# unavailable (for example, when the source application exits on X11).
+preserve_last_content_on_unavailable = false
+
+# Ignore clips that match any of these MIME types.
 sensitive_mime_types = ["x-kde-passwordManagerHint"]
 
 # Ignore text clips that match any of the provided regular expressions.
@@ -636,9 +652,6 @@ filter_text_min_length = 1
 
 # Ignore text clips with a length greater than `filter_text_max_length`, in characters (Unicode scalar value), not bytes.
 filter_text_max_length = 20000000
-
-# Enable or disable capturing images.
-capture_image = true
 
 # Ignore image clips with a size greater than `filter_image_max_size`, in bytes.
 filter_image_max_size = 5242880
@@ -658,7 +671,14 @@ port = 45045
 
 # Path for the Unix domain socket.
 # If this value is omitted, `clipcatd` will place the socket in `$XDG_RUNTIME_DIR/clipcat/grpc.sock`.
-local_socket = "/run/user/<user-id>/clipcat/grpc.sock"
+#local_socket = "/run/user/<user-id>/clipcat/grpc.sock"
+
+# Optional access token for gRPC clients.
+#access_token = ""
+
+# Optional file containing the gRPC access token.
+# If readable, its content takes precedence over `access_token`.
+#access_token_file_path = "/path/to/access-token"
 
 [dbus]
 # Enable D-Bus.
@@ -667,7 +687,7 @@ enable = true
 # Specify the identifier for the current `clipcat` instance.
 # The D-Bus service name will appear as "org.clipcat.clipcat.instance-0".
 # If the identifier is not provided, the D-Bus service name will appear as "org.clipcat.clipcat".
-identifier = "instance-0"
+#identifier = "instance-0"
 
 [desktop_notification]
 # Enable desktop notifications.
@@ -683,6 +703,15 @@ timeout_ms = 2000
 # If this value is 0, no desktop notification will be emitted for long plaintext.
 long_plaintext_length = 2000
 
+[metrics]
+# Enable the Prometheus metrics endpoint.
+enable = true
+
+# Metrics HTTP host.
+host = "127.0.0.1"
+
+# Metrics HTTP port.
+port = 45047
 
 # Snippets, only UTF-8 text is supported.
 [[snippets]]
