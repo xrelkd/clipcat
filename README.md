@@ -638,6 +638,8 @@ Use `config default` to see all available settings with defaults, `config show` 
 | `clipcat-menu` | `$XDG_CONFIG_HOME/clipcat/clipcat-menu.toml` |
 | `clipcat-gui`  | `$XDG_CONFIG_HOME/clipcat/clipcat-gui.toml`  |
 
+For default runtime/cache/data/state file locations and legacy-path compatibility after upgrades, see [Paths](docs/PATHS.md).
+
 <details>
     <summary>Configuration for <b>clipcatd</b></summary>
 
