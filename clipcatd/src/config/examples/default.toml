@@ -53,6 +53,10 @@ secondary = ["clipboard", "primary"]
 # Default: $XDG_CACHE_HOME/clipcat/clipcatd-history.
 #history_file_path = "/home/<user>/.cache/clipcat/clipcatd-history"
 
+# Path to the snippet directory.
+# Default: $XDG_DATA_HOME/clipcat/snippets.
+#snippet_directory = "/home/<user>/.local/share/clipcat/snippets"
+
 [log]
 # Write logs to journald.
 emit_journald = true
