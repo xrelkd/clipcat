@@ -19,7 +19,7 @@ use directories::ProjectDirs;
 
 pub use self::{
     entry::{
-        ClipEntryCategory, Entry as ClipEntry, Error as ClipEntryError,
+        ClipEntryCategory, DeferredImageMeta, Entry as ClipEntry, Error as ClipEntryError,
         Metadata as ClipEntryMetadata, SnippetMeta as ClipSnippetMeta, encode_raw_rgba_as_png,
     },
     filter::Filter as ClipFilter,
