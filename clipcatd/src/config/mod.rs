@@ -15,7 +15,6 @@ use std::{
     time::Duration,
 };
 
-use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 
@@ -158,27 +157,13 @@ impl Config {
 
     #[inline]
     pub fn default_history_file_path() -> PathBuf {
-        let base_dirs = BaseDirs::new().expect("`BaseDirs::new` always success");
-        [
-            PathBuf::from(base_dirs.cache_dir()),
-            PathBuf::from(clipcat_base::PROJECT_NAME),
-            PathBuf::from(clipcat_base::DAEMON_HISTORY_FILE_NAME),
-        ]
-        .into_iter()
-        .collect()
+        clipcat_base::PROJECT_CACHE_DIR.join(clipcat_base::DAEMON_HISTORY_FILE_NAME)
     }
 
     #[inline]
     pub fn default_snippet_directory() -> PathBuf {
         const DEFAULT_SNIPPET_DIRECTORY_NAME: &str = "snippets";
-        let base_dirs = BaseDirs::new().expect("`BaseDirs::new` always success");
-        [
-            PathBuf::from(base_dirs.data_dir()),
-            PathBuf::from(clipcat_base::PROJECT_NAME),
-            PathBuf::from(DEFAULT_SNIPPET_DIRECTORY_NAME),
-        ]
-        .into_iter()
-        .collect()
+        clipcat_base::PROJECT_DATA_DIR.join(DEFAULT_SNIPPET_DIRECTORY_NAME)
     }
 
     #[inline]
@@ -198,13 +183,8 @@ impl Config {
 
     #[inline]
     pub fn default_pid_file_path() -> PathBuf {
-        let base_dirs = BaseDirs::new().expect("`BaseDirs::new` always success");
-        [
-            base_dirs.runtime_dir().map_or_else(std::env::temp_dir, PathBuf::from),
-            PathBuf::from(format!("{}.pid", clipcat_base::DAEMON_PROGRAM_NAME)),
-        ]
-        .into_iter()
-        .collect()
+        clipcat_base::paths::runtime_dir()
+            .join(format!("{}.pid", clipcat_base::DAEMON_PROGRAM_NAME))
     }
 
     #[inline]
