@@ -36,6 +36,9 @@ pub struct WatcherConfig {
 
     #[serde(default = "WatcherConfig::default_filter_image_max_size")]
     pub filter_image_max_size: usize,
+
+    #[serde(default)]
+    pub transforms: Vec<clipcat_server::TransformRule>,
 }
 
 impl Default for WatcherConfig {
@@ -53,6 +56,7 @@ impl Default for WatcherConfig {
             filter_image_max_size: Self::default_filter_image_max_size(),
             sensitive_mime_types: Self::default_sensitive_mime_types(),
             sensitive_x11_atoms: None,
+            transforms: Vec::new(),
         }
     }
 }
@@ -70,6 +74,7 @@ impl From<WatcherConfig> for clipcat_server::ClipboardWatcherOptions {
             denied_text_regex_patterns,
             filter_image_max_size,
             sensitive_mime_types,
+            transforms,
             ..
         }: WatcherConfig,
     ) -> Self {
@@ -84,6 +89,7 @@ impl From<WatcherConfig> for clipcat_server::ClipboardWatcherOptions {
             filter_image_max_size,
             denied_text_regex_patterns,
             sensitive_mime_types,
+            transforms,
         }
     }
 }
@@ -151,5 +157,45 @@ preserve_last_content_on_unavailable = true
         assert!(!defaults.enable_secondary);
         assert!(defaults.capture_image);
         assert!(!defaults.preserve_last_content_on_unavailable);
+        assert_eq!(defaults.transforms, Vec::<clipcat_server::TransformRule>::new());
+    }
+
+    #[test]
+    fn test_transforms_config_deserializes() {
+        let toml_str = r#"
+[[transforms]]
+type = "trim"
+
+[[transforms]]
+type = "normalize_line_endings"
+
+[[transforms]]
+type = "strip_url_tracking_params"
+denylist = ["utm_*", "fbclid"]
+
+[[transforms]]
+type = "replace_regex"
+pattern = "foo"
+replacement = "bar"
+"#;
+        let config: WatcherConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.transforms.len(), 4);
+    }
+
+    #[test]
+    fn test_strip_url_tracking_params_uses_default_denylist_when_omitted() {
+        let toml_str = r#"
+[[transforms]]
+type = "strip_url_tracking_params"
+"#;
+        let config: WatcherConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.transforms.len(), 1);
+        let clipcat_server::TransformRule::StripUrlTrackingParams { denylist } =
+            &config.transforms[0]
+        else {
+            panic!("expected strip_url_tracking_params rule");
+        };
+        assert!(denylist.iter().any(|v| v == "utm_*"));
+        assert!(denylist.iter().any(|v| v == "fbclid"));
     }
 }
