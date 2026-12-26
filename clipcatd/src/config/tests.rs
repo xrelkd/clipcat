@@ -166,3 +166,62 @@ secondary = ["clipboard", "primary"]
         report.lines()
     );
 }
+
+#[test]
+fn test_validate_accepts_watcher_transforms() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcatd.toml");
+    std::fs::write(
+        &path,
+        br#"
+[[watcher.transforms]]
+type = "trim"
+
+[[watcher.transforms]]
+type = "normalize_line_endings"
+
+[[watcher.transforms]]
+type = "strip_url_tracking_params"
+denylist = ["utm_*", "fbclid"]
+
+[[watcher.transforms]]
+type = "replace_regex"
+pattern = "foo"
+replacement = "bar"
+"#,
+    )
+    .unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        !report.lines().iter().any(|l| l.contains("unknown key watcher.transforms")),
+        "lines: {:?}",
+        report.lines()
+    );
+}
+
+#[test]
+fn test_validate_reports_invalid_transform_regex() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcatd.toml");
+    std::fs::write(
+        &path,
+        br#"
+[[watcher.transforms]]
+type = "replace_regex"
+pattern = "("
+replacement = "x"
+"#,
+    )
+    .unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        report
+            .lines()
+            .iter()
+            .any(|l| l.contains("watcher.transforms[0]") && l.contains("invalid regex pattern")),
+        "lines: {:?}",
+        report.lines()
+    );
+}

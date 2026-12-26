@@ -1,5 +1,6 @@
 mod error;
 mod options;
+mod transform;
 
 use std::sync::{
     Arc,
@@ -18,6 +19,7 @@ pub use self::{
     Worker as ClipboardWatcherWorker,
     error::Error,
     options::{Error as ClipboardWatcherOptionsError, Options as ClipboardWatcherOptions},
+    transform::{Error as ClipboardTransformError, TextTransformer, TransformRule},
 };
 use crate::{
     notification, platform_clipboard,
@@ -36,6 +38,7 @@ impl ClipboardWatcher {
         platform_clipboard: Arc<dyn PlatformClipboard>,
         opts: ClipboardWatcherOptions,
         clip_filter: Arc<ClipFilter>,
+        text_transformer: Arc<TextTransformer>,
         notification: notification::Notification,
     ) -> (Self, ClipboardWatcherWorker) {
         let (clip_sender, _event_receiver) = broadcast::channel(16);
@@ -49,6 +52,7 @@ impl ClipboardWatcher {
             platform_clipboard,
             clip_sender,
             clip_filter,
+            text_transformer,
             is_watching,
             opts,
         };
@@ -100,6 +104,7 @@ pub struct Worker {
     platform_clipboard: Arc<dyn PlatformClipboard>,
     clip_sender: broadcast::Sender<ClipEntry>,
     clip_filter: Arc<ClipFilter>,
+    text_transformer: Arc<TextTransformer>,
     is_watching: Arc<AtomicBool>,
     opts: ClipboardWatcherOptions,
 }
@@ -108,7 +113,14 @@ impl Worker {
     pub async fn serve(self, shutdown_token: CancellationToken) -> Result<(), Error> {
         let enabled_kinds = self.opts.get_enable_kinds();
         let preserve_last_content_on_unavailable = self.opts.preserve_last_content_on_unavailable;
-        let Self { platform_clipboard, is_watching, clip_sender, clip_filter, .. } = self;
+        let Self {
+            platform_clipboard,
+            is_watching,
+            clip_sender,
+            clip_filter,
+            text_transformer,
+            ..
+        } = self;
         let subscriber = platform_clipboard.subscribe()?;
         let mut current_contents: [ClipboardContent; ClipboardKind::MAX_LENGTH] =
             [ClipboardContent::default(), ClipboardContent::default(), ClipboardContent::default()];
@@ -117,6 +129,7 @@ impl Worker {
             &platform_clipboard,
             &clip_sender,
             &clip_filter,
+            &text_transformer,
             &enabled_kinds,
             &mut current_contents,
         )
@@ -142,6 +155,7 @@ impl Worker {
                                 &platform_clipboard,
                                 &clip_sender,
                                 &clip_filter,
+                                &text_transformer,
                                 &mut current_contents,
                                 kind,
                                 mime,
@@ -174,6 +188,7 @@ impl Worker {
         platform_clipboard: &Arc<dyn PlatformClipboard>,
         clip_sender: &broadcast::Sender<ClipEntry>,
         clip_filter: &Arc<ClipFilter>,
+        text_transformer: &TextTransformer,
         enabled_kinds: &[bool; ClipboardKind::MAX_LENGTH],
         current_contents: &mut [ClipboardContent; ClipboardKind::MAX_LENGTH],
     ) -> Result<(), Error> {
@@ -202,6 +217,7 @@ impl Worker {
 
                 match platform_clipboard.load(kind, None).await {
                     Ok(data) => {
+                        let data = text_transformer.apply(data);
                         if !clip_filter.filter_clipboard_content(data.as_ref()) {
                             current_contents[usize::from(kind)] = data.clone();
                             if let Err(_err) = clip_sender
@@ -262,24 +278,26 @@ impl Worker {
         platform_clipboard: &Arc<dyn PlatformClipboard>,
         clip_sender: &broadcast::Sender<ClipEntry>,
         clip_filter: &Arc<ClipFilter>,
+        text_transformer: &TextTransformer,
         current_contents: &mut [ClipboardContent; ClipboardKind::MAX_LENGTH],
         kind: ClipboardKind,
         mime: mime::Mime,
     ) -> Result<(), Error> {
         match platform_clipboard.load(kind, Some(mime)).await {
-            Ok(new_content)
+            Ok(new_content) => {
+                let new_content = text_transformer.apply(new_content);
                 if !clip_filter.filter_clipboard_content(new_content.as_ref())
-                    && current_contents[usize::from(kind)] != new_content =>
-            {
-                current_contents[usize::from(kind)] = new_content.clone();
-                let clip = ClipEntry::from_clipboard_content(new_content, kind, None);
-                if clip_sender.send(clip).is_err() {
-                    tracing::info!("ClipEntry receiver is closed.");
-                    return Err(Error::SendClipEntry);
+                    && current_contents[usize::from(kind)] != new_content
+                {
+                    current_contents[usize::from(kind)] = new_content.clone();
+                    let clip = ClipEntry::from_clipboard_content(new_content, kind, None);
+                    if clip_sender.send(clip).is_err() {
+                        tracing::info!("ClipEntry receiver is closed.");
+                        return Err(Error::SendClipEntry);
+                    }
                 }
             }
-            Ok(_)
-            | Err(
+            Err(
                 PlatformClipboardError::EmptyClipboard
                 | PlatformClipboardError::MatchMime { .. }
                 | PlatformClipboardError::UnknownContentType,

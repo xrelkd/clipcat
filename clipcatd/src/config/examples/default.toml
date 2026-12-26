@@ -109,6 +109,24 @@ sensitive_mime_types = ["x-kde-passwordManagerHint"]
 # Regex patterns; matching text clips are not stored.
 denied_text_regex_patterns = []
 
+# Optional capture-time text transforms (plaintext only), applied in order.
+# Disabled by default. These run after sensitive MIME checks and before
+# deny/size filters and deduplication.
+# [[watcher.transforms]]
+# type = "trim"
+#
+# [[watcher.transforms]]
+# type = "normalize_line_endings"
+#
+# [[watcher.transforms]]
+# type = "strip_url_tracking_params"
+# denylist = ["utm_*", "fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "igshid"]
+#
+# [[watcher.transforms]]
+# type = "replace_regex"
+# pattern = "(?i)example"
+# replacement = "redacted"
+
 [grpc]
 # Enable the HTTP/gRPC listener.
 enable_http = true
