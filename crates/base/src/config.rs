@@ -3,9 +3,7 @@ use std::path::PathBuf;
 /// Returns the default Unix domain socket path for the gRPC service.
 #[inline]
 #[must_use]
-pub fn default_unix_domain_socket() -> PathBuf {
-    crate::paths::project_runtime_dir().join("grpc.sock")
-}
+pub fn default_unix_domain_socket() -> PathBuf { crate::paths::daemon_grpc_socket_path() }
 
 /// Returns the default gRPC server endpoint URI.
 ///
