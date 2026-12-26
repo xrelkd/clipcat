@@ -37,7 +37,6 @@ pub struct DeferredImageMeta {
     pub byte_length: usize,
     pub mime: mime::Mime,
     pub sha256_digest: Vec<u8>,
-    pub id: u64,
     pub clipboard_kind: ClipboardKind,
     pub timestamp: Option<OffsetDateTime>,
 }
@@ -73,7 +72,7 @@ impl Entry {
         let timestamp = timestamp.unwrap_or_else(OffsetDateTime::now_utc);
 
         Ok(Self {
-            id: content.id(),
+            id: stable_id(&sha256_digest),
             content,
             clipboard_kind,
             timestamp,
@@ -95,7 +94,7 @@ impl Entry {
         timestamp: Option<OffsetDateTime>,
     ) -> Self {
         let sha256_digest = compute_sha256_digest(&content);
-        let id = content.id();
+        let id = stable_id(&sha256_digest);
         Self {
             content,
             clipboard_kind,
@@ -108,7 +107,7 @@ impl Entry {
 
     /// Creates an image entry whose bytes are not loaded in memory.
     ///
-    /// The `id` and `sha256_digest` must match the original image content.
+    /// The ID is derived deterministically from `sha256_digest`.
     #[must_use]
     pub fn deferred_image(meta: DeferredImageMeta) -> Self {
         let DeferredImageMeta {
@@ -117,10 +116,10 @@ impl Entry {
             byte_length,
             mime,
             sha256_digest,
-            id,
             clipboard_kind,
             timestamp,
         } = meta;
+        let id = stable_id(&sha256_digest);
         Self {
             content: ClipboardContent::Image { width, height, bytes: Bytes::new(), mime },
             clipboard_kind,
@@ -324,7 +323,7 @@ impl Default for Entry {
     fn default() -> Self {
         let content = ClipboardContent::Plaintext(String::new());
         let sha256_digest = compute_sha256_digest(&content);
-        let id = content.id();
+        let id = stable_id(&sha256_digest);
         Self {
             content,
             clipboard_kind: ClipboardKind::Clipboard,
@@ -467,6 +466,22 @@ fn compute_sha256_digest(content: &ClipboardContent) -> Vec<u8> {
         }
     }
     hasher.finalize().to_vec()
+}
+
+/// Derives a stable 64-bit clip ID from a SHA-256 digest.
+///
+/// Previous schemes:
+/// - timestamp-based IDs collided on fast CPUs;
+/// - `DefaultHasher` over full content was process-local and not stable across
+///   restarts.
+///
+/// Using the digest head keeps IDs deterministic, stable across processes, and
+/// cheap to compute (no payload bytes required once digest is known).
+fn stable_id(sha256_digest: &[u8]) -> u64 {
+    let mut bytes = [0_u8; 8];
+    let len = bytes.len().min(sha256_digest.len());
+    bytes[..len].copy_from_slice(&sha256_digest[..len]);
+    u64::from_le_bytes(bytes)
 }
 
 #[derive(Debug, Snafu)]
