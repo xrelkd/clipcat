@@ -295,14 +295,21 @@ impl FileSystemDriver {
         let (clips, snapshot_corrupted, log_corrupted) = tokio::task::spawn_blocking(move || {
             let snapshot_path = snapshot_path_for_task;
             let log_path = log_path_for_task;
+            // Snapshot is stored newest-first. Convert to oldest-first so log
+            // replay (chronological) can append newest items at the end.
             let mut clips: Vec<ClipEntry> = Vec::new();
 
             let snapshot_corrupted = if snapshot_path.exists() {
                 let (values, corrupted) = read_snapshot_values_v4(&snapshot_path)?;
-                values
+                let mut snapshot_clips: Vec<ClipEntry> = values
                     .into_iter()
                     .filter_map(|value| decode_value_v4(value, &image_dir_path))
-                    .for_each(|clip| clips.push(clip));
+                    .collect();
+                // Snapshot is newest-first; convert to oldest-first and keep
+                // latest copy.
+                snapshot_clips.reverse();
+                dedupe_last_occurrence_by_id(&mut snapshot_clips);
+                clips = snapshot_clips;
                 corrupted
             } else {
                 false
@@ -313,6 +320,7 @@ impl FileSystemDriver {
                 match record {
                     model::v4::Record::Put { entry } => {
                         if let Some(clip) = decode_value_v4(entry, &image_dir_path) {
+                            clips.retain(|existing| existing.id() != clip.id());
                             clips.push(clip);
                         }
                     }
@@ -323,9 +331,9 @@ impl FileSystemDriver {
                 }
             }
 
-            clips.sort_unstable();
-            let mut seen = HashSet::new();
-            clips.retain(|clip| seen.insert(clip.id()));
+            // Canonical in-memory/export order is newest-first.
+            dedupe_last_occurrence_by_id(&mut clips);
+            clips.reverse();
             Ok((clips, snapshot_corrupted, log_corrupted))
         })
         .await
@@ -352,14 +360,21 @@ impl FileSystemDriver {
         let (clips, ..) = tokio::task::spawn_blocking(move || {
             let snapshot_path = snapshot_path_for_task;
             let log_path = log_path_for_task;
+            // Same replay semantics as v4: preserve copy/use order (last
+            // occurrence wins).
             let mut clips: Vec<ClipEntry> = Vec::new();
 
             let snapshot_corrupted = if snapshot_path.exists() {
                 let (values, corrupted) = read_snapshot_values_v3(&snapshot_path)?;
-                values
+                let mut snapshot_clips: Vec<ClipEntry> = values
                     .into_iter()
                     .filter_map(|value| decode_value_v3(value, &image_dir_path))
-                    .for_each(|clip| clips.push(clip));
+                    .collect();
+                // Snapshot is newest-first; convert to oldest-first and keep
+                // latest copy.
+                snapshot_clips.reverse();
+                dedupe_last_occurrence_by_id(&mut snapshot_clips);
+                clips = snapshot_clips;
                 corrupted
             } else {
                 false
@@ -370,6 +385,7 @@ impl FileSystemDriver {
                 match record {
                     model::v3::Record::Put { entry } => {
                         if let Some(clip) = decode_value_v3(entry, &image_dir_path) {
+                            clips.retain(|existing| existing.id() != clip.id());
                             clips.push(clip);
                         }
                     }
@@ -380,9 +396,8 @@ impl FileSystemDriver {
                 }
             }
 
-            clips.sort_unstable();
-            let mut seen = HashSet::new();
-            clips.retain(|clip| seen.insert(clip.id()));
+            dedupe_last_occurrence_by_id(&mut clips);
+            clips.reverse();
             Ok((clips, snapshot_corrupted, log_corrupted))
         })
         .await
@@ -460,6 +475,18 @@ impl Driver for FileSystemDriver {
         clips.truncate(min_capacity);
         self.compact_snapshot(&clips).await
     }
+}
+
+fn dedupe_last_occurrence_by_id(clips: &mut Vec<ClipEntry>) {
+    let mut seen = HashSet::new();
+    let mut kept_rev = Vec::with_capacity(clips.len());
+    for clip in clips.drain(..).rev() {
+        if seen.insert(clip.id()) {
+            kept_rev.push(clip);
+        }
+    }
+    kept_rev.reverse();
+    *clips = kept_rev;
 }
 
 fn decode_value_v4(value: model::v4::ClipboardValue, image_dir_path: &Path) -> Option<ClipEntry> {

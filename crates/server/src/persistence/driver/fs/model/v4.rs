@@ -39,6 +39,9 @@ pub struct ImageMeta {
 
     pub byte_length: u64,
 
+    /// Legacy persisted field; canonical clip ID is derived from
+    /// `sha256_digest`.
+    #[serde(default)]
     pub id: u64,
 }
 
@@ -105,7 +108,6 @@ impl ClipboardValue {
             byte_length: usize::try_from(image.byte_length).unwrap_or_default(),
             mime: self.mime,
             sha256_digest: self.data,
-            id: image.id,
             clipboard_kind: kind,
             timestamp: Some(self.timestamp),
         }))

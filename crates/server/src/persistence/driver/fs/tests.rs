@@ -1,6 +1,7 @@
 use std::io::Write;
 
 use clipcat_base::{ClipEntry, ClipboardKind};
+use time::OffsetDateTime;
 
 use crate::persistence::{
     ImageStore,
@@ -23,7 +24,7 @@ fn make_image(rgba: [u8; 4]) -> ClipEntry {
     ClipEntry::from_clipboard_content(
         image,
         ClipboardKind::Clipboard,
-        Some(time::OffsetDateTime::now_utc()),
+        Some(OffsetDateTime::now_utc()),
     )
 }
 
@@ -41,7 +42,7 @@ fn make_sentinel_png_image(rgba: [u8; 4]) -> ClipEntry {
     ClipEntry::from_clipboard_content(
         image,
         ClipboardKind::Clipboard,
-        Some(time::OffsetDateTime::now_utc()),
+        Some(OffsetDateTime::now_utc()),
     )
 }
 
@@ -198,6 +199,55 @@ async fn migrate_v3_history_to_v4_on_open() {
 }
 
 #[tokio::test]
+async fn load_preserves_copy_order_when_timestamps_roll_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+
+    let t1 = OffsetDateTime::now_utc();
+    let t2 = t1 - time::Duration::seconds(60); // clock rolled back
+    let older_by_time_but_newer_copy =
+        ClipEntry::new(b"newer-copy", &mime::TEXT_PLAIN_UTF_8, ClipboardKind::Clipboard, Some(t2))
+            .unwrap();
+    let older_copy =
+        ClipEntry::new(b"older-copy", &mime::TEXT_PLAIN_UTF_8, ClipboardKind::Clipboard, Some(t1))
+            .unwrap();
+
+    // Save in copy/use order (newest first), even though timestamps disagree.
+    driver
+        .save_and_shrink_to(&[older_by_time_but_newer_copy.clone(), older_copy.clone()], usize::MAX)
+        .await
+        .unwrap();
+
+    let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
+    let loaded = driver2.load(usize::MAX).await.unwrap();
+    assert_eq!(loaded[0].as_utf8_string(), "newer-copy");
+    assert_eq!(loaded[1].as_utf8_string(), "older-copy");
+}
+
+#[tokio::test]
+async fn log_replay_preserves_copy_order_when_timestamps_roll_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+
+    let t1 = OffsetDateTime::now_utc();
+    let t2 = t1 - time::Duration::seconds(60);
+    let first =
+        ClipEntry::new(b"first", &mime::TEXT_PLAIN_UTF_8, ClipboardKind::Clipboard, Some(t1))
+            .unwrap();
+    let second =
+        ClipEntry::new(b"second", &mime::TEXT_PLAIN_UTF_8, ClipboardKind::Clipboard, Some(t2))
+            .unwrap();
+
+    driver.put(&first).await.unwrap();
+    driver.put(&second).await.unwrap();
+
+    let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
+    let loaded = driver2.load(usize::MAX).await.unwrap();
+    assert_eq!(loaded[0].as_utf8_string(), "second");
+    assert_eq!(loaded[1].as_utf8_string(), "first");
+}
+
+#[tokio::test]
 async fn migrate_v1_legacy_files_to_v3_via_driver() {
     let dir = tempfile::tempdir().unwrap();
     let file_path = dir.path();
@@ -209,7 +259,7 @@ async fn migrate_v1_legacy_files_to_v3_via_driver() {
 
     let header = model::v1::FileHeader {
         schema: model::v1::FileHeader::SCHEMA_VERSION,
-        last_update: time::OffsetDateTime::now_utc(),
+        last_update: OffsetDateTime::now_utc(),
     };
     std::fs::write(file_path.join("header.json"), serde_json::to_vec_pretty(&header).unwrap())
         .unwrap();
