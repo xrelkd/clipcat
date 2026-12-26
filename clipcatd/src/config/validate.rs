@@ -132,6 +132,17 @@ pub fn validate_file<P: AsRef<Path>>(path: P) -> Result<ValidationReport, Error>
         ));
     }
 
+    for (index, rule) in config.watcher.transforms.iter().enumerate() {
+        if let clipcat_server::TransformRule::ReplaceRegex { pattern, .. } = rule
+            && let Err(err) = regex::Regex::new(pattern)
+        {
+            report.push_error(format!(
+                "watcher.transforms[{index}] (replace_regex): invalid regex pattern `{pattern}`: \
+                 {err}"
+            ));
+        }
+    }
+
     if config.watcher.sensitive_x11_atoms.is_some() {
         report.push_warning(
             "watcher.sensitive_x11_atoms is deprecated; use watcher.sensitive_mime_types instead",
@@ -308,6 +319,7 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
             "capture_image",
             "preserve_last_content_on_unavailable",
             "filter_image_max_size",
+            "transforms",
         ],
         report,
     );
