@@ -80,7 +80,7 @@ enable_clipboard = true
 # Enable watching the primary selection.
 enable_primary = true
 
-# Enable watching the secondary selection.
+# Enable watching the secondary selection (X11 only; unsupported on Wayland).
 enable_secondary = false
 
 # Capture image content from the clipboard.
