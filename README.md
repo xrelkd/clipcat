@@ -167,15 +167,15 @@ A `clipcat` client sends requests to the server for the following operations:
 
 ### Understanding X11/Wayland Clipboard Selections
 
-On X11 and Wayland, there are multiple clipboard-like selections:
+X11 and Wayland provide multiple clipboard-like selections, but platform support differs:
 
-| Selection   | Description                                                                    | How to Copy                        |
-| ----------- | ------------------------------------------------------------------------------ | ---------------------------------- |
-| `Clipboard` | Standard clipboard (Ctrl+C / Ctrl+V)                                           | Copy with Ctrl+C                   |
-| `Primary`   | Mouse selection - text highlighted with mouse (paste with middle mouse button) | Select text with mouse             |
-| `Secondary` | Rarely used, historical X11 feature                                            | Rarely used in modern applications |
+| Selection   | Description                                                                    | How to Copy / Notes                                       |
+| ----------- | ------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `Clipboard` | Standard clipboard (Ctrl+C / Ctrl+V)                                           | Copy with Ctrl+C                                          |
+| `Primary`   | Mouse selection - text highlighted with mouse (paste with middle mouse button) | Select text with mouse (common on X11; varies on Wayland) |
+| `Secondary` | Rarely used, historical X11 feature                                            | X11 only; unsupported on Wayland                          |
 
-Clipcat can watch any combination of these selections using `enable_clipboard` and `enable_primary` in the `[watcher]` section of your configuration.
+Clipcat can watch any combination of these selections using `enable_clipboard`, `enable_primary`, and `enable_secondary` in the `[watcher]` section of your configuration.
 
 > [!Tip]
 > If you want to track only standard Ctrl+C copying, set `enable_primary = false` and disable selection sync (`synchronize_selection_with_clipboard = false`, or set `[selection_sync]` targets to empty lists).
@@ -629,8 +629,8 @@ enable_clipboard = true
 # Primary selection is text highlighted with the mouse (paste with middle click on X11).
 enable_primary = true
 
-# Enable watching the X11/Wayland secondary selection.
-# Secondary selection is rarely used.
+# Enable watching the X11 secondary selection.
+# Secondary selection is rarely used and is unsupported on Wayland.
 enable_secondary = false
 
 # Enable or disable capturing images.
@@ -1116,6 +1116,8 @@ For running `clipcatd` as a long-running user service (systemd), see [Deployment
 ## Troubleshooting
 
 - **GNOME Wayland: `clipcatd` watcher fails to start** — this is usually a compositor protocol limitation (GNOME Mutter does not expose the data-control protocols used by the Wayland watcher). Use the X11 backend workaround or see [GNOME Wayland notes](docs/GNOME_WAYLAND.md) for details.
+- **Sensitive clipboard content (KeePassXC / 1Password)** — see [Sensitive Clipboard Content](docs/SENSITIVE_CONTENT.md) for MIME-based filtering behavior, KeePassXC defaults, and 1Password limitations/workarounds.
+- **X11/Wayland selection differences** — see [X11/Wayland Selection Differences](docs/X11_WAYLAND_SELECTIONS.md) for `clipboard`/`primary`/`secondary` support, selection sync behavior, and X11 ownership-loss notes.
 
 ## Contributing
 
