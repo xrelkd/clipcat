@@ -68,6 +68,7 @@ impl SnippetManagerInner {
             )
             .await,
         );
+        image_cache.retain(|path, _| Path::new(path).exists());
         Self::save_image_cache(&managed_dir, &image_cache).await;
         for item in &all_loaded {
             if let Some(path) = &item.meta.path {
@@ -251,9 +252,26 @@ impl SnippetManagerInner {
         {
             let mut map =
                 self.file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let _ = map.remove(path);
+            if map.get(path).copied() == Some(id) {
+                let _ = map.remove(path);
+            }
         }
         removed.is_some()
+    }
+
+    pub(super) async fn upsert_loaded_snippet(&self, snippet: &LoadedSnippet) -> Option<u64> {
+        let new_id = snippet.entry.id();
+        let previous_id = snippet.meta.path.as_ref().and_then(|path| {
+            let mut map =
+                self.file_path_to_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            map.insert(path.clone(), new_id).filter(|old| *old != new_id)
+        });
+        let mut records = self.records.write().await;
+        if let Some(old_id) = previous_id {
+            drop(records.remove(&old_id));
+        }
+        drop(records.insert(new_id, snippet.meta.clone()));
+        previous_id
     }
 
     pub(super) fn subscribe(&self) -> SnippetWatcherEventReceiver {

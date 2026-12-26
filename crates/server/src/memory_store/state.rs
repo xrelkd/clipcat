@@ -119,6 +119,19 @@ impl ClipStoreState {
     pub(super) fn insert_snippets(&mut self, snippets: &[LoadedSnippet]) {
         for snippet in snippets {
             let id = snippet.entry.id();
+            if let Some(path) = snippet.meta.path.as_ref() {
+                let stale_ids = self
+                    .snippet_meta
+                    .iter()
+                    .filter(|(existing_id, meta)| {
+                        **existing_id != id && meta.path.as_ref() == Some(path)
+                    })
+                    .map(|(existing_id, _)| *existing_id)
+                    .collect::<Vec<_>>();
+                for stale_id in stale_ids {
+                    drop(self.remove_inner(stale_id, true));
+                }
+            }
             drop(self.clips.insert(id, snippet.entry.clone()));
             drop(self.snippet_meta.insert(id, snippet.meta.clone()));
             self.move_to_newest(id);
@@ -131,6 +144,20 @@ impl ClipStoreState {
         let id = snippet.entry.id();
         let entry = snippet.entry.clone();
         let category = ClipEntryCategory::Snippet(snippet.meta.clone());
+        if let Some(path) = snippet.meta.path.as_ref() {
+            let stale_ids = self
+                .snippet_meta
+                .iter()
+                .filter(|(existing_id, meta)| {
+                    **existing_id != id && meta.path.as_ref() == Some(path)
+                })
+                .map(|(existing_id, _)| *existing_id)
+                .collect::<Vec<_>>();
+            for stale_id in stale_ids {
+                drop(self.remove_inner(stale_id, true));
+                let _unused = self.clip_sender.send(ClipStoreEvent::Removed { id: stale_id });
+            }
+        }
         drop(self.clips.insert(id, snippet.entry));
         drop(self.snippet_meta.insert(id, snippet.meta));
         self.move_to_newest(id);

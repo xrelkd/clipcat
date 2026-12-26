@@ -67,6 +67,12 @@ impl SnippetManager {
     /// Forgets a snippet record without deleting the backing file.
     pub async fn forget_snippet(&self, id: u64) -> bool { self.inner.forget_snippet(id).await }
 
+    /// Upserts a loaded snippet into manager state and returns the previous id
+    /// for the same path when it changed.
+    pub async fn upsert_loaded_snippet(&self, snippet: &LoadedSnippet) -> Option<u64> {
+        self.inner.upsert_loaded_snippet(snippet).await
+    }
+
     /// Subscribes to snippet change events.
     #[must_use]
     pub fn subscribe(&self) -> SnippetWatcherEventReceiver { self.inner.subscribe() }

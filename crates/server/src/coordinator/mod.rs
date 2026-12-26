@@ -145,6 +145,14 @@ impl Coordinator {
         self.store.insert_snippets(snippets).await;
     }
 
+    async fn handle_new_snippet(&self, snippet: LoadedSnippet) {
+        let previous_id = self.snippet_manager.upsert_loaded_snippet(&snippet).await;
+        self.insert_snippets(std::slice::from_ref(&snippet)).await;
+        if let Some(previous_id) = previous_id {
+            let _removed = self.store.remove(previous_id).await;
+        }
+    }
+
     pub async fn remove(&self, id: u64) -> Result<bool, Error> {
         if self.store.is_snippet(id).await {
             return self.remove_snippet(id).await;
@@ -451,7 +459,7 @@ impl Coordinator {
                     }
                 }
                 Event::NewSnippet(snippet) => {
-                    self.insert_snippets(std::slice::from_ref(&snippet)).await;
+                    self.handle_new_snippet(snippet).await;
                 }
                 Event::NewClip(clip) => {
                     tracing::debug!(
