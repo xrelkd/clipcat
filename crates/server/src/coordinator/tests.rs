@@ -87,7 +87,7 @@ async fn insert_persists_non_snippet_and_lists_it() {
     assert_eq!(listed[0].id, id);
 
     let persisted =
-        Persistence::new(dir.path().join("history")).await.unwrap().load().await.unwrap();
+        Persistence::new(dir.path().join("history")).await.unwrap().load(usize::MAX).await.unwrap();
     assert_eq!(persisted.len(), 1);
     assert_eq!(persisted[0].id(), id);
 }
@@ -111,7 +111,7 @@ async fn insert_snippets_are_not_persisted_to_history() {
     assert!(coordinator.get(snippet.id()).await.is_some());
 
     let persisted =
-        Persistence::new(dir.path().join("history")).await.unwrap().load().await.unwrap();
+        Persistence::new(dir.path().join("history")).await.unwrap().load(usize::MAX).await.unwrap();
     assert_eq!(persisted, Vec::<ClipEntry>::new());
 }
 
@@ -136,7 +136,7 @@ async fn remove_and_batch_remove_update_store_and_history() {
     assert_eq!(coordinator.len().await, 0);
 
     let persisted =
-        Persistence::new(dir.path().join("history")).await.unwrap().load().await.unwrap();
+        Persistence::new(dir.path().join("history")).await.unwrap().load(usize::MAX).await.unwrap();
     assert_eq!(persisted, Vec::<ClipEntry>::new());
 }
 
@@ -151,7 +151,7 @@ async fn clear_empties_store_and_history() {
     assert_eq!(coordinator.len().await, 0);
 
     let persisted =
-        Persistence::new(dir.path().join("history")).await.unwrap().load().await.unwrap();
+        Persistence::new(dir.path().join("history")).await.unwrap().load(usize::MAX).await.unwrap();
     assert_eq!(persisted, Vec::<ClipEntry>::new());
 }
 
@@ -170,7 +170,7 @@ async fn replace_updates_content_and_flush_persists() {
 
     coordinator.flush().await.unwrap();
     let persisted =
-        Persistence::new(dir.path().join("history")).await.unwrap().load().await.unwrap();
+        Persistence::new(dir.path().join("history")).await.unwrap().load(usize::MAX).await.unwrap();
     assert_eq!(persisted.len(), 1);
     assert_eq!(persisted[0].as_utf8_string(), "new");
 }

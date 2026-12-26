@@ -186,17 +186,17 @@ mod tests {
 
         let n = 25;
         let clips = create_clips(n);
-        store.import(&clips).await;
+        // export/import contract: newest-first.
+        let mut newest_first = clips.clone();
+        newest_first.reverse();
+        store.import(&newest_first).await;
 
         assert_eq!(store.len().await, cap);
         assert_eq!(store.capacity().await, cap);
 
-        let mut exported = store.export(false).await;
-        exported.sort_unstable();
-        let mut clips = clips[(n - store.capacity().await)..].to_vec();
-        clips.sort_unstable();
-        assert_eq!(exported.len(), clips.len());
-        assert_eq!(exported, clips);
+        let exported = store.export(false).await;
+        let expected = newest_first[..store.capacity().await].to_vec();
+        assert_eq!(exported, expected);
     }
 
     #[tokio::test]
@@ -222,7 +222,9 @@ mod tests {
     #[tokio::test]
     async fn test_import() {
         let n = 10;
-        let mut clips = create_clips(n);
+        let clips = create_clips(n);
+        let mut newest_first = clips.clone();
+        newest_first.reverse();
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
         let store = MemoryStore::new(
             platform_clipboard,
@@ -233,18 +235,15 @@ mod tests {
             },
         );
 
-        store.import(&clips).await;
+        store.import(&newest_first).await;
         assert_eq!(store.len().await, n);
 
         assert!(store.get_current_clip(ClipboardKind::Clipboard).await.is_none());
         assert!(store.get_current_clip(ClipboardKind::Primary).await.is_none());
         assert_eq!(store.len().await, n);
 
-        let mut exported = store.export(false).await;
-        clips.sort_unstable();
-        exported.sort_unstable();
-
-        assert_eq!(exported.len(), clips.len());
+        let exported = store.export(false).await;
+        assert_eq!(exported, newest_first);
     }
 
     #[tokio::test]
@@ -504,6 +503,220 @@ mod tests {
         assert_eq!(store.len().await, 1);
         let current = store.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
         assert_eq!(current.as_utf8_string(), "watching clipboard event");
+    }
+
+    #[tokio::test]
+    async fn test_ordering_clock_rollback_preserves_copy_sequence() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let t = time::macros::datetime!(2026-01-01 10:00:00 UTC);
+        let first =
+            ClipEntry::new(b"first", &mime::TEXT_PLAIN_UTF_8, ClipboardKind::Clipboard, Some(t))
+                .unwrap();
+        let second = ClipEntry::new(
+            b"second",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 02:00:00 UTC)),
+        )
+        .unwrap();
+        let third = ClipEntry::new(
+            b"third",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 01:00:00 UTC)),
+        )
+        .unwrap();
+
+        let _ = store.insert(first).await;
+        let _ = store.insert(second).await;
+        let _ = store.insert(third).await;
+
+        let listed = store.list(80).await.into_iter().map(|m| m.preview).collect::<Vec<_>>();
+        assert_eq!(listed, vec!["third", "second", "first"]);
+    }
+
+    #[tokio::test]
+    async fn test_ordering_recopied_clip_becomes_newest() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let alpha = ClipEntry::new(
+            b"alpha",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 10:00:00 UTC)),
+        )
+        .unwrap();
+        let beta = ClipEntry::new(
+            b"beta",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 09:00:00 UTC)),
+        )
+        .unwrap();
+        let alpha_again = ClipEntry::new(
+            b"alpha",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:30:00 UTC)),
+        )
+        .unwrap();
+
+        let _ = store.insert(alpha).await;
+        let _ = store.insert(beta).await;
+        let _ = store.insert(alpha_again).await;
+
+        let listed = store.list(80).await.into_iter().map(|m| m.preview).collect::<Vec<_>>();
+        assert_eq!(listed, vec!["alpha", "beta"]);
+    }
+
+    #[tokio::test]
+    async fn test_ordering_eviction_uses_copy_sequence_not_timestamp() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 3,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let a = ClipEntry::new(
+            b"A",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 10:00:00 UTC)),
+        )
+        .unwrap();
+        let b = ClipEntry::new(
+            b"B",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 02:00:00 UTC)),
+        )
+        .unwrap();
+        let c = ClipEntry::new(
+            b"C",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 01:00:00 UTC)),
+        )
+        .unwrap();
+        let a_again = ClipEntry::new(
+            b"A",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:30:00 UTC)),
+        )
+        .unwrap();
+        let d = ClipEntry::new(
+            b"D",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:10:00 UTC)),
+        )
+        .unwrap();
+
+        let _ = store.insert(a).await;
+        let _ = store.insert(b).await;
+        let _ = store.insert(c).await;
+        let _ = store.insert(a_again).await;
+        let _ = store.insert(d).await;
+
+        let listed = store.list(80).await.into_iter().map(|m| m.preview).collect::<Vec<_>>();
+        assert_eq!(listed, vec!["D", "A", "C"]);
+    }
+
+    #[tokio::test]
+    async fn test_ordering_mark_promotes_clip_to_newest() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let a = ClipEntry::new(
+            b"A",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 01:00:00 UTC)),
+        )
+        .unwrap();
+        let b = ClipEntry::new(
+            b"B",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 09:00:00 UTC)),
+        )
+        .unwrap();
+        let a_id = store.insert(a).await;
+        let _ = store.insert(b).await;
+
+        drop(store.mark(a_id, ClipboardKind::Clipboard).await.unwrap());
+
+        let listed = store.list(80).await.into_iter().map(|m| m.preview).collect::<Vec<_>>();
+        assert_eq!(listed, vec!["A", "B"]);
+    }
+
+    #[tokio::test]
+    async fn test_ordering_import_export_round_trip_preserves_order() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let newest = ClipEntry::new(
+            b"newest",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:00:00 UTC)),
+        )
+        .unwrap();
+        let middle = ClipEntry::new(
+            b"middle",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 10:00:00 UTC)),
+        )
+        .unwrap();
+        let oldest = ClipEntry::new(
+            b"oldest",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 05:00:00 UTC)),
+        )
+        .unwrap();
+        let clips = vec![newest, middle, oldest];
+
+        store.import(&clips).await;
+        let exported = store.export(false).await;
+        assert_eq!(exported, clips);
     }
 
     #[tokio::test]

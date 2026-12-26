@@ -302,6 +302,8 @@ impl FileSystemDriver {
             }
 
             clips.sort_unstable();
+            let mut seen = HashSet::new();
+            clips.retain(|clip| seen.insert(clip.id()));
             Ok((clips, snapshot_corrupted, log_corrupted))
         })
         .await
@@ -325,17 +327,35 @@ impl Driver for FileSystemDriver {
         self.compact_snapshot(clips).await
     }
 
-    async fn load(&mut self) -> Result<Vec<ClipEntry>, Error> {
-        let (clips, corrupted) = self.load_clips().await?;
+    async fn load(&mut self, capacity: usize) -> Result<Vec<ClipEntry>, Error> {
+        let (mut clips, corrupted) = self.load_clips().await?;
+        let stored_count = clips.len();
+
+        // Keep newest clips up to capacity. `load_clips()` returns
+        // newest-first.
+        if clips.len() > capacity {
+            clips.truncate(capacity);
+        }
+
         let log_path = log_file_path(&self.file_path);
         let log_bytes = std::fs::metadata(&log_path).map_or(0, |m| m.len());
-        let should_compact = corrupted || log_bytes > LOG_COMPACTION_THRESHOLD_BYTES;
+        let over_capacity = stored_count != clips.len();
+        let should_compact =
+            corrupted || log_bytes > LOG_COMPACTION_THRESHOLD_BYTES || over_capacity;
         if should_compact {
-            let snapshot_path = snapshot_file_path(&self.file_path);
-            tracing::info!(
-                "Compacting clipboard history snapshot at `{}`",
-                snapshot_path.display()
-            );
+            if over_capacity {
+                tracing::info!(
+                    "Compacting clipboard history to capacity {capacity}, {stored_count} \
+                     record(s)                      loaded, {retained} retained",
+                    retained = clips.len()
+                );
+            } else {
+                let snapshot_path = snapshot_file_path(&self.file_path);
+                tracing::info!(
+                    "Compacting clipboard history snapshot at `{}`",
+                    snapshot_path.display()
+                );
+            }
             self.compact_snapshot(&clips).await?;
         }
         Ok(clips)

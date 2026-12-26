@@ -98,7 +98,7 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
     } else {
         tracing::info!("Load history from `{path}`", path = history_persistence.path().display());
         history_persistence
-            .load()
+            .load(config.max_history)
             .await
             .map_err(|err| {
                 tracing::error!(

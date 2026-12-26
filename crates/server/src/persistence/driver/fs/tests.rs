@@ -47,7 +47,7 @@ async fn put_and_load_roundtrip() {
     driver.put(&make_text("hello-v3")).await.unwrap();
 
     let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
-    let loaded = driver2.load().await.unwrap();
+    let loaded = driver2.load(usize::MAX).await.unwrap();
     assert_eq!(loaded.len(), 1);
     assert_eq!(loaded[0].as_utf8_string(), "hello-v3");
 }
@@ -60,7 +60,7 @@ async fn load_replays_append_log() {
     driver.put(&make_text("two")).await.unwrap();
 
     let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
-    let loaded = driver2.load().await.unwrap();
+    let loaded = driver2.load(usize::MAX).await.unwrap();
     assert_eq!(loaded.len(), 2);
     assert!(loaded.iter().any(|c| c.as_utf8_string() == "one"));
     assert!(loaded.iter().any(|c| c.as_utf8_string() == "two"));
@@ -74,11 +74,11 @@ async fn save_and_shrink_to_compacts_log_and_keeps_recent() {
         driver.put(&make_text(&format!("clip-{i}"))).await.unwrap();
     }
 
-    let mut clips = driver.load().await.unwrap();
+    let mut clips = driver.load(usize::MAX).await.unwrap();
     clips.sort_unstable();
     driver.save_and_shrink_to(&clips, 2).await.unwrap();
 
-    let loaded = driver.load().await.unwrap();
+    let loaded = driver.load(usize::MAX).await.unwrap();
     assert_eq!(loaded.len(), 2);
     let log_meta = std::fs::metadata(dir.path().join("history.log")).unwrap();
     assert_eq!(log_meta.len(), 0);
@@ -92,7 +92,7 @@ async fn clear_compacts_and_removes_entries() {
     let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
     driver.put(&make_text("a")).await.unwrap();
     driver.clear().await.unwrap();
-    let loaded = driver.load().await.unwrap();
+    let loaded = driver.load(usize::MAX).await.unwrap();
     assert_eq!(loaded.len(), 0);
     let log_meta = std::fs::metadata(dir.path().join("history.log")).unwrap();
     assert_eq!(log_meta.len(), 0);
@@ -106,7 +106,7 @@ async fn shrink_to_truncates_history() {
         driver.put(&make_text(&format!("s-{i}"))).await.unwrap();
     }
     driver.shrink_to(1).await.unwrap();
-    let loaded = driver.load().await.unwrap();
+    let loaded = driver.load(usize::MAX).await.unwrap();
     assert_eq!(loaded.len(), 1);
 }
 
@@ -116,7 +116,7 @@ async fn save_rewrites_snapshot() {
     let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
     let clips = vec![make_text("x"), make_text("y")];
     driver.save(&clips).await.unwrap();
-    let loaded = driver.load().await.unwrap();
+    let loaded = driver.load(usize::MAX).await.unwrap();
     assert_eq!(loaded.len(), 2);
     let log_meta = std::fs::metadata(dir.path().join("history.log")).unwrap();
     assert_eq!(log_meta.len(), 0);
@@ -153,7 +153,7 @@ async fn sentinel_png_images_do_not_collide_on_persist() {
     driver.put(&img1).await.unwrap();
     driver.put(&img2).await.unwrap();
 
-    let mut loaded = driver.load().await.unwrap();
+    let mut loaded = driver.load(usize::MAX).await.unwrap();
     loaded.sort_unstable();
 
     assert_eq!(loaded.len(), 2);
@@ -189,7 +189,7 @@ async fn migrate_v1_legacy_files_to_v3_via_driver() {
     f.flush().unwrap();
 
     let mut driver = FileSystemDriver::new(file_path).await.unwrap();
-    let loaded = driver.load().await.unwrap();
+    let loaded = driver.load(usize::MAX).await.unwrap();
     assert_eq!(loaded.len(), 2);
     assert!(loaded.iter().any(|c| c.as_utf8_string() == "v1-a"));
     assert!(loaded.iter().any(|c| c.mime().type_() == mime::IMAGE));
@@ -218,9 +218,43 @@ async fn load_tolerates_corrupted_log_tail() {
     }
 
     let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
-    let loaded = driver2.load().await.unwrap();
+    let loaded = driver2.load(usize::MAX).await.unwrap();
     assert_eq!(loaded.len(), 2);
     assert!(loaded.iter().any(|c| c.as_utf8_string() == "good-1"));
     assert!(loaded.iter().any(|c| c.as_utf8_string() == "good-2"));
     assert!(dir.path().join("history.log").exists());
+}
+
+#[tokio::test]
+async fn load_respects_capacity_and_compacts_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = FileSystemDriver::new(dir.path()).await.unwrap();
+
+    driver.put(&make_text("hello")).await.unwrap();
+    let image_a = make_image([1_u8, 2, 3, 255]);
+    let image_b = make_image([4_u8, 5, 6, 255]);
+    let image_c = make_image([7_u8, 8, 9, 255]);
+    driver.put(&image_a).await.unwrap();
+    driver.put(&image_b).await.unwrap();
+    driver.put(&image_c).await.unwrap();
+    driver.put(&make_text("こんにちは")).await.unwrap();
+    drop(driver);
+
+    let mut driver2 = FileSystemDriver::new(dir.path()).await.unwrap();
+    let loaded = driver2.load(2).await.unwrap();
+    assert_eq!(loaded.len(), 2);
+
+    // Newest-first by timestamp: "こんにちは", then image_c.
+    assert_eq!(loaded[0].as_utf8_string(), "こんにちは");
+    assert!(loaded[1].mime().type_() == mime::IMAGE);
+
+    // Reload with large capacity to verify compaction persisted.
+    let mut driver3 = FileSystemDriver::new(dir.path()).await.unwrap();
+    let reloaded = driver3.load(usize::MAX).await.unwrap();
+    assert_eq!(reloaded.len(), 2);
+
+    // Only the retained image should remain on disk.
+    let image_dir = image_dir_path(dir.path());
+    let image_count = std::fs::read_dir(&image_dir).unwrap().count();
+    assert_eq!(image_count, 1);
 }

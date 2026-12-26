@@ -7,7 +7,6 @@ use clipcat_base::{
     ClipEntry, ClipEntryCategory, ClipEntryMetadata, ClipSnippetMeta, ClipboardContent,
     ClipboardKind,
 };
-use time::OffsetDateTime;
 use tokio::sync::broadcast;
 
 use crate::{
@@ -31,7 +30,14 @@ pub(super) struct ClipStoreState {
 
     current_clips: [Option<u64>; ClipboardKind::MAX_LENGTH],
 
-    timestamp_to_id: BTreeMap<OffsetDateTime, u64>,
+    // Clip order is copy/use sequence, not wall-clock timestamp. The clock may
+    // jump backwards (e.g. NTP correction at boot), so timestamp is metadata
+    // only.
+    sequence_to_id: BTreeMap<u64, u64>,
+
+    id_to_sequence: HashMap<u64, u64>,
+
+    next_sequence: u64,
 
     snippet_meta: HashMap<u64, ClipSnippetMeta>,
 
@@ -52,7 +58,9 @@ impl ClipStoreState {
             capacity,
             clips: HashMap::new(),
             current_clips: [None; ClipboardKind::MAX_LENGTH],
-            timestamp_to_id: BTreeMap::new(),
+            sequence_to_id: BTreeMap::new(),
+            id_to_sequence: HashMap::new(),
+            next_sequence: 0,
             snippet_meta: HashMap::new(),
             clip_sender,
         }
@@ -70,28 +78,38 @@ impl ClipStoreState {
 
     pub(super) fn import(&mut self, clips: &[ClipEntry]) { self.import_iter(clips.iter()); }
 
+    /// Replaces non-snippet clips with `clips_iter`.
+    ///
+    /// Clips are expected in newest-first copy/use order (the same order as
+    /// [`Self::export`]). They are rebuilt oldest-first internally so sequence
+    /// numbers preserve that order.
     pub(super) fn import_iter<'a>(&mut self, clips_iter: impl Iterator<Item = &'a ClipEntry>) {
         // Keep existing snippets; only replace non-snippet history entries.
         let snippet_entries: Vec<ClipEntry> = self
-            .clips
-            .values()
+            .iter()
             .filter(|clip| self.snippet_meta.contains_key(&clip.id()))
             .cloned()
             .collect();
 
         self.clips.clear();
-        self.timestamp_to_id.clear();
+        self.sequence_to_id.clear();
+        self.id_to_sequence.clear();
+        self.next_sequence = 0;
         self.current_clips = [None; ClipboardKind::MAX_LENGTH];
 
-        for clip in snippet_entries {
-            let (id, timestamp) = (clip.id(), clip.timestamp());
-            let _ = self.timestamp_to_id.insert(timestamp, id);
+        // Rebuild snippets first (oldest-first among snippets is preserved by
+        // iter()).
+        for clip in snippet_entries.into_iter().rev() {
+            let id = clip.id();
             drop(self.clips.insert(id, clip));
+            self.move_to_newest(id);
         }
-        for clip in clips_iter {
-            let (id, timestamp) = (clip.id(), clip.timestamp());
-            let _ = self.timestamp_to_id.insert(timestamp, id);
-            drop(self.clips.insert(id, clip.clone()));
+
+        let clips: Vec<ClipEntry> = clips_iter.cloned().collect();
+        for clip in clips.into_iter().rev() {
+            let id = clip.id();
+            drop(self.clips.insert(id, clip));
+            self.move_to_newest(id);
         }
 
         self.remove_oldest();
@@ -99,22 +117,22 @@ impl ClipStoreState {
 
     pub(super) fn insert_snippets(&mut self, snippets: &[LoadedSnippet]) {
         for snippet in snippets {
-            let (id, timestamp) = (snippet.entry.id(), snippet.entry.timestamp());
-            let _ = self.timestamp_to_id.insert(timestamp, id);
+            let id = snippet.entry.id();
             drop(self.clips.insert(id, snippet.entry.clone()));
             drop(self.snippet_meta.insert(id, snippet.meta.clone()));
+            self.move_to_newest(id);
         }
 
         self.remove_oldest();
     }
 
     pub(super) fn insert_snippet(&mut self, snippet: LoadedSnippet) -> u64 {
-        let (id, timestamp) = (snippet.entry.id(), snippet.entry.timestamp());
-        let _ = self.timestamp_to_id.insert(timestamp, id);
+        let id = snippet.entry.id();
         let entry = snippet.entry.clone();
         let category = ClipEntryCategory::Snippet(snippet.meta.clone());
         drop(self.clips.insert(id, snippet.entry));
         drop(self.snippet_meta.insert(id, snippet.meta));
+        self.move_to_newest(id);
         self.remove_oldest();
         let _unused = self.clip_sender.send(ClipStoreEvent::Inserted { entry, category });
         id
@@ -143,7 +161,10 @@ impl ClipStoreState {
             .collect()
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = &ClipEntry> { self.clips.values() }
+    /// Iterates over clips in copy/use order, newest first.
+    pub(super) fn iter(&self) -> impl Iterator<Item = &ClipEntry> {
+        self.sequence_to_id.values().rev().filter_map(|id| self.clips.get(id))
+    }
 
     pub(super) fn get(&self, id: u64) -> Option<ClipEntry> { self.clips.get(&id).cloned() }
 
@@ -172,19 +193,18 @@ impl ClipStoreState {
                 self.max_incremental_change_chars.is_none_or(|limit| char_diff <= limit);
             let is_incremental_selection =
                 within_char_limit && (long.starts_with(short) || long.ends_with(short));
-            if is_incremental_selection && let Some(clip) = self.clips.remove(&id) {
-                let removed_id = clip.id();
-                let _id = self.timestamp_to_id.remove(&clip.timestamp());
+            if is_incremental_selection && let Some(_clip) = self.clips.remove(&id) {
+                self.forget_order(id);
                 if emit_event {
-                    let _unused = self.clip_sender.send(ClipStoreEvent::Removed { id: removed_id });
+                    let _unused = self.clip_sender.send(ClipStoreEvent::Removed { id });
                 }
             }
         }
 
-        let (id, timestamp) = (entry.id(), entry.timestamp());
+        let id = entry.id();
         self.current_clips[usize::from(entry.kind())] = Some(id);
         drop(self.clips.insert(id, entry.clone()));
-        let _unused = self.timestamp_to_id.insert(timestamp, id);
+        self.move_to_newest(id);
         self.remove_oldest();
         if emit_event {
             let _unused = self
@@ -204,18 +224,18 @@ impl ClipStoreState {
         }
 
         let snippet_count = self.snippet_meta.len();
-        let now = OffsetDateTime::now_utc();
 
         while self.clips.len() > self.capacity + snippet_count {
-            if let Some((timestamp, id)) = self.timestamp_to_id.pop_first() {
-                if self.snippet_meta.contains_key(&id) {
-                    tracing::trace!("Retain snippet clip and update its timestamp (id: {id})");
-                    let _ = self.timestamp_to_id.insert(now, id);
-                    let _ = self.clips.get_mut(&id).map(|entry| entry.set_timestamp(now));
-                } else {
-                    tracing::trace!("Remove old clip (id: {id}, timestamp: {timestamp})");
-                    drop(self.clips.remove(&id));
-                }
+            let Some((_sequence, id)) = self.sequence_to_id.pop_first() else {
+                break;
+            };
+            let _sequence = self.id_to_sequence.remove(&id);
+            if self.snippet_meta.contains_key(&id) {
+                tracing::trace!("Retain snippet clip and move it to newest (id: {id})");
+                self.move_to_newest(id);
+            } else {
+                tracing::trace!("Remove old clip (id: {id})");
+                drop(self.clips.remove(&id));
             }
         }
     }
@@ -257,16 +277,18 @@ impl ClipStoreState {
         }
 
         if let Some(clip) = self.clips.remove(&id) {
-            let _id = self.timestamp_to_id.remove(&clip.timestamp());
+            self.forget_order(id);
             Some(clip)
         } else {
             drop(self.snippet_meta.remove(&id));
+            self.forget_order(id);
             None
         }
     }
 
     pub(super) fn clear(&mut self) {
-        self.timestamp_to_id.retain(|_, id| self.snippet_meta.contains_key(id));
+        self.sequence_to_id.retain(|_, id| self.snippet_meta.contains_key(id));
+        self.id_to_sequence.retain(|id, _| self.snippet_meta.contains_key(id));
         self.current_clips = [None; ClipboardKind::MAX_LENGTH];
         self.clips.retain(|id, _| self.snippet_meta.contains_key(id));
         let _unused = self.clip_sender.send(ClipStoreEvent::Cleared);
@@ -313,10 +335,10 @@ impl ClipStoreState {
         drop(self.remove_inner(old_id, true));
         drop(self.snippet_meta.remove(&old_id));
 
-        let (id, timestamp) = (new_entry.id(), new_entry.timestamp());
-        let _ = self.timestamp_to_id.insert(timestamp, id);
+        let id = new_entry.id();
         drop(self.clips.insert(id, new_entry.clone()));
         drop(self.snippet_meta.insert(id, snippet.meta));
+        self.move_to_newest(id);
         self.remove_oldest();
 
         let _unused =
@@ -329,10 +351,14 @@ impl ClipStoreState {
         id: u64,
         clipboard_kind: ClipboardKind,
     ) -> Option<ClipEntry> {
-        let clip = self.clips.get_mut(&id)?;
-        clip.mark(clipboard_kind);
+        let clip = {
+            let clip = self.clips.get_mut(&id)?;
+            clip.mark(clipboard_kind);
+            clip.clone()
+        };
         self.current_clips[usize::from(clipboard_kind)] = Some(id);
-        Some(clip.clone())
+        self.move_to_newest(id);
+        Some(clip)
     }
 
     pub(super) fn emit_marked(&self, id: u64, kind: ClipboardKind) {
@@ -340,6 +366,22 @@ impl ClipStoreState {
     }
 
     pub(super) fn is_snippet(&self, id: u64) -> bool { self.snippet_meta.contains_key(&id) }
+
+    /// Moves `id` to the newest position in copy/use order.
+    fn move_to_newest(&mut self, id: u64) {
+        let sequence = self.next_sequence;
+        self.next_sequence += 1;
+        if let Some(previous) = self.id_to_sequence.insert(id, sequence) {
+            let _id = self.sequence_to_id.remove(&previous);
+        }
+        let _unused = self.sequence_to_id.insert(sequence, id);
+    }
+
+    fn forget_order(&mut self, id: u64) {
+        if let Some(sequence) = self.id_to_sequence.remove(&id) {
+            let _id = self.sequence_to_id.remove(&sequence);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -86,7 +86,7 @@ async fn migrate_v2_to_v3_writes_manifest_snapshot_and_log() {
     assert_eq!(std::fs::metadata(dir.join("history.log")).unwrap().len(), 0);
 
     let mut driver = FileSystemDriver::new(dir).await.unwrap();
-    let migrated = driver.load().await.unwrap();
+    let migrated = driver.load(usize::MAX).await.unwrap();
     assert_eq!(migrated.len(), 2);
     assert!(migrated.iter().any(|c| c.as_utf8_string() == "v2-a"));
     assert!(migrated.iter().any(|c| c.as_utf8_string() == "v2-b"));
@@ -118,7 +118,7 @@ async fn migrate_v2_to_v3_preserves_image_digest_reference() {
     assert!(image_path.exists());
 
     let mut driver = FileSystemDriver::new(dir).await.unwrap();
-    let migrated = driver.load().await.unwrap();
+    let migrated = driver.load(usize::MAX).await.unwrap();
     assert_eq!(migrated.len(), 1);
     assert_eq!(migrated[0].mime().type_(), mime::IMAGE);
 }
@@ -143,7 +143,7 @@ async fn migrate_v1_to_v3_writes_manifest_snapshot_and_log() {
     assert_eq!(std::fs::metadata(dir.join("history.log")).unwrap().len(), 0);
 
     let mut driver = FileSystemDriver::new(dir).await.unwrap();
-    let migrated = driver.load().await.unwrap();
+    let migrated = driver.load(usize::MAX).await.unwrap();
     assert_eq!(migrated.len(), 2);
     assert!(migrated.iter().any(|c| c.as_utf8_string() == "v1-a"));
     assert!(migrated.iter().any(|c| c.as_utf8_string() == "v1-b"));
@@ -175,7 +175,7 @@ async fn migrate_v1_to_v3_preserves_image_digest_reference() {
     assert!(image_path.exists());
 
     let mut driver = FileSystemDriver::new(dir).await.unwrap();
-    let migrated = driver.load().await.unwrap();
+    let migrated = driver.load(usize::MAX).await.unwrap();
     assert_eq!(migrated.len(), 1);
     assert_eq!(migrated[0].mime().type_(), mime::IMAGE);
 }
