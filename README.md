@@ -17,54 +17,37 @@
     <a href="https://github.com/xrelkd/clipcat/blob/main/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/xrelkd/clipcat"></a>
 </p>
 
-**[Installation](#installation) | [Quick Start](#quick-start) | [Usage](#usage) | [Command Line Interface](#command-line-interface) | [Integration](#integration) | [Contributing](#contributing)**
+**[Features](#features) | [Quick Start](#quick-start) | [Installation](#installation) | [Advanced Highlights](#advanced-highlights) | [Usage](#usage) | [Configuration](#configuration) | [Contributing](#contributing)**
 
 <details>
 <summary>Table of contents</summary>
 
+- [Screenshots and Demonstration](#screenshots-and-demonstration)
 - [Features](#features)
-- [Installation](#installation)
 - [Quick Start](#quick-start)
-- [Architecture](#architecture)
-- [Usage](#usage)
+- [Installation](#installation)
+- [Advanced Highlights](#advanced-highlights)
 - [GUI (clipcat-gui)](#gui-clipcat-gui)
+- [Usage](#usage)
+- [Integration](#integration)
 - [Command Line Interface](#command-line-interface)
 - [Configuration](#configuration)
-- [Integration](#integration)
-- [Programs in this Repository](#programs-in-this-repository)
+- [Architecture](#architecture)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
 - [License](#license)
 
 </details>
 
-## Features
-
-- [x] Copy/Paste plaintext
-- [x] Copy/Paste images
-- [x] Persistent clipboard contents
-- [x] Support for snippets
-- [x] Support for `X11`
-- [x] Support for `Wayland`
-- [x] Support for `gRPC`
-  - [x] gRPC over `HTTP`
-  - [x] gRPC over `Unix domain socket`
-- [x] Support for `D-Bus`
-- [x] Provide GUI Client
-- [ ] Support for `macOS` (not supported since `0.31.0`; Linux is the supported platform)
-
-> **macOS status:** Starting from `0.31.0`, macOS is no longer supported. Clipcat is developed and tested on Linux.
-> Existing macOS-related code may remain temporarily, but macOS is not a CI or release gate.
-
 ## Screenshots and Demonstration
 
-- Use [clipcat-gui manager](clipcat-gui) to select clip
+- Use [clipcat-gui manager](#gui-clipcat-gui) to select a clip
 
-  ![screenshot clipat_gui](docs/_static/screenshot-clipcat-gui.png)
+  ![Screenshot of clipcat-gui manager window](docs/_static/screenshot-clipcat-gui.png)
 
-- Use [clipcat-gui tray](clipcat-gui) to select clip
+- Use [clipcat-gui tray](#gui-clipcat-gui) to select a clip
 
-  ![screenshot clipat_gui-tray](docs/_static/screenshot-clipcat-gui-tray.png)
+  ![Screenshot of clipcat-gui tray menu](docs/_static/screenshot-clipcat-gui-tray.png)
 
 - Demonstration with [Rofi](https://github.com/davatorium/rofi)
 
@@ -82,13 +65,17 @@
 
   ![screenshot finder skim](docs/_static/screenshot-finder-skim.png)
 
-## Installation
+## Features
 
-`Clipcat` can be installed using various package managers on Linux.
+- [x] Clipboard history for plaintext and images, with persistent storage
+- [x] Multi-client workflow: `clipcatd` daemon with `clipcatctl` (CLI), `clipcat-menu` (launcher/finder), and `clipcat-gui` (Linux tray + manager)
+- [x] Linux clipboard support for X11 and Wayland selections
+- [x] gRPC API over HTTP and Unix domain socket, plus D-Bus integration
+- [x] Snippets, filtering, and configurable capture-time plaintext transforms
+- [ ] Support for `macOS` (not supported since `0.31.0`; Linux is the supported platform)
 
-Pre-built binaries can also be downloaded from the [GitHub releases page](https://github.com/xrelkd/clipcat/releases).
-
-Detailed instructions for installing `Clipcat` can be found [here](docs/INSTALL.md).
+> **macOS status:** Starting from `0.31.0`, macOS is no longer supported. Clipcat is developed and tested on Linux.
+> Existing macOS-related code may remain temporarily, but macOS is not a CI or release gate.
 
 ## Quick Start
 
@@ -103,6 +90,7 @@ If you installed Clipcat from a package or release (which includes `clipcatd` an
    ```
 
 2. `clipcat-gui` starts in tray mode. By default, it auto-starts a local `clipcatd` when the daemon is not reachable (`daemon.autostart = "if_needed"`).
+
 3. Click the tray icon, or open the manager window directly:
 
    ```bash
@@ -133,94 +121,61 @@ If you already use `clipcat-menu` with rofi/dmenu keybindings, your setup keeps 
 
 Next: see [Usage](#usage) for the detailed CLI workflow, [Command Line Interface](#command-line-interface) for commands, and [Configuration](#configuration) for advanced settings.
 
-## Architecture
+## Installation
 
-Clipcat uses a Client-Server architecture. There are two role types in this architecture: `Server` and `Client`.
+`Clipcat` can be installed using various package managers on Linux.
 
-### Clipcat Server
+Pre-built binaries can also be downloaded from the [GitHub releases page](https://github.com/xrelkd/clipcat/releases).
 
-The `clipcat` daemon runs as a background process and performs the following tasks:
+Detailed instructions for installing `Clipcat` can be found [here](docs/INSTALL.md).
 
-- Watches for changes to the clipboard.
-- Caches clipboard content.
-- Inserts content into the clipboard.
-- Acts as a gRPC server, waiting for remote procedure calls from clients.
+## Advanced Highlights
 
-Currently, `clipcat` supports the following [windowing systems](https://en.wikipedia.org/wiki/Windowing_system):
+These features are useful once you are up and running. Each item includes the related configuration key.
 
-- `X11`, the following `crate` is leveraged:
-  - [x11rb](https://github.com/psychon/x11rb)
-- `Wayland`, the following `crate` is leveraged:
-  - [wl-clipboard-rs](https://github.com/YaLTeR/wl-clipboard-rs)
+- **Sensitive content filtering**: Use this when copying passwords or secrets from password managers and you do not want them stored in history. Clipcat checks clipboard MIME metadata before storing a clip and skips matches. Configure it with `[watcher].sensitive_mime_types` (default includes `x-kde-passwordManagerHint`).
 
-> [!NOTE]
-> Wayland support depends on the compositor's clipboard/data-control protocol support.
-> On GNOME Wayland, you may need the X11 backend workaround; see [GNOME Wayland notes](docs/GNOME_WAYLAND.md).
+- **Capture filters**: Use this to reduce noise from oversized or unwanted clipboard content. Clipcat can ignore text by length/regex and ignore images by size or disable image capture entirely. Configure it with `[watcher].denied_text_regex_patterns`, `filter_text_min_length`, `filter_text_max_length`, `capture_image`, and `filter_image_max_size`.
 
-### Clipcat Client
+- **Incremental selection deduplication**: Use this when drag-selecting text generates many intermediate clipboard updates. Within a time window, Clipcat collapses grow/shrink plaintext updates into the current entry instead of creating many history items. Configure it with `primary_threshold_ms` and optional `max_incremental_change_chars`.
 
-A `clipcat` client sends requests to the server for the following operations:
+- **Selection synchronization rules**: Use this when you want clipboard/primary/secondary selections to stay in sync with custom directions. Clipcat applies per-source sync targets after capture. Configure it with `[selection_sync].clipboard/primary/secondary` (this takes precedence over `synchronize_selection_with_clipboard`).
 
-- `List`: list the cached clips from server.
-- `Insert`: replace the current content of `clipboard` with a clip.
-- `Remove`: remove the cached clips from server.
+- **Preserve clipboard on source exit**: Use this on X11 when copied content disappears after the source application closes. Clipcat can restore the last captured clipboard content when the selection becomes unavailable. Enable it with `[watcher].preserve_last_content_on_unavailable = true`.
 
-### Understanding X11/Wayland Clipboard Selections
+- **Capture-time plaintext transforms**: Use this to normalize copied text before it enters history (for example trimming spaces or removing URL tracking parameters). Clipcat applies configured plaintext transforms in order after sensitive checks and before content filters/deduplication. Configure it with `[[watcher.transforms]]` (`trim`, `normalize_line_endings`, `strip_url_tracking_params`, `replace_regex`).
 
-X11 and Wayland provide multiple clipboard-like selections, but platform support differs:
+- **Event-driven automation**: Use this when you want scripts to react to new clipboard entries. `clipcatctl tail -f` streams newly captured clips, and hooks can inspect/update clips with other `clipcatctl` commands. Run it as a long-lived user command/service (see the `tail -f` integration example in this README).
 
-| Selection   | Description                                                                    | How to Copy / Notes                                       |
-| ----------- | ------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| `Clipboard` | Standard clipboard (Ctrl+C / Ctrl+V)                                           | Copy with Ctrl+C                                          |
-| `Primary`   | Mouse selection - text highlighted with mouse (paste with middle mouse button) | Select text with mouse (common on X11; varies on Wayland) |
-| `Secondary` | Rarely used, historical X11 feature                                            | X11 only; unsupported on Wayland                          |
+- **Config inspection and validation**: Use this before starting or deploying `clipcatd` to catch config mistakes early. Clipcat can show the resolved/default/effective config and validate schema/unknown keys/regex/listener settings. Use `clipcatd config path|show|default|check|init` (and equivalent `config` commands for other clients).
 
-Clipcat can watch any combination of these selections using `enable_clipboard`, `enable_primary`, and `enable_secondary` in the `[watcher]` section of your configuration.
+## GUI (clipcat-gui)
 
-> [!Tip]
-> If you want to track only standard Ctrl+C copying, set `enable_primary = false` and disable selection sync (`synchronize_selection_with_clipboard = false`, or set `[selection_sync]` targets to empty lists).
+`clipcat-gui` is a Linux GUI client (tray + manager window). It is designed to work out of the box with a local `clipcatd`.
 
-### List of Implementations
+**What you can do with it:**
 
-| Program        | Role Type | Comment                                                                                        |
-| -------------- | --------- | ---------------------------------------------------------------------------------------------- |
-| `clipcatd`     | `Server`  | The `clipcat` server (daemon).                                                                 |
-| `clipcatctl`   | `Client`  | The `clipcat` client providing a command line interface.                                       |
-| `clipcat-menu` | `Client`  | The `clipcat` client that calls a built-in finder or an external finder for selecting clips.   |
-| `clipcat-gui`  | `Client`  | The `clipcat` GUI client (Linux-only), providing a system tray and a clipboard manager window. |
+- Launch from desktop app launcher (installed `.desktop` entry) or run `clipcat-gui`.
+- Auto-start local `clipcatd` when needed (`daemon.autostart = "if_needed"` by default).
+- Use the **tray menu** to quickly promote recent clips.
+- Use the **manager window** to search/filter/sort clips, preview text/images, promote, delete, save as file, edit text clips, make clips into managed snippets, and combine selected text clips.
+- View **Status/About** pages (daemon version, watcher state, endpoint, config path).
+- Customize behavior via `clipcat-gui config ...` (save dialog backends, fonts, preview length, tray menu length, endpoint/autostart, logging).
+
+```bash
+clipcat-gui                      # tray mode (default)
+clipcat-gui tray --autostart-daemon if-needed
+clipcat-gui manager              # open manager window
+clipcat-gui manager --page status
+clipcat-gui config check
+```
+
+For full GUI usage, keyboard shortcuts, and configuration reference, see [docs/GUI.md](docs/GUI.md).
 
 ## Usage
 
-0. (Optional) Configure `clipcat`.
-
-`clipcatd`, `clipcatctl`, `clipcat-menu`, and `clipcat-gui` can run without configuration files using built-in defaults. Create a config file only when you want to pin or customize settings.
-
-> [!IMPORTANT]
-> Each program has its own separate configuration file.
-> Do not use a `clipcatctl`/`clipcat-menu` config for `clipcatd` (or vice versa).
-
-```bash
-# Show the resolved config path
-clipcatd config path
-
-# Show the current effective configuration
-clipcatd config show
-
-# Print the raw configuration file
-clipcatd config cat
-
-# Show the built-in default template
-clipcatd config default
-
-# Write the default config file (does not overwrite unless --force)
-clipcatd config init
-clipcatctl config init
-clipcat-menu config init
-clipcat-gui config init
-```
-
 > [!NOTE]
-> `config init` is explicit. Clipcat does not auto-create config files on startup, which avoids failures in packaging/non-writable environments (e.g. Nix builds).
+> Configuration is optional. Clipcat works with built-in defaults. To inspect or customize settings, see [Configuration](#configuration).
 
 1. Start `clipcatd` for watching clipboard events.
 
@@ -284,28 +239,164 @@ clipcat-gui manager --page status
 > `--autostart-daemon <MODE>` controls whether `clipcat-gui tray` starts `clipcatd` automatically when the configured gRPC endpoint is unreachable.
 > Supported values: `if-needed` (auto-start when needed) and `never` (do not auto-start). The default is `if-needed`.
 
-## GUI (clipcat-gui)
+## Integration
 
-`clipcat-gui` is a Linux GUI client (tray + manager window). It is designed to work out of the box with a local `clipcatd`.
+<details>
+    <summary>Integrating with <a href="https://www.zsh.org/" target="_blank">Zsh</a></summary>
 
-**What you can do with it:**
+For `zsh` users, it is useful to integrate `clipcat` with `zsh`.
 
-- Launch from desktop app launcher (installed `.desktop` entry) or run `clipcat-gui`.
-- Auto-start local `clipcatd` when needed (`daemon.autostart = "if_needed"` by default).
-- Use the **tray menu** to quickly promote recent clips.
-- Use the **manager window** to search/filter/sort clips, preview text/images, promote, delete, save as file, edit text clips, make clips into managed snippets, and combine selected text clips.
-- View **Status/About** pages (daemon version, watcher state, endpoint, config path).
-- Customize behavior via `clipcat-gui config ...` (save dialog backends, fonts, preview length, tray menu length, endpoint/autostart, logging).
+Add the following commands to your `zsh` configuration file (`~/.zshrc`):
 
 ```bash
-clipcat-gui                      # tray mode (default)
-clipcat-gui tray --autostart-daemon if-needed
-clipcat-gui manager              # open manager window
-clipcat-gui manager --page status
-clipcat-gui config check
+if type clipcat-menu >/dev/null 2>&1; then
+    alias clipedit=' clipcat-menu --finder=builtin edit'
+    alias clipdel=' clipcat-menu --finder=builtin remove'
+
+    bindkey -s '^\' "^Q clipcat-menu --finder=builtin insert ^J"
+    bindkey -s '^]' "^Q clipcat-menu --finder=builtin remove ^J"
+fi
 ```
 
-For full GUI usage, keyboard shortcuts, and configuration reference, see [docs/GUI.md](docs/GUI.md).
+</details>
+
+<details>
+    <summary>Integrating with <a href="https://hypr.land/" target="_blank">Hyprland</a></summary>
+
+For `Hyprland` (Lua config, 0.57+) users, add the following keybindings to your `~/.config/hypr/hyprland.lua`:
+
+```lua
+local mainMod = "SUPER"
+
+hl.bind(mainMod .. " + O", hl.dsp.exec_cmd("clipcat-gui manager"))
+hl.bind(mainMod .. " + P", hl.dsp.exec_cmd("clipcat-menu insert"))
+hl.bind(mainMod .. " + I", hl.dsp.exec_cmd("clipcat-menu remove"))
+```
+
+See the [Hyprland official documentation (Binds)](https://wiki.hypr.land/configuring/core/binds/) for more details.
+
+> [!Note]
+> `clipcat-gui manager` opens the clipboard manager window. You can use `rofi`, `dmenu` or `fuzzel` as the finder for `clipcat-menu`.
+
+</details>
+
+<details>
+    <summary>Integrating with <a href="https://i3wm.org/" target="_blank">i3 Window Manager</a></summary>
+
+For `i3` window manager users, add the following options to your `i3` configuration file (`$XDG_CONFIG_HOME/i3/config`):
+
+```text
+exec_always --no-startup-id clipcatd
+
+set $clipboard-manager clipcat-gui manager
+set $launcher-clipboard-insert  clipcat-menu insert
+set $launcher-clipboard-remove  clipcat-menu remove
+
+bindsym $mod+o exec $clipboard-manager
+bindsym $mod+p exec $launcher-clipboard-insert
+bindsym $mod+i exec $launcher-clipboard-remove
+```
+
+See the [i3 User's Guide (Keybindings)](https://i3wm.org/docs/userguide.html#keybindings) for more details.
+
+> [!Note] You can use `rofi`, `dmenu` or `fuzzel` as the default finder.
+
+</details>
+
+<details>
+    <summary>Integrating with <a href="http://leftwm.org/" target="_blank">LeftWM</a></summary>
+
+For `LeftWM` users, add the following keybindings to your `LeftWM` configuration file (`$XDG_CONFIG_HOME/leftwm/config.ron`):
+
+```ron
+(
+    /* other configurations */
+    keybind: [
+        (command: Execute, value: "clipcat-gui manager", modifier: ["modkey"], key: "o"),
+        (command: Execute, value: "clipcat-menu insert",  modifier: ["modkey"], key: "p"),
+        (command: Execute, value: "clipcat-menu remove",  modifier: ["modkey"], key: "i"),
+        /* other configurations */
+    ],
+    /* other configurations */
+)
+```
+
+See the [LeftWM Wiki (Config)](https://github.com/leftwm/leftwm/wiki/Config) for more details.
+
+> [!Note] You can use `rofi`, `dmenu` or `fuzzel` as the default finder.
+
+Add the following commands to your `$XDG_CONFIG_HOME/leftwm/themes/current/up`:
+
+```bash
+# other configurations
+
+# Start clipcatd
+clipcatd
+
+# other configurations
+```
+
+Add the following commands to your `$XDG_CONFIG_HOME/leftwm/themes/current/down`:
+
+```bash
+# other configurations
+
+# Terminate clipcatd
+pkill clipcatd
+
+# other configurations
+```
+
+</details>
+
+<details>
+    <summary>Reacting to new clips with <code>clipcatctl tail</code></summary>
+
+`clipcatctl tail -f` streams each new clip's id and preview as it is
+added, in the same format as `clipcatctl list`. This lets you write
+small shell hooks that mutate clips out-of-band.
+
+Run **one** hook script for every transform you want, even unrelated
+ones. Independent `tail -f` listeners each see the other listeners'
+outputs as new events, so two separate hooks can cascade-trigger each
+other indefinitely. A single script applies all transforms in one pass
+and records the result in a shared state file:
+
+```bash
+#!/usr/bin/env bash
+# `-n 0` → react only to clips added after the hook starts.
+SEEN=~/.cache/clipcat-hooks/produced-ids
+mkdir -p "$(dirname "$SEEN")" && touch "$SEEN"
+
+clipcatctl tail -f -n 0 | while IFS= read -r line; do
+    id=${line%%:*}
+    grep -qxF "$id" "$SEEN" && continue
+    raw=$(clipcatctl get "$id") || continue
+
+    # Apply your transforms here (compose as many as you need).
+    out=${raw#"${raw%%[![:space:]]*}"} # trim leading whitespace
+    out=${out%"${out##*[![:space:]]}"} # trim trailing whitespace
+    # out="[$(date -I)] $out"          # uncomment to date-stamp
+
+    [ "$raw" = "$out" ] && continue
+    new_id=$(clipcatctl update "$id" "$out") || continue
+    printf '%s\n' "$new_id" >>"$SEEN"
+
+    # Cap the state file so it does not grow without bound.
+    if [ "$(wc -l <"$SEEN")" -gt 1024 ]; then
+        tail -n 512 "$SEEN" >"$SEEN.tmp" && mv "$SEEN.tmp" "$SEEN"
+    fi
+done
+```
+
+`clipcatctl update` prints the new clip's id, which the hook records in
+`$SEEN` so it's skipped when `tail -f` re-emits it. `clipcatctl tail -f`
+also reconnects automatically on `clipcatd` restarts and resumes
+streaming new clips, so the script can run as a long-lived service.
+
+</details>
+
+For running `clipcatd` as a long-running user service (systemd), see [Deployment](docs/DEPLOYMENT.md).
 
 ## Command Line Interface
 
@@ -647,6 +738,26 @@ sensitive_mime_types = ["x-kde-passwordManagerHint"]
 # The regular expression engine is powered by https://github.com/rust-lang/regex.
 denied_text_regex_patterns = []
 
+# Optional capture-time text transforms (plaintext only), applied in order.
+# These run after sensitive MIME checks and before deny/size filters and deduplication.
+# Default: [] (disabled)
+# Supported types: "trim", "normalize_line_endings", "strip_url_tracking_params", "replace_regex"
+# [[watcher.transforms]]
+# type = "trim"
+#
+# [[watcher.transforms]]
+# type = "normalize_line_endings"
+#
+# [[watcher.transforms]]
+# type = "strip_url_tracking_params"
+# # Optional; default removes common tracking params such as utm_*, fbclid, gclid, ...
+# denylist = ["utm_*", "fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "igshid"]
+#
+# [[watcher.transforms]]
+# type = "replace_regex"
+# pattern = "(?i)example"
+# replacement = "redacted"
+
 # Ignore text clips with a length less than or equal to `filter_text_min_length`, in characters (Unicode scalar value), not bytes.
 filter_text_min_length = 1
 
@@ -937,174 +1048,64 @@ level = "INFO"
 
 </details>
 
-## Integration
+## Architecture
 
-<details>
-    <summary>Integrating with <a href="https://www.zsh.org/" target="_blank">Zsh</a></summary>
+Clipcat uses a Client-Server architecture. There are two role types in this architecture: `Server` and `Client`.
 
-For `zsh` users, it is useful to integrate `clipcat` with `zsh`.
+### Clipcat Server
 
-Add the following commands to your `zsh` configuration file (`~/.zshrc`):
+The `clipcat` daemon runs as a background process and performs the following tasks:
 
-```bash
-if type clipcat-menu >/dev/null 2>&1; then
-    alias clipedit=' clipcat-menu --finder=builtin edit'
-    alias clipdel=' clipcat-menu --finder=builtin remove'
+- Watches for changes to the clipboard.
+- Caches clipboard content.
+- Inserts content into the clipboard.
+- Acts as a gRPC server, waiting for remote procedure calls from clients.
 
-    bindkey -s '^\' "^Q clipcat-menu --finder=builtin insert ^J"
-    bindkey -s '^]' "^Q clipcat-menu --finder=builtin remove ^J"
-fi
-```
+Currently, `clipcat` supports the following [windowing systems](https://en.wikipedia.org/wiki/Windowing_system):
 
-</details>
+- `X11`, the following `crate` is leveraged:
+  - [x11rb](https://github.com/psychon/x11rb)
+- `Wayland`, the following `crate` is leveraged:
+  - [wl-clipboard-rs](https://github.com/YaLTeR/wl-clipboard-rs)
 
-<details>
-    <summary>Integrating with <a href="https://hypr.land/" target="_blank">Hyprland</a></summary>
+> [!NOTE]
+> Wayland support depends on the compositor's clipboard/data-control protocol support.
+> On GNOME Wayland, you may need the X11 backend workaround; see [GNOME Wayland notes](docs/GNOME_WAYLAND.md).
 
-For `Hyprland` (Lua config, 0.57+) users, add the following keybindings to your `~/.config/hypr/hyprland.lua`:
+### Clipcat Client
 
-```lua
-local mainMod = "SUPER"
+A `clipcat` client sends requests to the server for the following operations:
 
-hl.bind(mainMod .. " + O", hl.dsp.exec_cmd("clipcat-gui manager"))
-hl.bind(mainMod .. " + P", hl.dsp.exec_cmd("clipcat-menu insert"))
-hl.bind(mainMod .. " + I", hl.dsp.exec_cmd("clipcat-menu remove"))
-```
+- `List`: list the cached clips from server.
+- `Insert`: replace the current content of `clipboard` with a clip.
+- `Remove`: remove the cached clips from server.
 
-See the [Hyprland official documentation (Binds)](https://wiki.hypr.land/configuring/core/binds/) for more details.
+### Understanding X11/Wayland Clipboard Selections
 
-> [!Note]
-> `clipcat-gui manager` opens the clipboard manager window. You can use `rofi`, `dmenu` or `fuzzel` as the finder for `clipcat-menu`.
+X11 and Wayland provide multiple clipboard-like selections, but platform support differs:
 
-</details>
+| Selection   | Description                                                                    | How to Copy / Notes                                       |
+| ----------- | ------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `Clipboard` | Standard clipboard (Ctrl+C / Ctrl+V)                                           | Copy with Ctrl+C                                          |
+| `Primary`   | Mouse selection - text highlighted with mouse (paste with middle mouse button) | Select text with mouse (common on X11; varies on Wayland) |
+| `Secondary` | Rarely used, historical X11 feature                                            | X11 only; unsupported on Wayland                          |
 
-<details>
-    <summary>Integrating with <a href="https://i3wm.org/" target="_blank">i3 Window Manager</a></summary>
+Clipcat can watch any combination of these selections using `enable_clipboard`, `enable_primary`, and `enable_secondary` in the `[watcher]` section of your configuration.
 
-For `i3` window manager users, add the following options to your `i3` configuration file (`$XDG_CONFIG_HOME/i3/config`):
+> [!Tip]
+> If you want to track only standard Ctrl+C copying, set `enable_primary = false` and disable selection sync (`synchronize_selection_with_clipboard = false`, or set `[selection_sync]` targets to empty lists).
 
-```text
-exec_always --no-startup-id clipcatd
+### Programs in This Repository
 
-set $clipboard-manager clipcat-gui manager
-set $launcher-clipboard-insert  clipcat-menu insert
-set $launcher-clipboard-remove  clipcat-menu remove
+| Program          | Role Type | Comment                                                                                                 |
+| ---------------- | --------- | ------------------------------------------------------------------------------------------------------- |
+| `clipcatd`       | `Server`  | The `clipcat` server (daemon).                                                                          |
+| `clipcatctl`     | `Client`  | The `clipcat` client providing a command line interface.                                                |
+| `clipcat-menu`   | `Client`  | The `clipcat` client that calls a built-in finder or an external finder for selecting clips.            |
+| `clipcat-gui`    | `Client`  | The `clipcat` GUI client (Linux-only), providing a system tray and a clipboard manager window.          |
+| `clipcat-notify` | Utility   | Monitors clipboard events and exits when a change is detected (exit code `0` on success, `1` on error). |
 
-bindsym $mod+o exec $clipboard-manager
-bindsym $mod+p exec $launcher-clipboard-insert
-bindsym $mod+i exec $launcher-clipboard-remove
-```
-
-See the [i3 User's Guide (Keybindings)](https://i3wm.org/docs/userguide.html#keybindings) for more details.
-
-> [!Note] You can use `rofi`, `dmenu` or `fuzzel` as the default finder.
-
-</details>
-
-<details>
-    <summary>Integrating with <a href="http://leftwm.org/" target="_blank">LeftWM</a></summary>
-
-For `LeftWM` users, add the following keybindings to your `LeftWM` configuration file (`$XDG_CONFIG_HOME/leftwm/config.ron`):
-
-```ron
-(
-    /* other configurations */
-    keybind: [
-        (command: Execute, value: "clipcat-gui manager", modifier: ["modkey"], key: "o"),
-        (command: Execute, value: "clipcat-menu insert",  modifier: ["modkey"], key: "p"),
-        (command: Execute, value: "clipcat-menu remove",  modifier: ["modkey"], key: "i"),
-        /* other configurations */
-    ],
-    /* other configurations */
-)
-```
-
-See the [LeftWM Wiki (Config)](https://github.com/leftwm/leftwm/wiki/Config) for more details.
-
-> [!Note] You can use `rofi`, `dmenu` or `fuzzel` as the default finder.
-
-Add the following commands to your `$XDG_CONFIG_HOME/leftwm/themes/current/up`:
-
-```bash
-# other configurations
-
-# Start clipcatd
-clipcatd
-
-# other configurations
-```
-
-Add the following commands to your `$XDG_CONFIG_HOME/leftwm/themes/current/down`:
-
-```bash
-# other configurations
-
-# Terminate clipcatd
-pkill clipcatd
-
-# other configurations
-```
-
-</details>
-
-<details>
-    <summary>Reacting to new clips with <code>clipcatctl tail</code></summary>
-
-`clipcatctl tail -f` streams each new clip's id and preview as it is
-added, in the same format as `clipcatctl list`. This lets you write
-small shell hooks that mutate clips out-of-band.
-
-Run **one** hook script for every transform you want, even unrelated
-ones. Independent `tail -f` listeners each see the other listeners'
-outputs as new events, so two separate hooks can cascade-trigger each
-other indefinitely. A single script applies all transforms in one pass
-and records the result in a shared state file:
-
-```bash
-#!/usr/bin/env bash
-# `-n 0` → react only to clips added after the hook starts.
-SEEN=~/.cache/clipcat-hooks/produced-ids
-mkdir -p "$(dirname "$SEEN")" && touch "$SEEN"
-
-clipcatctl tail -f -n 0 | while IFS= read -r line; do
-    id=${line%%:*}
-    grep -qxF "$id" "$SEEN" && continue
-    raw=$(clipcatctl get "$id") || continue
-
-    # Apply your transforms here (compose as many as you need).
-    out=${raw#"${raw%%[![:space:]]*}"} # trim leading whitespace
-    out=${out%"${out##*[![:space:]]}"} # trim trailing whitespace
-    # out="[$(date -I)] $out"          # uncomment to date-stamp
-
-    [ "$raw" = "$out" ] && continue
-    new_id=$(clipcatctl update "$id" "$out") || continue
-    printf '%s\n' "$new_id" >>"$SEEN"
-
-    # Cap the state file so it does not grow without bound.
-    if [ "$(wc -l <"$SEEN")" -gt 1024 ]; then
-        tail -n 512 "$SEEN" >"$SEEN.tmp" && mv "$SEEN.tmp" "$SEEN"
-    fi
-done
-```
-
-`clipcatctl update` prints the new clip's id, which the hook records in
-`$SEEN` so it's skipped when `tail -f` re-emits it. `clipcatctl tail -f`
-also reconnects automatically on `clipcatd` restarts and resumes
-streaming new clips, so the script can run as a long-lived service.
-
-</details>
-
-For running `clipcatd` as a long-running user service (systemd), see [Deployment](docs/DEPLOYMENT.md).
-
-## Programs in this Repository
-
-- `clipcatd`: The `clipcat` server (daemon).
-- `clipcatctl`: The `clipcat` client that provides a command line interface.
-- `clipcat-menu`: The `clipcat` client that utilizes a built-in or external finder to select clips.
-- `clipcat-gui`: The `clipcat` GUI client (Linux-only). It provides a system tray and a clipboard manager window.
-- `clipcat-notify`: A tool for monitoring clipboard events. It watches the clipboard and exits when a change is detected, returning an exit code of 0 for success and 1 for errors.
-
-> [!Note]
+> [!NOTE]
 > `clipcat-notify` is a standalone tool that does NOT read the `clipcatd.toml` configuration file. By default, it monitors all clipboard selections (clipboard, primary, and secondary). Use command-line flags to filter which selections to watch:
 >
 > - `--no-clipboard`: Don't watch the clipboard selection
