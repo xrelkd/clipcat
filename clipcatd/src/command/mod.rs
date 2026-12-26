@@ -20,6 +20,10 @@ use crate::{
     shadow,
 };
 
+const REPLACE_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const REPLACE_SIGTERM_TIMEOUT: Duration = Duration::from_secs(15);
+const REPLACE_SIGKILL_TIMEOUT: Duration = Duration::from_secs(3);
+
 #[derive(Parser)]
 #[command(
     name = clipcat_base::DAEMON_PROGRAM_NAME,
@@ -292,20 +296,45 @@ fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
     Ok(())
 }
 
-const REPLACE_POLL_INTERVAL: Duration = Duration::from_millis(200);
-const REPLACE_SIGTERM_TIMEOUT: Duration = Duration::from_secs(15);
-const REPLACE_SIGKILL_TIMEOUT: Duration = Duration::from_secs(3);
+fn pid_file_candidates_for(
+    configured: &std::path::Path,
+    new_default: &std::path::Path,
+    legacy_default: &std::path::Path,
+) -> Vec<PidFile> {
+    let mut candidates = vec![PidFile::from(configured.to_path_buf())];
+    if configured == new_default && legacy_default != configured {
+        candidates.push(PidFile::from(legacy_default.to_path_buf()));
+    }
+    candidates
+}
+
+fn pid_file_candidates(configured: &PidFile) -> Vec<PidFile> {
+    pid_file_candidates_for(
+        configured.path(),
+        &clipcat_base::paths::daemon_pid_file_path(),
+        &clipcat_base::paths::legacy_daemon_pid_file_path(),
+    )
+}
+
+fn find_existing_clipcatd_pid(configured: &PidFile) -> Result<Option<(i32, PidFile)>, Error> {
+    for pid_file in pid_file_candidates(configured) {
+        if let Some(pid) = existing_clipcatd_pid(&pid_file)? {
+            return Ok(Some((pid, pid_file)));
+        }
+    }
+    Ok(None)
+}
 
 fn run_clipcatd(config: Config, replace: bool) -> Result<(), Error> {
     let pid_file = PidFile::from(config.pid_file.clone());
-    if let Some(pid) = existing_clipcatd_pid(&pid_file)? {
+    if let Some((pid, stale_pid_file)) = find_existing_clipcatd_pid(&pid_file)? {
         if !replace {
             tracing::warn!(
                 "Another instance (PID: {pid}) is running, please terminate `{pid}` first"
             );
             return Ok(());
         }
-        terminate_instance(pid, &pid_file)?;
+        terminate_instance(pid, &stale_pid_file)?;
     }
 
     if config.daemonize {
