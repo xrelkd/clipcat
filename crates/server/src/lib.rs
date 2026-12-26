@@ -426,6 +426,28 @@ async fn bind_unix_listener(path: &Path) -> Result<UnixListener> {
     }
 }
 
+async fn cleanup_stale_legacy_grpc_socket(configured: &Path) {
+    let new_default = clipcat_base::paths::daemon_grpc_socket_path();
+    if configured != new_default {
+        return;
+    }
+    let legacy = clipcat_base::paths::legacy_daemon_grpc_socket_path();
+    if legacy == new_default {
+        return;
+    }
+    match tokio::net::UnixStream::connect(&legacy).await {
+        Ok(_stream) => {
+            tracing::warn!(
+                "Legacy gRPC socket `{}` is still accepting connections; leaving it in place",
+                legacy.display()
+            );
+        }
+        Err(_err) => {
+            drop(tokio::fs::remove_file(&legacy).await);
+        }
+    }
+}
+
 fn create_grpc_local_socket_server_future(
     local_socket: PathBuf,
     grpc_access_token: Option<String>,
@@ -435,6 +457,7 @@ fn create_grpc_local_socket_server_future(
 ) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     async move {
         tracing::info!("Listen Clipcat gRPC endpoint on {}", local_socket.display());
+        cleanup_stale_legacy_grpc_socket(&local_socket).await;
         if let Some(local_socket_parent) = local_socket.parent()
             && let Err(err) = tokio::fs::create_dir_all(&local_socket_parent)
                 .await
