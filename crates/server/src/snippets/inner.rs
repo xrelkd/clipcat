@@ -287,7 +287,7 @@ impl SnippetManagerInner {
         }
 
         if mime.type_() == mime::IMAGE {
-            let normalized = Self::supported_image_mime(mime)
+            let normalized = clipcat_base::utils::mime::supported_image_mime(mime)
                 .ok_or_else(|| Error::UnsupportedSnippetMime { mime: mime.to_string() })?;
             // Validate image payload by constructing an entry.
             drop(
@@ -303,29 +303,6 @@ impl SnippetManagerInner {
         }
 
         Err(Error::UnsupportedSnippetMime { mime: mime.to_string() })
-    }
-
-    fn supported_image_mime(mime: &mime::Mime) -> Option<mime::Mime> {
-        match mime.subtype() {
-            mime::PNG => Some(mime::IMAGE_PNG),
-            mime::JPEG => Some(mime::IMAGE_JPEG),
-            mime::GIF => Some(mime::IMAGE_GIF),
-            mime::BMP => Some(mime::IMAGE_BMP),
-            _ => None,
-        }
-    }
-
-    fn extension_for_mime(mime: &mime::Mime) -> &'static str {
-        if mime.type_() == mime::TEXT {
-            return "txt";
-        }
-        match mime.subtype() {
-            mime::PNG => "png",
-            mime::JPEG => "jpg",
-            mime::GIF => "gif",
-            mime::BMP => "bmp",
-            _ => "bin",
-        }
     }
 
     fn sanitize_snippet_filename(name: Option<&str>, content: &[u8], mime: &mime::Mime) -> String {
@@ -345,7 +322,7 @@ impl SnippetManagerInner {
             })
             .filter(|s| !s.is_empty() && s != "." && s != "..");
 
-        let ext = Self::extension_for_mime(mime);
+        let ext = clipcat_base::utils::mime::extension_for_mime(mime);
         base.map_or_else(
             || {
                 let ts = OffsetDateTime::now_utc().unix_timestamp();
@@ -380,7 +357,16 @@ impl SnippetManagerInner {
     }
 
     fn image_cache_path(managed_dir: &Path) -> PathBuf {
-        managed_dir.join(".snippet-image-cache.json")
+        // FNV-1a 64-bit: deterministic across process restarts and toolchain
+        // versions.
+        const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+        const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+        let mut key = FNV_OFFSET_BASIS;
+        for byte in managed_dir.as_os_str().as_encoded_bytes() {
+            key ^= u64::from(*byte);
+            key = key.wrapping_mul(FNV_PRIME);
+        }
+        clipcat_base::PROJECT_CACHE_DIR.join(format!("snippet-image-cache-{key:016x}.json"))
     }
 
     async fn load_image_cache(managed_dir: &Path) -> HashMap<String, CachedImageMeta> {
@@ -397,6 +383,9 @@ impl SnippetManagerInner {
         let payload =
             ImageMetaCacheFile { version: IMAGE_META_CACHE_VERSION, entries: cache.clone() };
         if let Ok(data) = serde_json::to_vec(&payload) {
+            if let Some(parent) = path.parent() {
+                drop(tokio::fs::create_dir_all(parent).await);
+            }
             drop(tokio::fs::write(path, data).await);
         }
     }
