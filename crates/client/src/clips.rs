@@ -258,7 +258,8 @@ impl Clips for Client {
     }
 
     async fn list(&self, preview_length: usize) -> Result<Vec<ClipEntryMetadata>, ListClipError> {
-        let mut list: Vec<_> =
+        // The server returns clips in copy/use order (newest first).
+        let list =
             proto::ClipsClient::with_interceptor(self.channel.clone(), self.interceptor.clone())
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .list(Request::new(proto::ListRequest {
@@ -271,7 +272,6 @@ impl Clips for Client {
                 .into_iter()
                 .map(ClipEntryMetadata::from)
                 .collect();
-        list.sort_unstable();
         Ok(list)
     }
 
