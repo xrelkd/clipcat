@@ -2,7 +2,7 @@ pub mod config;
 mod error;
 mod state;
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use snafu::ResultExt;
@@ -69,11 +69,25 @@ impl MemoryStore {
     }
 
     pub async fn get(&self, id: u64) -> Option<ClipEntry> {
-        self.state.lock().await.get(id).map(|clip| self.materialize(clip))
+        let (clip, snippet_path) = {
+            let state = self.state.lock().await;
+            let clip = state.get(id)?;
+            let snippet_path = state.snippet_path(id);
+            drop(state);
+            (clip, snippet_path)
+        };
+        Some(self.materialize(clip, snippet_path.as_deref()).await)
     }
 
     pub async fn get_current_clip(&self, kind: ClipboardKind) -> Option<ClipEntry> {
-        self.state.lock().await.get_current_clip(kind).map(|clip| self.materialize(clip))
+        let (clip, snippet_path) = {
+            let state = self.state.lock().await;
+            let clip = state.get_current_clip(kind)?;
+            let snippet_path = state.snippet_path(clip.id());
+            drop(state);
+            (clip, snippet_path)
+        };
+        Some(self.materialize(clip, snippet_path.as_deref()).await)
     }
 
     pub async fn insert(&self, data: ClipEntry) -> u64 { self.state.lock().await.insert(data) }
@@ -104,16 +118,17 @@ impl MemoryStore {
         id: u64,
         clipboard_kind: ClipboardKind,
     ) -> Result<Option<ClipEntry>, Error> {
-        let (platform_clipboard, clip) = {
+        let (platform_clipboard, clip, snippet_path) = {
             let mut state = self.state.lock().await;
             let clip = state.prepare_mark(id, clipboard_kind);
-            (state.platform_clipboard(), clip)
+            let snippet_path = state.snippet_path(id);
+            (state.platform_clipboard(), clip, snippet_path)
         };
 
         let Some(clip) = clip else {
             return Ok(None);
         };
-        let clip = self.materialize(clip);
+        let clip = self.materialize(clip, snippet_path.as_deref()).await;
 
         platform_clipboard
             .store(clipboard_kind, clip.as_ref().clone())
@@ -123,19 +138,37 @@ impl MemoryStore {
         Ok(Some(clip))
     }
 
-    fn materialize(&self, mut clip: ClipEntry) -> ClipEntry {
+    async fn materialize(&self, mut clip: ClipEntry, snippet_path: Option<&Path>) -> ClipEntry {
         if !clip.is_image_deferred() {
             return clip;
         }
-        let Some(store) = &self.image_store else {
-            tracing::warn!("Deferred image clip cannot be materialized: no image store configured");
-            return clip;
-        };
-        let Some(bytes) = store.load(clip.sha256_digest()) else {
-            tracing::warn!("Missing image payload for deferred clip (id: {id})", id = clip.id());
-            return clip;
-        };
-        clip.materialize_image(bytes);
+
+        if let Some(store) = &self.image_store {
+            let store = store.clone();
+            let digest = clip.sha256_digest().to_vec();
+            if let Some(bytes) = store.load(&digest).await {
+                clip.materialize_image(bytes);
+                return clip;
+            }
+        }
+
+        if let Some(path) = snippet_path {
+            match tokio::fs::read(path).await {
+                Ok(data) => {
+                    clip.materialize_image(data.into());
+                    return clip;
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "Failed to read deferred snippet image `{}` (id: {id}): {err}",
+                        path.display(),
+                        id = clip.id()
+                    );
+                }
+            }
+        }
+
+        tracing::warn!("Missing image payload for deferred clip (id: {id})", id = clip.id());
         clip
     }
 
@@ -773,6 +806,46 @@ mod tests {
         let store = MemoryStore::new(platform_clipboard, Config::default())
             .with_image_store(crate::persistence::ImageStore::new(dir.path()));
         let id = store.insert(full).await;
+
+        let got = store.get(id).await.unwrap();
+        assert!(!got.is_image_deferred());
+        assert_eq!(got.encoded().unwrap(), png);
+    }
+
+    #[tokio::test]
+    async fn test_get_materializes_deferred_snippet_image_from_source_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = clipcat_base::encode_raw_rgba_as_png(
+            2,
+            2,
+            &[1_u8, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255],
+        )
+        .unwrap();
+        let snippet_path = dir.path().join("snippet.png");
+        std::fs::write(&snippet_path, &png).unwrap();
+
+        let deferred = ClipEntry::new_deferred(
+            &png,
+            &mime::IMAGE_PNG,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:00:00 UTC)),
+        )
+        .unwrap();
+        assert!(deferred.is_image_deferred());
+
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard, Config::default());
+        let id = store
+            .insert_snippet(crate::snippets::LoadedSnippet {
+                entry: deferred,
+                meta: clipcat_base::ClipSnippetMeta {
+                    name: "snippet.png".to_owned(),
+                    path: Some(snippet_path),
+                    writable: false,
+                    source_kind: clipcat_base::SnippetSourceKind::File,
+                },
+            })
+            .await;
 
         let got = store.get(id).await.unwrap();
         assert!(!got.is_image_deferred());

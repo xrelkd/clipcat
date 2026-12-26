@@ -29,7 +29,8 @@ impl SnippetManager {
     }
 
     /// Loads clips from configured and managed snippet sources.
-    pub async fn initial_clips(&self) -> Vec<LoadedSnippet> { self.inner.initial_clips().await }
+    #[must_use]
+    pub fn initial_clips(&self) -> Vec<LoadedSnippet> { self.inner.initial_clips() }
 
     /// Adds a runtime snippet by writing it to the managed directory.
     ///

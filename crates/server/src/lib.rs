@@ -77,7 +77,7 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
 
     let snippet_manager =
         snippets::SnippetManager::start(&config.snippets, config.snippet_directory.clone()).await?;
-    let initial_clips = snippet_manager.initial_clips().await;
+    let initial_clips = snippet_manager.initial_clips();
 
     let snippet_count = initial_clips.len();
     if snippet_count > 0 {

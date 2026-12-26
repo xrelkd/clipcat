@@ -6,6 +6,7 @@ use std::{
 
 use clipcat_base::{ClipEntry, ClipSnippetMeta, SnippetSourceKind};
 use notify::{RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 use time::OffsetDateTime;
 use tokio::{
@@ -22,12 +23,14 @@ use crate::{
     },
 };
 
+const IMAGE_META_CACHE_VERSION: u32 = 2;
+
 pub(super) struct SnippetManagerInner {
-    configs: Vec<config::SnippetConfig>,
     managed_dir: PathBuf,
     records: RwLock<HashMap<u64, ClipSnippetMeta>>,
     file_path_to_id: Arc<StdMutex<HashMap<PathBuf, u64>>>,
     event_sender: broadcast::Sender<SnippetWatcherEvent>,
+    initial_clips: Vec<LoadedSnippet>,
     _watcher: notify::RecommendedWatcher,
 }
 
@@ -51,13 +54,21 @@ impl SnippetManagerInner {
             .collect::<Vec<PathBuf>>();
         watch_paths.push(managed_dir.clone());
 
+        let mut image_cache = Self::load_image_cache(&managed_dir).await;
         let mut all_loaded: Vec<LoadedSnippet> = Vec::new();
         for config in configs {
-            all_loaded.extend(Self::load_config_snippets(config).await);
+            all_loaded.extend(Self::load_config_snippets(config, &mut image_cache).await);
         }
         all_loaded.extend(
-            Self::load_directory_snippets(&managed_dir, SnippetSourceKind::ManagedFile, true).await,
+            Self::load_directory_snippets(
+                &managed_dir,
+                SnippetSourceKind::ManagedFile,
+                true,
+                &mut image_cache,
+            )
+            .await,
         );
+        Self::save_image_cache(&managed_dir, &image_cache).await;
         for item in &all_loaded {
             if let Some(path) = &item.meta.path {
                 let mut map =
@@ -77,31 +88,21 @@ impl SnippetManagerInner {
         }
 
         let mut records_map = HashMap::new();
-        for item in all_loaded {
-            drop(records_map.insert(item.entry.id(), item.meta));
+        for item in &all_loaded {
+            drop(records_map.insert(item.entry.id(), item.meta.clone()));
         }
 
         Ok(Self {
-            configs: configs.to_vec(),
             managed_dir,
             records: RwLock::new(records_map),
             file_path_to_id,
             event_sender,
+            initial_clips: all_loaded,
             _watcher: watcher,
         })
     }
 
-    pub(super) async fn initial_clips(&self) -> Vec<LoadedSnippet> {
-        let mut clips = Vec::new();
-        for config in &self.configs {
-            clips.extend(Self::load_config_snippets(config).await);
-        }
-        clips.extend(
-            Self::load_directory_snippets(&self.managed_dir, SnippetSourceKind::ManagedFile, true)
-                .await,
-        );
-        clips
-    }
+    pub(super) fn initial_clips(&self) -> Vec<LoadedSnippet> { self.initial_clips.clone() }
 
     pub(super) async fn add_managed_snippet(
         &self,
@@ -125,13 +126,25 @@ impl SnippetManagerInner {
             .with_context(|_| error::WriteSnippetFileSnafu { path: path.clone() })?;
         file.flush().await.with_context(|_| error::WriteSnippetFileSnafu { path: path.clone() })?;
 
-        let clip = ClipEntry::new(
+        let clip = ClipEntry::new_deferred(
             content,
             &normalized_mime,
             clipcat_base::ClipboardKind::Clipboard,
             Some(OffsetDateTime::now_utc()),
         )
         .map_err(|_| Error::InvalidSnippetContent)?;
+
+        if normalized_mime.type_() == mime::IMAGE {
+            let mut image_cache = Self::load_image_cache(&self.managed_dir).await;
+            if let Some(fingerprint) = Self::file_fingerprint(&path).await {
+                let key = Self::cache_key(&path);
+                drop(
+                    image_cache
+                        .insert(key, Self::make_cache_entry(&clip, fingerprint, &normalized_mime)),
+                );
+            }
+            Self::save_image_cache(&self.managed_dir, &image_cache).await;
+        }
 
         let record = ClipSnippetMeta {
             name: name.unwrap_or_else(|| file_name.clone()),
@@ -182,7 +195,7 @@ impl SnippetManagerInner {
                 .with_context(|_| error::WriteSnippetFileSnafu { path: path.clone() })?;
         }
 
-        let clip = ClipEntry::new(
+        let clip = ClipEntry::new_deferred(
             content,
             &normalized_mime,
             clipcat_base::ClipboardKind::Clipboard,
@@ -348,7 +361,125 @@ impl SnippetManagerInner {
         dir.join(format!("{stem}-{now:x}"))
     }
 
-    async fn load_config_snippets(config: &config::SnippetConfig) -> Vec<LoadedSnippet> {
+    fn image_cache_path(managed_dir: &Path) -> PathBuf {
+        managed_dir.join(".snippet-image-cache.json")
+    }
+
+    async fn load_image_cache(managed_dir: &Path) -> HashMap<String, CachedImageMeta> {
+        let path = Self::image_cache_path(managed_dir);
+        let Ok(data) = tokio::fs::read(path).await else {
+            return HashMap::new();
+        };
+        let parsed = serde_json::from_slice::<ImageMetaCacheFile>(&data).unwrap_or_default();
+        if parsed.version == IMAGE_META_CACHE_VERSION { parsed.entries } else { HashMap::new() }
+    }
+
+    async fn save_image_cache(managed_dir: &Path, cache: &HashMap<String, CachedImageMeta>) {
+        let path = Self::image_cache_path(managed_dir);
+        let payload =
+            ImageMetaCacheFile { version: IMAGE_META_CACHE_VERSION, entries: cache.clone() };
+        if let Ok(data) = serde_json::to_vec(&payload) {
+            drop(tokio::fs::write(path, data).await);
+        }
+    }
+
+    async fn file_fingerprint(path: &Path) -> Option<FileFingerprint> {
+        let metadata = tokio::fs::metadata(path).await.ok()?;
+        let modified = metadata.modified().ok()?;
+        let duration = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+        let (inode, ctime_secs, ctime_nanos) = Self::metadata_identity(&metadata);
+        Some(FileFingerprint {
+            mtime_secs: i64::try_from(duration.as_secs()).unwrap_or(i64::MAX),
+            mtime_nanos: duration.subsec_nanos(),
+            len: metadata.len(),
+            inode,
+            ctime_secs,
+            ctime_nanos,
+        })
+    }
+
+    #[cfg(unix)]
+    fn metadata_identity(metadata: &std::fs::Metadata) -> (Option<u64>, Option<i64>, Option<u32>) {
+        use std::os::unix::fs::MetadataExt;
+        let ctime = metadata.ctime();
+        let ctime_nsec = metadata.ctime_nsec();
+        let (ctime_secs, ctime_nanos) = if ctime >= 0 && ctime_nsec >= 0 {
+            (Some(ctime), Some(u32::try_from(ctime_nsec).unwrap_or_default()))
+        } else {
+            (None, None)
+        };
+        (Some(metadata.ino()), ctime_secs, ctime_nanos)
+    }
+
+    #[cfg(not(unix))]
+    fn metadata_identity(_metadata: &std::fs::Metadata) -> (Option<u64>, Option<i64>, Option<u32>) {
+        (None, None, None)
+    }
+
+    fn fingerprint_matches(cached: &CachedImageMeta, fingerprint: FileFingerprint) -> bool {
+        cached.mtime_secs == fingerprint.mtime_secs
+            && cached.mtime_nanos == fingerprint.mtime_nanos
+            && cached.len == fingerprint.len
+            && cached.inode == fingerprint.inode
+            && cached.ctime_secs == fingerprint.ctime_secs
+            && cached.ctime_nanos == fingerprint.ctime_nanos
+    }
+
+    fn build_cached_image_entry(
+        path: &Path,
+        name: &str,
+        mime: &mime::Mime,
+        cached: &CachedImageMeta,
+        source_kind: SnippetSourceKind,
+        writable: bool,
+    ) -> LoadedSnippet {
+        let clip = ClipEntry::deferred_image(clipcat_base::DeferredImageMeta {
+            width: cached.width,
+            height: cached.height,
+            byte_length: cached.byte_length,
+            mime: mime.clone(),
+            sha256_digest: cached.digest.clone(),
+            clipboard_kind: clipcat_base::ClipboardKind::Clipboard,
+            timestamp: Some(OffsetDateTime::UNIX_EPOCH),
+        });
+        LoadedSnippet {
+            entry: clip,
+            meta: ClipSnippetMeta {
+                name: name.to_owned(),
+                path: Some(path.to_path_buf()),
+                writable,
+                source_kind,
+            },
+        }
+    }
+
+    fn cache_key(path: &Path) -> String { path.to_string_lossy().into_owned() }
+
+    fn make_cache_entry(
+        clip: &ClipEntry,
+        fingerprint: FileFingerprint,
+        mime: &mime::Mime,
+    ) -> CachedImageMeta {
+        let (width, height) = clip.image_dimensions().unwrap_or((0, 0));
+        CachedImageMeta {
+            mtime_secs: fingerprint.mtime_secs,
+            mtime_nanos: fingerprint.mtime_nanos,
+            len: fingerprint.len,
+            inode: fingerprint.inode,
+            ctime_secs: fingerprint.ctime_secs,
+            ctime_nanos: fingerprint.ctime_nanos,
+            digest: clip.sha256_digest().to_vec(),
+            width,
+            height,
+            byte_length: clip.len(),
+            mime_essence: mime.essence_str().to_owned(),
+        }
+    }
+
+    async fn load_config_snippets(
+        config: &config::SnippetConfig,
+        image_cache: &mut HashMap<String, CachedImageMeta>,
+    ) -> Vec<LoadedSnippet> {
         match config {
             config::SnippetConfig::Inline { name, content } => {
                 let data = content.as_bytes().to_vec();
@@ -378,13 +509,19 @@ impl SnippetManagerInner {
                 )
             }
             config::SnippetConfig::File { name, path } => {
-                Self::load_file_snippet(path, name, SnippetSourceKind::File)
+                Self::load_file_snippet(path, name, SnippetSourceKind::File, image_cache)
                     .await
                     .into_iter()
                     .collect()
             }
             config::SnippetConfig::Directory { name: _, path } => {
-                Self::load_directory_snippets(path, SnippetSourceKind::Directory, false).await
+                Self::load_directory_snippets(
+                    path,
+                    SnippetSourceKind::Directory,
+                    false,
+                    image_cache,
+                )
+                .await
             }
         }
     }
@@ -393,7 +530,29 @@ impl SnippetManagerInner {
         path: &Path,
         name: &str,
         source_kind: SnippetSourceKind,
+        image_cache: &mut HashMap<String, CachedImageMeta>,
     ) -> Option<LoadedSnippet> {
+        let writable = Self::is_path_writable(path).await;
+
+        // Fast path for unchanged image snippets: reuse cached digest/metadata.
+        if let Some(fingerprint) = Self::file_fingerprint(path).await {
+            let key = Self::cache_key(path);
+            if let Some(cached) = image_cache.get(&key)
+                && Self::fingerprint_matches(cached, fingerprint)
+                && let Ok(mime) = cached.mime_essence.parse::<mime::Mime>()
+                && mime.type_() == mime::IMAGE
+            {
+                return Some(Self::build_cached_image_entry(
+                    path,
+                    name,
+                    &mime,
+                    cached,
+                    source_kind,
+                    writable,
+                ));
+            }
+        }
+
         let data = match tokio::fs::read(path).await {
             Ok(d) => d,
             Err(err) => {
@@ -409,14 +568,21 @@ impl SnippetManagerInner {
         }
 
         let mime = Self::infer_file_mime(path, &data)?;
-        let clip = ClipEntry::new(
+        let clip = ClipEntry::new_deferred(
             &data,
             &mime,
             clipcat_base::ClipboardKind::Clipboard,
             Some(OffsetDateTime::UNIX_EPOCH),
         )
         .ok()?;
-        let writable = Self::is_path_writable(path);
+
+        if mime.type_() == mime::IMAGE
+            && let Some(fingerprint) = Self::file_fingerprint(path).await
+        {
+            let key = Self::cache_key(path);
+            drop(image_cache.insert(key, Self::make_cache_entry(&clip, fingerprint, &mime)));
+        }
+
         Some(LoadedSnippet {
             entry: clip,
             meta: ClipSnippetMeta {
@@ -432,10 +598,37 @@ impl SnippetManagerInner {
         dir: &Path,
         source_kind: SnippetSourceKind,
         writable: bool,
+        image_cache: &mut HashMap<String, CachedImageMeta>,
     ) -> Vec<LoadedSnippet> {
         let mut out = Vec::new();
         let files = clipcat_base::utils::fs::read_dir_recursively_async(dir).await;
         for file in files {
+            if file.file_name().and_then(|s| s.to_str()) == Some(".snippet-image-cache.json") {
+                continue;
+            }
+            let file_writable = writable && Self::is_path_writable(&file).await;
+
+            if let Some(fingerprint) = Self::file_fingerprint(&file).await {
+                let key = Self::cache_key(&file);
+                if let Some(cached) = image_cache.get(&key)
+                    && Self::fingerprint_matches(cached, fingerprint)
+                    && let Ok(mime) = cached.mime_essence.parse::<mime::Mime>()
+                    && mime.type_() == mime::IMAGE
+                {
+                    let name =
+                        file.file_name().and_then(|s| s.to_str()).unwrap_or("snippet").to_owned();
+                    out.push(Self::build_cached_image_entry(
+                        &file,
+                        &name,
+                        &mime,
+                        cached,
+                        source_kind,
+                        file_writable,
+                    ));
+                    continue;
+                }
+            }
+
             let Ok(data) = tokio::fs::read(&file).await else { continue };
             if data.is_empty() {
                 continue;
@@ -443,7 +636,7 @@ impl SnippetManagerInner {
             let Some(mime) = Self::infer_file_mime(&file, &data) else {
                 continue;
             };
-            let Ok(clip) = ClipEntry::new(
+            let Ok(clip) = ClipEntry::new_deferred(
                 &data,
                 &mime,
                 clipcat_base::ClipboardKind::Clipboard,
@@ -451,8 +644,15 @@ impl SnippetManagerInner {
             ) else {
                 continue;
             };
+
+            if mime.type_() == mime::IMAGE
+                && let Some(fingerprint) = Self::file_fingerprint(&file).await
+            {
+                let key = Self::cache_key(&file);
+                drop(image_cache.insert(key, Self::make_cache_entry(&clip, fingerprint, &mime)));
+            }
+
             let name = file.file_name().and_then(|s| s.to_str()).unwrap_or("snippet").to_owned();
-            let file_writable = writable && Self::is_path_writable(&file);
             out.push(LoadedSnippet {
                 entry: clip,
                 meta: ClipSnippetMeta {
@@ -492,7 +692,41 @@ impl SnippetManagerInner {
         Some(mime)
     }
 
-    fn is_path_writable(path: &Path) -> bool {
-        std::fs::metadata(path).is_ok_and(|m| !m.permissions().readonly())
+    async fn is_path_writable(path: &Path) -> bool {
+        tokio::fs::metadata(path).await.is_ok_and(|m| !m.permissions().readonly())
     }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct CachedImageMeta {
+    mtime_secs: i64,
+    mtime_nanos: u32,
+    len: u64,
+    #[serde(default)]
+    inode: Option<u64>,
+    #[serde(default)]
+    ctime_secs: Option<i64>,
+    #[serde(default)]
+    ctime_nanos: Option<u32>,
+    digest: Vec<u8>,
+    width: usize,
+    height: usize,
+    byte_length: usize,
+    mime_essence: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct ImageMetaCacheFile {
+    version: u32,
+    entries: HashMap<String, CachedImageMeta>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FileFingerprint {
+    mtime_secs: i64,
+    mtime_nanos: u32,
+    len: u64,
+    inode: Option<u64>,
+    ctime_secs: Option<i64>,
+    ctime_nanos: Option<u32>,
 }

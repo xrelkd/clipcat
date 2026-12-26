@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -366,6 +367,10 @@ impl ClipStoreState {
     }
 
     pub(super) fn is_snippet(&self, id: u64) -> bool { self.snippet_meta.contains_key(&id) }
+
+    pub(super) fn snippet_path(&self, id: u64) -> Option<PathBuf> {
+        self.snippet_meta.get(&id).and_then(|meta| meta.path.clone())
+    }
 
     /// Moves `id` to the newest position in copy/use order.
     fn move_to_newest(&mut self, id: u64) {

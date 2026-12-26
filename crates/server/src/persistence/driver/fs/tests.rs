@@ -166,8 +166,8 @@ async fn sentinel_png_images_do_not_collide_on_persist() {
     assert_ne!(loaded[0].sha256_digest(), loaded[1].sha256_digest());
 
     let store = ImageStore::new(dir.path());
-    let a = store.load(loaded[0].sha256_digest()).unwrap();
-    let b = store.load(loaded[1].sha256_digest()).unwrap();
+    let a = store.load(loaded[0].sha256_digest()).await.unwrap();
+    let b = store.load(loaded[1].sha256_digest()).await.unwrap();
     assert_ne!(a, b);
 }
 
@@ -190,7 +190,7 @@ async fn migrate_v3_history_to_v4_on_open() {
     assert_eq!(img.sha256_digest(), image_clip.sha256_digest());
 
     let store = ImageStore::new(file_path);
-    let bytes = store.load(img.sha256_digest()).unwrap();
+    let bytes = store.load(img.sha256_digest()).await.unwrap();
     let materialized = img.clone().with_image_bytes(bytes);
     assert_eq!(materialized.encoded().unwrap(), image_clip.encoded().unwrap());
 

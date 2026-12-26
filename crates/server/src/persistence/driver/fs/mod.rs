@@ -11,6 +11,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use bytes::Bytes;
 use clipcat_base::ClipEntry;
 use snafu::ResultExt;
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -713,14 +714,10 @@ impl ImageStore {
 
     /// Loads encoded image bytes by sha256 digest.
     #[must_use]
-    #[allow(
-        unused_qualifications,
-        reason = "clippy/check disagree on bytes crate path in this target"
-    )]
-    pub fn load(&self, sha256_digest: &[u8]) -> Option<tokio_util::bytes::Bytes> {
+    pub async fn load(&self, sha256_digest: &[u8]) -> Option<Bytes> {
         let file_path = image_file_path_from_digest(&self.image_dir_path, sha256_digest);
-        match std::fs::read(&file_path) {
-            Ok(content) => Some(tokio_util::bytes::Bytes::from(content)),
+        match tokio::fs::read(&file_path).await {
+            Ok(content) => Some(Bytes::from(content)),
             Err(err) => {
                 tracing::error!("Failed to read image file `{}`: {err}", file_path.display());
                 None
