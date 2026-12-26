@@ -157,14 +157,11 @@ impl Config {
 
     #[inline]
     pub fn default_history_file_path() -> PathBuf {
-        clipcat_base::PROJECT_CACHE_DIR.join(clipcat_base::DAEMON_HISTORY_FILE_NAME)
+        clipcat_base::paths::daemon_history_file_path()
     }
 
     #[inline]
-    pub fn default_snippet_directory() -> PathBuf {
-        const DEFAULT_SNIPPET_DIRECTORY_NAME: &str = "snippets";
-        clipcat_base::PROJECT_DATA_DIR.join(DEFAULT_SNIPPET_DIRECTORY_NAME)
-    }
+    pub fn default_snippet_directory() -> PathBuf { clipcat_base::paths::daemon_snippets_dir() }
 
     #[inline]
     pub const fn default_synchronize_selection_with_clipboard() -> bool { true }
@@ -182,10 +179,7 @@ impl Config {
     pub const fn default_history_flush_interval_seconds() -> u64 { 30 }
 
     #[inline]
-    pub fn default_pid_file_path() -> PathBuf {
-        clipcat_base::paths::runtime_dir()
-            .join(format!("{}.pid", clipcat_base::DAEMON_PROGRAM_NAME))
-    }
+    pub fn default_pid_file_path() -> PathBuf { clipcat_base::paths::daemon_pid_file_path() }
 
     #[inline]
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self, Error> {
