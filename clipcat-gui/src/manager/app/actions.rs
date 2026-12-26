@@ -563,7 +563,7 @@ impl ManagerApp {
         let compare = |a: &ClipEntryMetadata, b: &ClipEntryMetadata| {
             let ordering = match sort_key {
                 ClipSortKey::Timestamp => a.timestamp.cmp(&b.timestamp),
-                ClipSortKey::Index => a.id.cmp(&b.id),
+                ClipSortKey::Id => a.id.cmp(&b.id),
                 ClipSortKey::Type => a
                     .mime
                     .essence_str()
@@ -810,10 +810,10 @@ mod tests {
             metadata(1, datetime!(2026-01-01 00:00:01 UTC), "a"),
             metadata(2, datetime!(2026-01-01 00:00:02 UTC), "b"),
         ];
-        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Index, SortDirection::Ascending);
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Id, SortDirection::Ascending);
         assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![1, 2, 3]);
 
-        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Index, SortDirection::Descending);
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Id, SortDirection::Descending);
         assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![3, 2, 1]);
     }
 
@@ -824,7 +824,7 @@ mod tests {
             metadata(3, datetime!(2026-01-01 00:00:00 UTC), "old"),
             metadata(2, datetime!(2026-01-02 00:00:00 UTC), "mid"),
         ];
-        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Index, SortDirection::Ascending);
+        ManagerApp::sort_clips_with(&mut clips, ClipSortKey::Id, SortDirection::Ascending);
         assert_eq!(clips.iter().map(|clip| clip.id).collect::<Vec<_>>(), vec![1, 2, 3]);
     }
 

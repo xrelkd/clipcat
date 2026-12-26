@@ -181,7 +181,7 @@ impl ManagerApp {
                 .show_ui(ui, |ui| {
                     for key in [
                         ClipSortKey::Timestamp,
-                        ClipSortKey::Index,
+                        ClipSortKey::Id,
                         ClipSortKey::Type,
                         ClipSortKey::Content,
                     ] {
