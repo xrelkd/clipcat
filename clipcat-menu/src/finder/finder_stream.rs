@@ -51,7 +51,7 @@ pub trait FinderStream: Send + Sync {
 mod tests {
     use clipcat_base::{ClipEntry, ClipboardKind};
 
-    use crate::finder::FinderStream;
+    use crate::finder::{FinderResult, FinderStream};
 
     struct Dummy;
     impl FinderStream for Dummy {}
@@ -82,6 +82,36 @@ mod tests {
 
         let v = d.generate_input(&clips);
         assert_eq!(v, "0: abcde\n1: АбВГД\n2: あいうえお");
+
+        let clips = vec![
+            ClipEntry::from_string("春過ぎて 夏来にけらし 白妙の 衣ほすてふ 天の香具山", KIND)
+                .metadata(None, clipcat_base::ClipEntryCategory::Normal),
+            ClipEntry::from_string("過盡千帆皆不是，斜暉脈脈水悠悠。", KIND)
+                .metadata(None, clipcat_base::ClipEntryCategory::Normal),
+            ClipEntry::from_string("東京明期月良 夜入伊遊行如可", KIND)
+                .metadata(None, clipcat_base::ClipEntryCategory::Normal),
+            ClipEntry::from_string("서울 밝은 달밤에 밤늦도록 노니다가", KIND)
+                .metadata(None, clipcat_base::ClipEntryCategory::Normal),
+            ClipEntry::from_string(
+                "Съешь же ещё этих мягких французских булок, да выпей чаю",
+                KIND,
+            )
+            .metadata(None, clipcat_base::ClipEntryCategory::Normal),
+            ClipEntry::from_string("Я помню чудное мгновенье: передо мной явилась ты", KIND)
+                .metadata(None, clipcat_base::ClipEntryCategory::Normal),
+        ];
+
+        let v = d.generate_input(&clips);
+        let expected = [
+            "0: 春過ぎて 夏来にけらし 白妙の 衣ほすてふ 天の香具山",
+            "1: 過盡千帆皆不是，斜暉脈脈水悠悠。",
+            "2: 東京明期月良 夜入伊遊行如可",
+            "3: 서울 밝은 달밤에 밤늦도록 노니다가",
+            "4: Съешь же ещё этих мягких французских булок, да выпей чаю",
+            "5: Я помню чудное мгновенье: передо мной явилась ты",
+        ]
+        .join("\n");
+        assert_eq!(v, expected);
     }
 
     #[test]
@@ -107,16 +137,60 @@ mod tests {
         let v = d.parse_output(output.as_bytes());
         assert_eq!(v, &[9, 3, 0, 4, 1]);
 
-        let output = "203: abcde|АбВГД3|200あいうえお385";
+        let output = "203: 過盡千帆皆不是 | Я помню чудное мгновенье | 春過ぎて 夏来にけらし | \
+                      서울 밝은 달밤에 | 385";
         let v = d.parse_output(output.as_bytes());
         assert_eq!(v, &[203]);
 
-        let output = "2:3:4:5";
+        let output = "2: 春過ぎて: 過盡千帆皆不是: Я помню чудное мгновенье: 서울 밝은 달밤에";
         let v = d.parse_output(output.as_bytes());
         assert_eq!(v, &[2]);
 
-        let output = "10: abcde\n2: АбВГД3020\n9:333\n7:30あいうえお38405\n1:323";
+        let output = "10: Съешь же ещё этих мягких французских булок, да выпей чаю · \
+                      過盡千帆皆不是\n2: 春過ぎて 夏来にけらし · 서울 밝은 달밤에 3020\n9: \
+                      東京明期月良 · Я помню чудное мгновенье: 333\n7: 過盡千帆皆不是 · \
+                      夜入伊遊行如可 · 38405\n1: 서울 밝은 달밤에 밤늦도록 노니다가 · 春過ぎて 323";
         let v = d.parse_output(output.as_bytes());
         assert_eq!(v, &[10, 2, 9, 7, 1]);
+
+        let output = "19: 東京明期月良 · Я помню чудное мгновенье\n93: 夜入伊遊行如可 · \
+                      過盡千帆皆不是\n14: 서울 밝은 달밤에 · 春過ぎて 夏来にけらし\n16: 30 Съешь \
+                      же ещё этих мягких французских булок, да выпей чаю\n51: 879 過盡千帆皆不是 \
+                      · 서울 밝은 달밤에";
+        let v = d.parse_output(output.as_bytes());
+        assert_eq!(v, &[19, 93, 14, 16, 51]);
+    }
+
+    #[test]
+    fn test_parse_result() {
+        let d = Dummy;
+
+        for cancel_output in [
+            "",
+            ":",
+            "::::::::",
+            "\n\n\n\n\n",
+            "過盡千帆皆不是 | Я помню чудное мгновенье | 春過ぎて 夏来にけらし | 서울 밝은 달밤에",
+        ] {
+            let res = d.parse_result(cancel_output.as_bytes(), Some(1));
+            assert_eq!(res, FinderResult::Cancel, "expected Cancel for: {cancel_output:?}");
+        }
+
+        let single_mixed = "203: 過盡千帆皆不是 | Я помню чудное мгновенье | 春過ぎて \
+                            夏来にけらし | 서울 밝은 달밤에 | 385";
+        assert_eq!(
+            d.parse_result(single_mixed.as_bytes(), Some(0)),
+            FinderResult::Select(vec![203])
+        );
+
+        let multi_mixed = "10: Съешь же ещё этих мягких французских булок, да выпей чаю · \
+                           過盡千帆皆不是\n2: 春過ぎて 夏来にけらし · 서울 밝은 달밤에 3020\n9: \
+                           東京明期月良 · Я помню чудное мгновенье: 333\n7: 過盡千帆皆不是 · \
+                           夜入伊遊行如可 · 38405\n1: 서울 밝은 달밤에 밤늦도록 노니다가 · \
+                           春過ぎて 323";
+        assert_eq!(
+            d.parse_result(multi_mixed.as_bytes(), None),
+            FinderResult::Select(vec![10, 2, 9, 7, 1])
+        );
     }
 }
