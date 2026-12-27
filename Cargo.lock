@@ -847,6 +847,9 @@ dependencies = [
 name = "clipcat-cli"
 version = "0.32.0"
 dependencies = [
+ "clap",
+ "clap_complete",
+ "clap_complete_nushell",
  "serde",
  "serde_with",
  "tracing",
@@ -995,6 +998,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "clipcat-base",
+ "clipcat-cli",
  "clipcat-clipboard",
  "clipcat-server",
  "mime",
