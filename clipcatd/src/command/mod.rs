@@ -77,8 +77,9 @@ pub enum Commands {
     #[clap(about = "Print version information")]
     Version,
 
-    #[clap(about = "Output shell completion code for the specified shell (bash, zsh, fish)")]
-    Completions { shell: clap_complete::Shell },
+    #[clap(about = "Output shell completion code for the specified shell (bash, elvish, fish, \
+                    powershell, zsh, nushell)")]
+    Completions { shell: clipcat_cli::completions::Shell },
 
     #[clap(about = "Manage configuration file")]
     Config {
@@ -128,7 +129,7 @@ impl Cli {
             Some(Commands::Completions { shell }) => {
                 let mut app = Self::command();
                 let bin_name = app.get_name().to_string();
-                clap_complete::generate(*shell, &mut app, bin_name, &mut std::io::stdout());
+                shell.generate(&mut app, &bin_name, &mut std::io::stdout());
                 Ok(())
             }
             Some(Commands::Config { command }) => match command {
