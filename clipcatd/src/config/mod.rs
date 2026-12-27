@@ -40,6 +40,9 @@ pub struct Config {
     /// Set to 0 to disable time-based deduplication.
     pub primary_threshold_ms: i64,
 
+    #[serde(default = "Config::default_snippet_directory")]
+    pub snippet_directory: PathBuf,
+
     /// Maximum character-count difference allowed when collapsing incremental
     /// selection updates. Omit for no limit (default); only the time window and
     /// prefix/suffix relation apply. Set to a small number (e.g. 1) to
@@ -51,6 +54,11 @@ pub struct Config {
 
     pub clear_history_on_start: bool,
 
+    pub history_file_path: PathBuf,
+
+    #[serde(default = "Config::default_history_flush_interval_seconds")]
+    pub history_flush_interval_seconds: u64,
+
     pub synchronize_selection_with_clipboard: bool,
 
     /// Fine-grained selection synchronization rules.
@@ -60,14 +68,6 @@ pub struct Config {
     /// selections to update when a clip is captured from that source selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection_sync: Option<SelectionSyncConfig>,
-
-    pub history_file_path: PathBuf,
-
-    #[serde(default = "Config::default_snippet_directory")]
-    pub snippet_directory: PathBuf,
-
-    #[serde(default = "Config::default_history_flush_interval_seconds")]
-    pub history_flush_interval_seconds: u64,
 
     pub log: clipcat_cli::config::LogConfig,
 
