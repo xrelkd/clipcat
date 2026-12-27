@@ -37,36 +37,36 @@ Assume default XDG directories:
 
 ### Config (flat)
 
-| Path | Purpose |
-| --- | --- |
-| `/home/doge/.config/clipcat/clipcatd.toml` | `clipcatd` config |
-| `/home/doge/.config/clipcat/clipcatctl.toml` | `clipcatctl` config |
+| Path                                           | Purpose               |
+| ---------------------------------------------- | --------------------- |
+| `/home/doge/.config/clipcat/clipcatd.toml`     | `clipcatd` config     |
+| `/home/doge/.config/clipcat/clipcatctl.toml`   | `clipcatctl` config   |
 | `/home/doge/.config/clipcat/clipcat-menu.toml` | `clipcat-menu` config |
-| `/home/doge/.config/clipcat/clipcat-gui.toml` | `clipcat-gui` config |
+| `/home/doge/.config/clipcat/clipcat-gui.toml`  | `clipcat-gui` config  |
 
 ### Data / State / Cache / Runtime (program-scoped)
 
-| Path | Owner | Purpose |
-| --- | --- | --- |
-| `/home/doge/.local/share/clipcat/clipcatd/snippets/` | `clipcatd` | Default managed snippets directory |
-| `/home/doge/.local/state/clipcat/clipcatd/history` | `clipcatd` | Default clipboard history file |
-| `/home/doge/.cache/clipcat/clipcatd/snippet-image-cache-<hash>.json` | `clipcatd` | Snippet image metadata cache (rebuildable) |
-| `/home/doge/.cache/clipcat/clipcatd/notification-icon.png` | `clipcatd` | Notification icon cache file |
-| `/run/user/2049/clipcat/clipcatd/grpc.sock` | `clipcatd` | Default local gRPC socket |
-| `/run/user/2049/clipcat/clipcatd/pid` | `clipcatd` | Default PID file |
-| `/home/doge/.local/state/clipcat/clipcat-gui/manager-state.toml` | `clipcat-gui` | GUI manager UI state |
-| `/run/user/2049/clipcat/clipcat-gui/manager.sock` | `clipcat-gui` | GUI manager control socket |
-| `/run/user/2049/clipcat/clipcat-gui/<name>.lock` | `clipcat-gui` | Single-instance lock (e.g. `tray.lock`) |
+| Path                                                                 | Owner         | Purpose                                    |
+| -------------------------------------------------------------------- | ------------- | ------------------------------------------ |
+| `/home/doge/.local/share/clipcat/clipcatd/snippets/`                 | `clipcatd`    | Default managed snippets directory         |
+| `/home/doge/.local/state/clipcat/clipcatd/history`                   | `clipcatd`    | Default clipboard history file             |
+| `/home/doge/.cache/clipcat/clipcatd/snippet-image-cache-<hash>.json` | `clipcatd`    | Snippet image metadata cache (rebuildable) |
+| `/home/doge/.cache/clipcat/clipcatd/notification-icon.png`           | `clipcatd`    | Notification icon cache file               |
+| `/run/user/2049/clipcat/clipcatd/grpc.sock`                          | `clipcatd`    | Default local gRPC socket                  |
+| `/run/user/2049/clipcat/clipcatd/pid`                                | `clipcatd`    | Default PID file                           |
+| `/home/doge/.local/state/clipcat/clipcat-gui/manager-state.toml`     | `clipcat-gui` | GUI manager UI state                       |
+| `/run/user/2049/clipcat/clipcat-gui/manager.sock`                    | `clipcat-gui` | GUI manager control socket                 |
+| `/run/user/2049/clipcat/clipcat-gui/<name>.lock`                     | `clipcat-gui` | Single-instance lock (e.g. `tray.lock`)    |
 
 ## Legacy Compatibility (pre program-scoped layout)
 
 Clipcat keeps compatibility fallbacks for older default paths. These fallbacks are only used when the relevant path is the **new default path** (not when a custom path is configured).
 
-| Legacy path (example) | New path (example) | Behavior |
-| --- | --- | --- |
-| `/home/doge/.cache/clipcat/clipcatd-history` | `/home/doge/.local/state/clipcat/clipcatd/history` | Read legacy if new path is missing; migrate to new path on startup (best effort). If migration fails, read legacy and warn. |
-| `/run/user/2049/clipcatd.pid` | `/run/user/2049/clipcat/clipcatd/pid` | `clipcatd --replace` also checks legacy PID file so it can stop an old running daemon. |
-| `/run/user/2049/clipcat/grpc.sock` | `/run/user/2049/clipcat/clipcatd/grpc.sock` | Clients try legacy socket if connecting to the new default socket fails. Server removes stale legacy socket when safe; if legacy socket is still live, it is left in place with a warning. |
+| Legacy path (example)                        | New path (example)                                 | Behavior                                                                                                                                                                                   |
+| -------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/home/doge/.cache/clipcat/clipcatd-history` | `/home/doge/.local/state/clipcat/clipcatd/history` | Read legacy if new path is missing; migrate to new path on startup (best effort). If migration fails, read legacy and warn.                                                                |
+| `/run/user/2049/clipcatd.pid`                | `/run/user/2049/clipcat/clipcatd/pid`              | `clipcatd --replace` also checks legacy PID file so it can stop an old running daemon.                                                                                                     |
+| `/run/user/2049/clipcat/grpc.sock`           | `/run/user/2049/clipcat/clipcatd/grpc.sock`        | Clients try legacy socket if connecting to the new default socket fails. Server removes stale legacy socket when safe; if legacy socket is still live, it is left in place with a warning. |
 
 ### Why keep fallbacks
 
@@ -74,6 +74,6 @@ Users may skip versions, and these paths do not carry a schema/version marker. R
 
 ## External (Not Owned by Clipcat)
 
-| Path (example) | Source |
-| --- | --- |
+| Path (example)                                                      | Source                                                                                                                                                                                                           |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/run/user/2049/<wayland-socket>` (e.g. `/run/user/2049/wayland-0`) | Computed by `crates/clipboard/src/listener/wayland/mod.rs` from `XDG_RUNTIME_DIR` + the Wayland socket name (`WAYLAND_DISPLAY` / discovered socket). If `XDG_RUNTIME_DIR` is not set, Clipcat skips this lookup. |

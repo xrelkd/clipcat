@@ -685,16 +685,16 @@ secondary = ["clipboard", "primary"]
 #history_flush_interval_seconds = 30
 
 # File path for clip history.
-# If this value is omitted, `clipcatd` will persist history in `$XDG_CACHE_HOME/clipcat/clipcatd-history`.
-#history_file_path = "/home/<username>/.cache/clipcat/clipcatd-history"
+# If this value is omitted, `clipcatd` will persist history in `$XDG_STATE_HOME/clipcat/clipcatd/history`.
+#history_file_path = "/home/<username>/.local/state/clipcat/clipcatd/history"
 
 # Directory for loading snippets.
-# Default: $XDG_DATA_HOME/clipcat/snippets.
-#snippet_directory = "/home/<username>/.local/share/clipcat/snippets"
+# Default: $XDG_DATA_HOME/clipcat/clipcatd/snippets.
+#snippet_directory = "/home/<username>/.local/share/clipcat/clipcatd/snippets"
 
 # File path for the PID file.
-# If this value is omitted, `clipcatd` will place the PID file in `$XDG_RUNTIME_DIR/clipcatd.pid`.
-#pid_file = "/run/user/<user-id>/clipcatd.pid"
+# If this value is omitted, `clipcatd` will place the PID file in `$XDG_RUNTIME_DIR/clipcat/clipcatd/pid`.
+#pid_file = "/run/user/<user-id>/clipcat/clipcatd/pid"
 
 [log]
 # Emit log messages to a log file.
@@ -783,8 +783,8 @@ host = "127.0.0.1"
 port = 45045
 
 # Path for the Unix domain socket.
-# If this value is omitted, `clipcatd` will place the socket in `$XDG_RUNTIME_DIR/clipcat/grpc.sock`.
-#local_socket = "/run/user/<user-id>/clipcat/grpc.sock"
+# If this value is omitted, `clipcatd` will place the socket in `$XDG_RUNTIME_DIR/clipcat/clipcatd/grpc.sock`.
+#local_socket = "/run/user/<user-id>/clipcat/clipcatd/grpc.sock"
 
 # Optional access token for gRPC clients.
 #access_token = ""
@@ -895,9 +895,9 @@ fn sieve_primes(n: usize) -> Vec<usize> {
 ```toml
 # Server endpoint.
 # `clipcatctl` connects to the server via a Unix domain socket if `server_endpoint` is a file path, such as:
-# "/run/user/<user-id>/clipcat/grpc.sock".
+# "/run/user/<user-id>/clipcat/clipcatd/grpc.sock".
 # It connects via HTTP if `server_endpoint` is a URL, like: "http://127.0.0.1:45045".
-server_endpoint = "/run/user/<user-id>/clipcat/grpc.sock"
+server_endpoint = "/run/user/<user-id>/clipcat/clipcatd/grpc.sock"
 
 # Maximum gRPC message size in bytes that can be received from the server.
 # The default value is 8MB (8 * 1024 * 1024 bytes).
@@ -926,9 +926,9 @@ level = "INFO"
 ```toml
 # Server endpoint
 # The `clipcat-menu` connects to the server via a Unix domain socket if `server_endpoint` is a file path, such as:
-# "/run/user/<user-id>/clipcat/grpc.sock".
+# "/run/user/<user-id>/clipcat/clipcatd/grpc.sock".
 # It connects via HTTP if `server_endpoint` is a URL, like: "http://127.0.0.1:45045".
-server_endpoint = "/run/user/<user-id>/clipcat/grpc.sock"
+server_endpoint = "/run/user/<user-id>/clipcat/clipcatd/grpc.sock"
 
 # The default finder to invoke when no "--finder=<finder>" option is provided.
 finder = "rofi"
@@ -1004,7 +1004,7 @@ args = []
 ```toml
 [daemon]
 # gRPC endpoint of the `clipcatd` daemon.
-endpoint = "/tmp/clipcat/grpc.sock"
+endpoint = "/run/user/<user-id>/clipcat/clipcatd/grpc.sock"
 
 # Maximum gRPC message size (in bytes) accepted from the server.
 grpc_max_message_size = 16777216
