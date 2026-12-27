@@ -35,6 +35,7 @@ stdenv.mkDerivation {
     mkdir -p "$staging/usr/share/bash-completion/completions"
     mkdir -p "$staging/usr/share/fish/vendor_completions.d"
     mkdir -p "$staging/usr/share/zsh/site-functions"
+    mkdir -p "$staging/usr/share/nushell/vendor/autoload"
     mkdir -p "$staging/usr/share/applications"
     mkdir -p "$staging/usr/share/icons/hicolor/scalable/apps"
 
@@ -43,6 +44,7 @@ stdenv.mkDerivation {
       cp "${clipcat-distro}/share/bash-completion/completions/$cmd.bash" "$staging/usr/share/bash-completion/completions/"
       cp "${clipcat-distro}/share/fish/vendor_completions.d/$cmd.fish" "$staging/usr/share/fish/vendor_completions.d/"
       cp "${clipcat-distro}/share/zsh/site-functions/_$cmd" "$staging/usr/share/zsh/site-functions/"
+      cp "${clipcat-distro}/share/nushell/vendor/autoload/$cmd.nu" "$staging/usr/share/nushell/vendor/autoload/"
     done
 
     cp ${clipcat-distro}/share/applications/clipcat-gui.desktop "$staging/usr/share/applications/"
