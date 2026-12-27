@@ -30,7 +30,7 @@ export CLIPCAT_VERSION=$(basename $(curl -s -w %{redirect_url} https://github.co
 # NOTE: the architecture of your machine,
 # available values are `x86_64-linux`, `aarch64-linux`
 export ARCH=x86_64-linux
-curl -s -L "https://github.com/xrelkd/clipcat/releases/download/${CLIPCAT_VERSION}/clipcat-${CLIPCAT_VERSION}-${ARCH}.tar.gz" | tar xzf -
+curl -s -L "https://github.com/xrelkd/clipcat/releases/download/${CLIPCAT_VERSION}/clipcat-${CLIPCAT_VERSION#v}-${ARCH}.tar.gz" | tar xzf -
 
 # add `~/bin` to the paths that your shell searches for executables
 # this line should be added to your shells initialization file,
@@ -106,8 +106,8 @@ dpkg -i clipcat_${CLIPCAT_VERSION#v}_amd64.deb
 ```bash
 export CLIPCAT_VERSION=$(basename $(curl -s -w %{redirect_url} https://github.com/xrelkd/clipcat/releases/latest))
 
-curl -s -L -O https://github.com/xrelkd/clipcat/releases/download/${CLIPCAT_VERSION}/clipcat-${CLIPCAT_VERSION#v}-1.el7.x86_64.rpm
-dnf install --assumeyes clipcat-${CLIPCAT_VERSION#v}-1.el7.x86_64.rpm
+curl -s -L -O https://github.com/xrelkd/clipcat/releases/download/${CLIPCAT_VERSION}/clipcat-${CLIPCAT_VERSION#v}-1.x86_64.rpm
+dnf install --assumeyes clipcat-${CLIPCAT_VERSION#v}-1.x86_64.rpm
 ```
 
 ### FreeBSD
