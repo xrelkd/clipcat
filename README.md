@@ -413,7 +413,7 @@ Usage: clipcatd [OPTIONS] [COMMAND]
 
 Commands:
   version      Print version information
-  completions  Output shell completion code for the specified shell (bash, zsh, fish)
+  completions  Output shell completion code for the specified shell (bash, elvish, fish, powershell, zsh, nushell)
   config       Manage configuration file
   help         Print this message or the help of the given subcommand(s)
 
@@ -451,7 +451,7 @@ Usage: clipcatctl [OPTIONS] [COMMAND]
 
 Commands:
   version            Print the client and server version information
-  completions        Output shell completion code for the specified shell (bash, zsh, fish)
+  completions        Output shell completion code for the specified shell (bash, elvish, fish, powershell, zsh, nushell)
   insert             Insert new clip into clipboard
   load               Loads file into clipboard
   save               Paste content of current clipboard into file
@@ -496,7 +496,7 @@ Usage: clipcat-menu [OPTIONS] [COMMAND]
 
 Commands:
   version         Print the client and server version information
-  completions     Output shell completion code for the specified shell (bash, zsh, fish)
+  completions     Output shell completion code for the specified shell (bash, elvish, fish, powershell, zsh, nushell)
   list-finder     Print available text finders
   insert          Insert selected clip into clipboard
   remove          Remove selected clip
@@ -557,7 +557,7 @@ Usage: clipcat-notify [OPTIONS] [COMMAND]
 
 Commands:
   version      Print version information
-  completions  Output shell completion code for the specified shell (bash, zsh, fish)
+  completions  Output shell completion code for the specified shell (bash, elvish, fish, powershell, zsh, nushell)
   help         Print this message or the help of the given subcommand(s)
 
 Options:
