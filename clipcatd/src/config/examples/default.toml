@@ -46,16 +46,16 @@ secondary = ["clipboard", "primary"]
 #history_flush_interval_seconds = 30
 
 # Path to the PID file.
-# Default: $XDG_RUNTIME_DIR/clipcatd.pid (or the system temp directory).
-#pid_file = "/run/user/<uid>/clipcatd.pid"
+# Default: $XDG_RUNTIME_DIR/clipcat/clipcatd/pid (or the system temp directory).
+#pid_file = "/run/user/<uid>/clipcat/clipcatd/pid"
 
 # Path to the clipboard history file.
-# Default: $XDG_CACHE_HOME/clipcat/clipcatd-history.
-#history_file_path = "/home/<user>/.cache/clipcat/clipcatd-history"
+# Default: $XDG_STATE_HOME/clipcat/clipcatd/history.
+#history_file_path = "/home/<user>/.local/state/clipcat/clipcatd/history"
 
 # Path to the snippet directory.
-# Default: $XDG_DATA_HOME/clipcat/snippets.
-#snippet_directory = "/home/<user>/.local/share/clipcat/snippets"
+# Default: $XDG_DATA_HOME/clipcat/clipcatd/snippets.
+#snippet_directory = "/home/<user>/.local/share/clipcat/clipcatd/snippets"
 
 [log]
 # Write logs to journald.
@@ -143,8 +143,8 @@ enable_local_socket = true
 #port = 45045
 
 # Path to the local Unix socket.
-# Default: $XDG_RUNTIME_DIR/clipcat/grpc.sock (or the system temp directory).
-#local_socket = "/run/user/<uid>/clipcat/grpc.sock"
+# Default: $XDG_RUNTIME_DIR/clipcat/clipcatd/grpc.sock (or the system temp directory).
+#local_socket = "/run/user/<uid>/clipcat/clipcatd/grpc.sock"
 
 # Optional access token for gRPC clients.
 #access_token = ""
