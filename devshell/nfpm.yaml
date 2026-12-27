@@ -80,6 +80,16 @@ contents:
     dst: /usr/share/zsh/site-functions/_clipcat-notify
   - src: ./usr/share/zsh/site-functions/_clipcat-gui
     dst: /usr/share/zsh/site-functions/_clipcat-gui
+  - src: ./usr/share/nushell/vendor/autoload/clipcatd.nu
+    dst: /usr/share/nushell/vendor/autoload/clipcatd.nu
+  - src: ./usr/share/nushell/vendor/autoload/clipcatctl.nu
+    dst: /usr/share/nushell/vendor/autoload/clipcatctl.nu
+  - src: ./usr/share/nushell/vendor/autoload/clipcat-menu.nu
+    dst: /usr/share/nushell/vendor/autoload/clipcat-menu.nu
+  - src: ./usr/share/nushell/vendor/autoload/clipcat-notify.nu
+    dst: /usr/share/nushell/vendor/autoload/clipcat-notify.nu
+  - src: ./usr/share/nushell/vendor/autoload/clipcat-gui.nu
+    dst: /usr/share/nushell/vendor/autoload/clipcat-gui.nu
   - src: ./usr/share/applications/clipcat-gui.desktop
     dst: /usr/share/applications/clipcat-gui.desktop
   - src: ./usr/share/icons/hicolor/scalable/apps/clipcat-tray.svg

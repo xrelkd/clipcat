@@ -48,8 +48,9 @@ enum Commands {
         client: bool,
     },
 
-    #[clap(about = "Output shell completion code for the specified shell (bash, zsh, fish)")]
-    Completions { shell: clap_complete::Shell },
+    #[clap(about = "Output shell completion code for the specified shell (bash, elvish, fish, \
+                    powershell, zsh, nushell)")]
+    Completions { shell: clipcat_cli::completions::Shell },
 
     #[clap(name = TRAY_SUBCOMMAND, alias = "systray", about = "Run system tray (default)")]
     Tray {
@@ -153,7 +154,7 @@ impl Cli {
             Some(Commands::Completions { shell }) => {
                 let mut app = Self::command();
                 let bin_name = app.get_name().to_string();
-                clap_complete::generate(*shell, &mut app, bin_name, &mut std::io::stdout());
+                shell.generate(&mut app, &bin_name, &mut std::io::stdout());
                 return Ok(());
             }
             Some(Commands::Config { command }) => {

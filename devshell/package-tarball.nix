@@ -19,6 +19,7 @@ runCommand "${name}-${version}-${target}.tar.gz" { } ''
   cp -r ${clipcat-distro}/share/bash-completion "$staging/share/"
   cp -r ${clipcat-distro}/share/fish "$staging/share/"
   cp -r ${clipcat-distro}/share/zsh "$staging/share/"
+  cp -r ${clipcat-distro}/share/nushell "$staging/share/"
 
   ${lib.optionalString includeGui ''
     cp ${clipcat-distro}/bin/clipcat-gui "$staging/bin/"
