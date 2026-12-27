@@ -938,19 +938,6 @@ finder = "rofi"
 # Increase this value if you encounter "message length too large" errors with large clipboard entries.
 grpc_max_message_size = 8388608
 
-[log]
-# Emit log messages to a log file.
-# Delete this line to disable logging to a file.
-file_path = "/path/to/log/file"
-# Emit log messages to systemd-journald.
-emit_journald = true
-# Emit log messages to stdout.
-emit_stdout = false
-# Emit log messages to stderr.
-emit_stderr = false
-# Log level.
-level = "INFO"
-
 # Options for "rofi".
 [rofi]
 # Length of line.
@@ -993,6 +980,19 @@ extra_arguments = [
 program = "fzf"
 # Arguments for calling the external program.
 args = []
+
+[log]
+# Emit log messages to a log file.
+# Delete this line to disable logging to a file.
+file_path = "/path/to/log/file"
+# Emit log messages to systemd-journald.
+emit_journald = true
+# Emit log messages to stdout.
+emit_stdout = false
+# Emit log messages to stderr.
+emit_stderr = false
+# Log level.
+level = "INFO"
 
 ```
 
