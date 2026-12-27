@@ -1113,8 +1113,10 @@ Clipcat can watch any combination of these selections using `enable_clipboard`, 
 > - `--no-clipboard`: Don't watch the clipboard selection
 > - `--no-primary`: Don't watch the primary selection
 > - `--no-secondary`: Don't watch the secondary selection
+> - `--await-new` (alias: `--skip-initial`): Skip the initial clipboard state and only report a new change after startup
 >
 > Example: `clipcat-notify --no-primary` to only watch the clipboard selection.
+> Example: `clipcat-notify --await-new --no-primary` to wait for a new clipboard change (ignoring the current selection state).
 
 ## Troubleshooting
 
