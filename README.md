@@ -647,11 +647,9 @@ For default runtime/cache/data/state file locations and legacy-path compatibilit
 # Run as a traditional UNIX daemon.
 daemonize = true
 
-# Maximum number of clips in history.
-max_history = 50
-
-# Clears the history on startup when set to true.
-clear_history_on_start = false
+# File path for the PID file.
+# If this value is omitted, `clipcatd` will place the PID file in `$XDG_RUNTIME_DIR/clipcat/clipcatd/pid`.
+#pid_file = "/run/user/<user-id>/clipcat/clipcatd/pid"
 
 # Time window (milliseconds) for collapsing incremental selection updates of the
 # same clipboard kind. Some applications (e.g. Chrome, VSCode, Meld) update the
@@ -661,10 +659,27 @@ clear_history_on_start = false
 # Applies to both primary and clipboard selections. Set to 0 to disable.
 primary_threshold_ms = 5000
 
+# Directory for loading snippets.
+# Default: $XDG_DATA_HOME/clipcat/clipcatd/snippets.
+#snippet_directory = "/home/<username>/.local/share/clipcat/clipcatd/snippets"
+
 # Maximum character-count difference for incremental deduplication.
 # Omit (or set to null) for no limit (default). Set to a small number (e.g. 1)
 # to only collapse single-character incremental updates.
 #max_incremental_change_chars = 1
+
+# Maximum number of clips in history.
+max_history = 50
+
+# Clears the history on startup when set to true.
+clear_history_on_start = false
+
+# File path for clip history.
+# If this value is omitted, `clipcatd` will persist history in `$XDG_STATE_HOME/clipcat/clipcatd/history`.
+#history_file_path = "/home/<username>/.local/state/clipcat/clipcatd/history"
+
+# How often (seconds) history is flushed to disk. Use 0 to disable periodic flush.
+#history_flush_interval_seconds = 30
 
 # Legacy toggle: synchronize clipboard and primary selections in both directions.
 # Ignored when `[selection_sync]` is set.
@@ -680,21 +695,6 @@ primary_threshold_ms = 5000
 clipboard = ["primary", "secondary"]
 primary   = ["clipboard", "secondary"]
 secondary = ["clipboard", "primary"]
-
-# How often (seconds) history is flushed to disk. Use 0 to disable periodic flush.
-#history_flush_interval_seconds = 30
-
-# File path for clip history.
-# If this value is omitted, `clipcatd` will persist history in `$XDG_STATE_HOME/clipcat/clipcatd/history`.
-#history_file_path = "/home/<username>/.local/state/clipcat/clipcatd/history"
-
-# Directory for loading snippets.
-# Default: $XDG_DATA_HOME/clipcat/clipcatd/snippets.
-#snippet_directory = "/home/<username>/.local/share/clipcat/clipcatd/snippets"
-
-# File path for the PID file.
-# If this value is omitted, `clipcatd` will place the PID file in `$XDG_RUNTIME_DIR/clipcat/clipcatd/pid`.
-#pid_file = "/run/user/<user-id>/clipcat/clipcatd/pid"
 
 [log]
 # Emit log messages to a log file.
@@ -740,6 +740,15 @@ sensitive_mime_types = ["x-kde-passwordManagerHint"]
 # The regular expression engine is powered by https://github.com/rust-lang/regex.
 denied_text_regex_patterns = []
 
+# Ignore text clips with a length less than or equal to `filter_text_min_length`, in characters (Unicode scalar value), not bytes.
+filter_text_min_length = 1
+
+# Ignore text clips with a length greater than `filter_text_max_length`, in characters (Unicode scalar value), not bytes.
+filter_text_max_length = 20000000
+
+# Ignore image clips with a size greater than `filter_image_max_size`, in bytes.
+filter_image_max_size = 5242880
+
 # Optional capture-time text transforms (plaintext only), applied in order.
 # These run after sensitive MIME checks and before deny/size filters and deduplication.
 # Default: [] (disabled)
@@ -759,15 +768,6 @@ denied_text_regex_patterns = []
 # type = "replace_regex"
 # pattern = "(?i)example"
 # replacement = "redacted"
-
-# Ignore text clips with a length less than or equal to `filter_text_min_length`, in characters (Unicode scalar value), not bytes.
-filter_text_min_length = 1
-
-# Ignore text clips with a length greater than `filter_text_max_length`, in characters (Unicode scalar value), not bytes.
-filter_text_max_length = 20000000
-
-# Ignore image clips with a size greater than `filter_image_max_size`, in bytes.
-filter_image_max_size = 5242880
 
 [grpc]
 # Enable gRPC over HTTP.
