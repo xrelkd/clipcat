@@ -77,17 +77,17 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
 
     let snippet_manager =
         snippets::SnippetManager::start(&config.snippets, config.snippet_directory.clone()).await?;
-    let initial_clips = snippet_manager.initial_clips().await;
+    let initial_clips = snippet_manager.initial_clips();
 
     let snippet_count = initial_clips.len();
     if snippet_count > 0 {
         tracing::info!("{snippet_count} snippet(s) loaded");
     }
 
-    tracing::info!("History file path: `{path}`", path = config.history_file_path.display());
-    let history_persistence = Persistence::new(&config.history_file_path)
-        .await
-        .context(error::CreateHistoryRepositorySnafu)?;
+    let history_file_path = resolve_history_persistence_path(&config.history_file_path).await;
+    tracing::info!("History file path: `{path}`", path = history_file_path.display());
+    let history_persistence =
+        Persistence::new(&history_file_path).await.context(error::CreateHistoryRepositorySnafu)?;
 
     let history_clips = if config.clear_history_on_start {
         tracing::info!("Clearing history at `{path}`", path = history_persistence.path().display());
@@ -98,13 +98,13 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
     } else {
         tracing::info!("Load history from `{path}`", path = history_persistence.path().display());
         history_persistence
-            .load()
+            .load(config.max_history)
             .await
             .map_err(|err| {
                 tracing::error!(
                     "Could not load history, data might be corrupted, please remove `{path}`, \
                      error: {err}",
-                    path = config.history_file_path.display()
+                    path = history_persistence.path().display()
                 );
             })
             .unwrap_or_default()
@@ -134,7 +134,8 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
             primary_threshold: config.primary_threshold,
             max_incremental_change_chars: config.max_incremental_change_chars,
         },
-    );
+    )
+    .with_image_store(history_persistence.image_store());
     let coordinator = Coordinator::new(
         memory_store,
         history_persistence,
@@ -147,11 +148,11 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
         },
     );
 
-    tracing::info!("Import {clip_count} clip(s) into MemoryStore");
-    coordinator.import(&history_clips).await;
-
     tracing::info!("Import {snippet_count} snippet(s) into MemoryStore");
     coordinator.insert_snippets(&initial_clips).await;
+
+    tracing::info!("Import {clip_count} clip(s) into MemoryStore");
+    coordinator.import(&history_clips).await;
 
     Ok(RuntimeComponents {
         coordinator,
@@ -161,6 +162,61 @@ async fn init_runtime_components(config: &Config) -> Result<RuntimeComponents> {
     })
 }
 
+async fn resolve_history_persistence_path(configured: &Path) -> PathBuf {
+    let new_default = clipcat_base::paths::daemon_history_file_path();
+    let legacy = clipcat_base::paths::legacy_daemon_history_file_path();
+    resolve_history_persistence_path_with(configured, &new_default, &legacy).await
+}
+
+async fn resolve_history_persistence_path_with(
+    configured: &Path,
+    new_default: &Path,
+    legacy_default: &Path,
+) -> PathBuf {
+    if configured != new_default {
+        return configured.to_path_buf();
+    }
+
+    let new_exists = tokio::fs::try_exists(configured).await.unwrap_or(false);
+    if new_exists {
+        return configured.to_path_buf();
+    }
+    let legacy_exists = tokio::fs::try_exists(legacy_default).await.unwrap_or(false);
+    if !legacy_exists {
+        return configured.to_path_buf();
+    }
+
+    if let Some(parent) = configured.parent() {
+        drop(tokio::fs::create_dir_all(parent).await);
+    }
+    if tokio::fs::rename(legacy_default, configured).await.is_ok() {
+        tracing::info!(
+            "Migrated legacy history file from `{}` to `{}`",
+            legacy_default.display(),
+            configured.display()
+        );
+        return configured.to_path_buf();
+    }
+    match tokio::fs::copy(legacy_default, configured).await {
+        Ok(_) => {
+            drop(tokio::fs::remove_file(legacy_default).await);
+            tracing::info!(
+                "Migrated legacy history file from `{}` to `{}`",
+                legacy_default.display(),
+                configured.display()
+            );
+            configured.to_path_buf()
+        }
+        Err(err) => {
+            tracing::warn!(
+                "Failed to migrate legacy history file from `{}` to `{}`: {err}; using legacy path",
+                legacy_default.display(),
+                configured.display()
+            );
+            legacy_default.to_path_buf()
+        }
+    }
+}
 /// # Errors
 ///
 /// This function will return an error if the server fails to start.
@@ -370,6 +426,28 @@ async fn bind_unix_listener(path: &Path) -> Result<UnixListener> {
     }
 }
 
+async fn cleanup_stale_legacy_grpc_socket(configured: &Path) {
+    let new_default = clipcat_base::paths::daemon_grpc_socket_path();
+    if configured != new_default {
+        return;
+    }
+    let legacy = clipcat_base::paths::legacy_daemon_grpc_socket_path();
+    if legacy == new_default {
+        return;
+    }
+    match tokio::net::UnixStream::connect(&legacy).await {
+        Ok(_stream) => {
+            tracing::warn!(
+                "Legacy gRPC socket `{}` is still accepting connections; leaving it in place",
+                legacy.display()
+            );
+        }
+        Err(_err) => {
+            drop(tokio::fs::remove_file(&legacy).await);
+        }
+    }
+}
+
 fn create_grpc_local_socket_server_future(
     local_socket: PathBuf,
     grpc_access_token: Option<String>,
@@ -379,6 +457,7 @@ fn create_grpc_local_socket_server_future(
 ) -> Pin<Box<dyn Future<Output = ExitStatus<Error>> + Send>> {
     async move {
         tracing::info!("Listen Clipcat gRPC endpoint on {}", local_socket.display());
+        cleanup_stale_legacy_grpc_socket(&local_socket).await;
         if let Some(local_socket_parent) = local_socket.parent()
             && let Err(err) = tokio::fs::create_dir_all(&local_socket_parent)
                 .await
@@ -592,7 +671,7 @@ async fn serve_dbus(
 
 #[cfg(test)]
 mod tests {
-    use super::bind_unix_listener;
+    use super::{bind_unix_listener, resolve_history_persistence_path_with};
 
     #[tokio::test]
     async fn bind_unix_listener_removes_stale_socket() {
@@ -612,5 +691,62 @@ mod tests {
 
         assert!(bind_unix_listener(&path).await.is_err());
         assert!(path.exists());
+    }
+
+    #[tokio::test]
+    async fn history_migration_uses_legacy_when_new_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let new_default = dir.path().join("state/clipcatd/history");
+        let legacy = dir.path().join("cache/clipcatd-history");
+        tokio::fs::create_dir_all(legacy.parent().expect("legacy parent"))
+            .await
+            .expect("create legacy dir");
+        tokio::fs::write(&legacy, b"old").await.expect("write legacy history");
+
+        let resolved =
+            resolve_history_persistence_path_with(&new_default, &new_default, &legacy).await;
+        assert_eq!(resolved, new_default);
+        assert!(new_default.exists());
+        assert!(!legacy.exists());
+        assert_eq!(tokio::fs::read(&new_default).await.expect("read new"), b"old");
+    }
+
+    #[tokio::test]
+    async fn history_migration_respects_custom_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let configured = dir.path().join("custom-history");
+        let new_default = dir.path().join("state/clipcatd/history");
+        let legacy = dir.path().join("cache/clipcatd-history");
+        tokio::fs::create_dir_all(legacy.parent().expect("legacy parent"))
+            .await
+            .expect("create legacy dir");
+        tokio::fs::write(&legacy, b"old").await.expect("write legacy history");
+
+        let resolved =
+            resolve_history_persistence_path_with(&configured, &new_default, &legacy).await;
+        assert_eq!(resolved, configured);
+        assert!(!new_default.exists());
+        assert!(legacy.exists());
+    }
+
+    #[tokio::test]
+    async fn history_migration_prefers_new_default_when_present() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let new_default = dir.path().join("state/clipcatd/history");
+        let legacy = dir.path().join("cache/clipcatd-history");
+        tokio::fs::create_dir_all(new_default.parent().expect("new parent"))
+            .await
+            .expect("create new dir");
+        tokio::fs::create_dir_all(legacy.parent().expect("legacy parent"))
+            .await
+            .expect("create legacy dir");
+        tokio::fs::write(&new_default, b"new").await.expect("write new history");
+        tokio::fs::write(&legacy, b"old").await.expect("write legacy history");
+
+        let resolved =
+            resolve_history_persistence_path_with(&new_default, &new_default, &legacy).await;
+        assert_eq!(resolved, new_default);
+        assert_eq!(tokio::fs::read(&new_default).await.expect("read new"), b"new");
+        assert_eq!(tokio::fs::read(&legacy).await.expect("read legacy"), b"old");
     }
 }

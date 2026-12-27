@@ -16,7 +16,7 @@ WantedBy=graphical-session.target
 
 [Service]
 # NOTE: We assume that your `clipcatd` is located at `/usr/bin/clipcatd`.
-ExecStartPre=/bin/rm -f %t/clipcat/grpc.sock
+ExecStartPre=/bin/rm -f %t/clipcat/clipcatd/grpc.sock
 ExecStart=/usr/bin/clipcatd --no-daemon --replace
 Restart=on-failure
 Type=simple

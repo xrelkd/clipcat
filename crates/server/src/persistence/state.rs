@@ -19,8 +19,8 @@ impl State {
         self.driver.remove(id).await
     }
 
-    pub(super) async fn load(&mut self) -> Result<Vec<ClipEntry>, Error> {
-        self.driver.load().await
+    pub(super) async fn load(&mut self, capacity: usize) -> Result<Vec<ClipEntry>, Error> {
+        self.driver.load(capacity).await
     }
 
     pub(super) async fn save(&mut self, data: &[ClipEntry]) -> Result<(), Error> {

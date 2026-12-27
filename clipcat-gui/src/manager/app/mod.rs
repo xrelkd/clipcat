@@ -57,6 +57,8 @@ pub(super) struct ManagerApp {
     pub(super) page: ManagerPage,
     pub(super) daemon_status: DaemonStatus,
     pub(super) ui_state: ManagerUiState,
+    pub(super) activity_rank: HashMap<u64, u64>,
+    pub(super) next_activity_rank: u64,
 }
 
 impl ManagerApp {
@@ -76,7 +78,13 @@ impl ManagerApp {
         let sort_key = launch.ui_state.sort_key;
         let sort_direction = launch.ui_state.sort_direction;
         let type_filter = launch.ui_state.type_filter;
-        Self::sort_clips_with(clips.as_mut_slice(), sort_key, sort_direction);
+        let (activity_rank, next_activity_rank) = Self::build_activity_ranks(&clips);
+        Self::sort_clips_with_activity(
+            clips.as_mut_slice(),
+            sort_key,
+            sort_direction,
+            &activity_rank,
+        );
         let selected = clips.first().map(|clip| clip.id);
         let daemon_status = DaemonStatus {
             server_endpoint: launch.server_endpoint,
@@ -115,6 +123,8 @@ impl ManagerApp {
             page: launch.page,
             daemon_status,
             ui_state,
+            activity_rank,
+            next_activity_rank,
         };
         if app.page == ManagerPage::Status {
             app.refresh_daemon_status();

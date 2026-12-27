@@ -638,6 +638,8 @@ Use `config default` to see all available settings with defaults, `config show` 
 | `clipcat-menu` | `$XDG_CONFIG_HOME/clipcat/clipcat-menu.toml` |
 | `clipcat-gui`  | `$XDG_CONFIG_HOME/clipcat/clipcat-gui.toml`  |
 
+For default runtime/cache/data/state file locations and legacy-path compatibility after upgrades, see [Paths](docs/PATHS.md).
+
 <details>
     <summary>Configuration for <b>clipcatd</b></summary>
 
@@ -645,11 +647,9 @@ Use `config default` to see all available settings with defaults, `config show` 
 # Run as a traditional UNIX daemon.
 daemonize = true
 
-# Maximum number of clips in history.
-max_history = 50
-
-# Clears the history on startup when set to true.
-clear_history_on_start = false
+# File path for the PID file.
+# If this value is omitted, `clipcatd` will place the PID file in `$XDG_RUNTIME_DIR/clipcat/clipcatd/pid`.
+#pid_file = "/run/user/<user-id>/clipcat/clipcatd/pid"
 
 # Time window (milliseconds) for collapsing incremental selection updates of the
 # same clipboard kind. Some applications (e.g. Chrome, VSCode, Meld) update the
@@ -659,10 +659,27 @@ clear_history_on_start = false
 # Applies to both primary and clipboard selections. Set to 0 to disable.
 primary_threshold_ms = 5000
 
+# Directory for loading snippets.
+# Default: $XDG_DATA_HOME/clipcat/clipcatd/snippets.
+#snippet_directory = "/home/<username>/.local/share/clipcat/clipcatd/snippets"
+
 # Maximum character-count difference for incremental deduplication.
 # Omit (or set to null) for no limit (default). Set to a small number (e.g. 1)
 # to only collapse single-character incremental updates.
 #max_incremental_change_chars = 1
+
+# Maximum number of clips in history.
+max_history = 50
+
+# Clears the history on startup when set to true.
+clear_history_on_start = false
+
+# File path for clip history.
+# If this value is omitted, `clipcatd` will persist history in `$XDG_STATE_HOME/clipcat/clipcatd/history`.
+#history_file_path = "/home/<username>/.local/state/clipcat/clipcatd/history"
+
+# How often (seconds) history is flushed to disk. Use 0 to disable periodic flush.
+#history_flush_interval_seconds = 30
 
 # Legacy toggle: synchronize clipboard and primary selections in both directions.
 # Ignored when `[selection_sync]` is set.
@@ -678,21 +695,6 @@ primary_threshold_ms = 5000
 clipboard = ["primary", "secondary"]
 primary   = ["clipboard", "secondary"]
 secondary = ["clipboard", "primary"]
-
-# How often (seconds) history is flushed to disk. Use 0 to disable periodic flush.
-#history_flush_interval_seconds = 30
-
-# File path for clip history.
-# If this value is omitted, `clipcatd` will persist history in `$XDG_CACHE_HOME/clipcat/clipcatd-history`.
-#history_file_path = "/home/<username>/.cache/clipcat/clipcatd-history"
-
-# Directory for loading snippets.
-# Default: $XDG_DATA_HOME/clipcat/snippets.
-#snippet_directory = "/home/<username>/.local/share/clipcat/snippets"
-
-# File path for the PID file.
-# If this value is omitted, `clipcatd` will place the PID file in `$XDG_RUNTIME_DIR/clipcatd.pid`.
-#pid_file = "/run/user/<user-id>/clipcatd.pid"
 
 [log]
 # Emit log messages to a log file.
@@ -738,6 +740,15 @@ sensitive_mime_types = ["x-kde-passwordManagerHint"]
 # The regular expression engine is powered by https://github.com/rust-lang/regex.
 denied_text_regex_patterns = []
 
+# Ignore text clips with a length less than or equal to `filter_text_min_length`, in characters (Unicode scalar value), not bytes.
+filter_text_min_length = 1
+
+# Ignore text clips with a length greater than `filter_text_max_length`, in characters (Unicode scalar value), not bytes.
+filter_text_max_length = 20000000
+
+# Ignore image clips with a size greater than `filter_image_max_size`, in bytes.
+filter_image_max_size = 5242880
+
 # Optional capture-time text transforms (plaintext only), applied in order.
 # These run after sensitive MIME checks and before deny/size filters and deduplication.
 # Default: [] (disabled)
@@ -758,15 +769,6 @@ denied_text_regex_patterns = []
 # pattern = "(?i)example"
 # replacement = "redacted"
 
-# Ignore text clips with a length less than or equal to `filter_text_min_length`, in characters (Unicode scalar value), not bytes.
-filter_text_min_length = 1
-
-# Ignore text clips with a length greater than `filter_text_max_length`, in characters (Unicode scalar value), not bytes.
-filter_text_max_length = 20000000
-
-# Ignore image clips with a size greater than `filter_image_max_size`, in bytes.
-filter_image_max_size = 5242880
-
 [grpc]
 # Enable gRPC over HTTP.
 enable_http = true
@@ -781,8 +783,8 @@ host = "127.0.0.1"
 port = 45045
 
 # Path for the Unix domain socket.
-# If this value is omitted, `clipcatd` will place the socket in `$XDG_RUNTIME_DIR/clipcat/grpc.sock`.
-#local_socket = "/run/user/<user-id>/clipcat/grpc.sock"
+# If this value is omitted, `clipcatd` will place the socket in `$XDG_RUNTIME_DIR/clipcat/clipcatd/grpc.sock`.
+#local_socket = "/run/user/<user-id>/clipcat/clipcatd/grpc.sock"
 
 # Optional access token for gRPC clients.
 #access_token = ""
@@ -893,9 +895,9 @@ fn sieve_primes(n: usize) -> Vec<usize> {
 ```toml
 # Server endpoint.
 # `clipcatctl` connects to the server via a Unix domain socket if `server_endpoint` is a file path, such as:
-# "/run/user/<user-id>/clipcat/grpc.sock".
+# "/run/user/<user-id>/clipcat/clipcatd/grpc.sock".
 # It connects via HTTP if `server_endpoint` is a URL, like: "http://127.0.0.1:45045".
-server_endpoint = "/run/user/<user-id>/clipcat/grpc.sock"
+server_endpoint = "/run/user/<user-id>/clipcat/clipcatd/grpc.sock"
 
 # Maximum gRPC message size in bytes that can be received from the server.
 # The default value is 8MB (8 * 1024 * 1024 bytes).
@@ -924,9 +926,9 @@ level = "INFO"
 ```toml
 # Server endpoint
 # The `clipcat-menu` connects to the server via a Unix domain socket if `server_endpoint` is a file path, such as:
-# "/run/user/<user-id>/clipcat/grpc.sock".
+# "/run/user/<user-id>/clipcat/clipcatd/grpc.sock".
 # It connects via HTTP if `server_endpoint` is a URL, like: "http://127.0.0.1:45045".
-server_endpoint = "/run/user/<user-id>/clipcat/grpc.sock"
+server_endpoint = "/run/user/<user-id>/clipcat/clipcatd/grpc.sock"
 
 # The default finder to invoke when no "--finder=<finder>" option is provided.
 finder = "rofi"
@@ -935,19 +937,6 @@ finder = "rofi"
 # The default value is 8MB (8 * 1024 * 1024 bytes).
 # Increase this value if you encounter "message length too large" errors with large clipboard entries.
 grpc_max_message_size = 8388608
-
-[log]
-# Emit log messages to a log file.
-# Delete this line to disable logging to a file.
-file_path = "/path/to/log/file"
-# Emit log messages to systemd-journald.
-emit_journald = true
-# Emit log messages to stdout.
-emit_stdout = false
-# Emit log messages to stderr.
-emit_stderr = false
-# Log level.
-level = "INFO"
 
 # Options for "rofi".
 [rofi]
@@ -992,6 +981,19 @@ program = "fzf"
 # Arguments for calling the external program.
 args = []
 
+[log]
+# Emit log messages to a log file.
+# Delete this line to disable logging to a file.
+file_path = "/path/to/log/file"
+# Emit log messages to systemd-journald.
+emit_journald = true
+# Emit log messages to stdout.
+emit_stdout = false
+# Emit log messages to stderr.
+emit_stderr = false
+# Log level.
+level = "INFO"
+
 ```
 
 </details>
@@ -1002,7 +1004,7 @@ args = []
 ```toml
 [daemon]
 # gRPC endpoint of the `clipcatd` daemon.
-endpoint = "/tmp/clipcat/grpc.sock"
+endpoint = "/run/user/<user-id>/clipcat/clipcatd/grpc.sock"
 
 # Maximum gRPC message size (in bytes) accepted from the server.
 grpc_max_message_size = 16777216

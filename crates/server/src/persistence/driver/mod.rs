@@ -2,12 +2,13 @@ mod fs;
 
 use clipcat_base::ClipEntry;
 
-pub use self::fs::FileSystemDriver;
+pub use self::fs::{FileSystemDriver, ImageStore};
 use crate::persistence::Error;
 
 #[async_trait::async_trait]
 pub trait Driver: Send + Sync {
-    async fn load(&mut self) -> Result<Vec<ClipEntry>, Error>;
+    /// Loads at most `capacity` clips, newest-first by copy/use order.
+    async fn load(&mut self, capacity: usize) -> Result<Vec<ClipEntry>, Error>;
 
     async fn save(&mut self, clip_entry: &[ClipEntry]) -> Result<(), Error>;
 

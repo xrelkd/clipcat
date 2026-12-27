@@ -9,7 +9,7 @@ use clap::Parser;
 
 use super::{
     Cli, Commands, ConfigCommand, PidFile, existing_clipcatd_pid, init_config_file,
-    is_running_clipcatd, terminate_instance,
+    is_running_clipcatd, pid_file_candidates_for, terminate_instance,
 };
 
 const FAKE_DAEMON_ENV: &str = "CLIPCATD_TEST_FAKE_DAEMON";
@@ -94,6 +94,22 @@ fn unrelated_live_process_is_not_terminated() {
     assert_eq!(existing_clipcatd_pid(&pid_file).expect("check pid file"), None);
     assert!(!pid_file.exists());
     assert_eq!(daemon.0.try_wait().expect("wait"), None);
+}
+
+#[test]
+fn pid_file_candidates_include_legacy_only_for_new_default() {
+    let new_default = std::path::PathBuf::from("/run/user/2049/clipcat/clipcatd/pid");
+    let legacy = std::path::PathBuf::from("/run/user/2049/clipcatd.pid");
+
+    let candidates = pid_file_candidates_for(&new_default, &new_default, &legacy);
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].path(), new_default.as_path());
+    assert_eq!(candidates[1].path(), legacy.as_path());
+
+    let custom = std::path::PathBuf::from("/tmp/custom.pid");
+    let candidates = pid_file_candidates_for(&custom, &new_default, &legacy);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].path(), custom.as_path());
 }
 
 #[test]

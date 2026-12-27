@@ -15,7 +15,6 @@ use std::{
     time::Duration,
 };
 
-use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 
@@ -41,6 +40,9 @@ pub struct Config {
     /// Set to 0 to disable time-based deduplication.
     pub primary_threshold_ms: i64,
 
+    #[serde(default = "Config::default_snippet_directory")]
+    pub snippet_directory: PathBuf,
+
     /// Maximum character-count difference allowed when collapsing incremental
     /// selection updates. Omit for no limit (default); only the time window and
     /// prefix/suffix relation apply. Set to a small number (e.g. 1) to
@@ -52,6 +54,11 @@ pub struct Config {
 
     pub clear_history_on_start: bool,
 
+    pub history_file_path: PathBuf,
+
+    #[serde(default = "Config::default_history_flush_interval_seconds")]
+    pub history_flush_interval_seconds: u64,
+
     pub synchronize_selection_with_clipboard: bool,
 
     /// Fine-grained selection synchronization rules.
@@ -61,14 +68,6 @@ pub struct Config {
     /// selections to update when a clip is captured from that source selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection_sync: Option<SelectionSyncConfig>,
-
-    pub history_file_path: PathBuf,
-
-    #[serde(default = "Config::default_snippet_directory")]
-    pub snippet_directory: PathBuf,
-
-    #[serde(default = "Config::default_history_flush_interval_seconds")]
-    pub history_flush_interval_seconds: u64,
 
     pub log: clipcat_cli::config::LogConfig,
 
@@ -158,28 +157,11 @@ impl Config {
 
     #[inline]
     pub fn default_history_file_path() -> PathBuf {
-        let base_dirs = BaseDirs::new().expect("`BaseDirs::new` always success");
-        [
-            PathBuf::from(base_dirs.cache_dir()),
-            PathBuf::from(clipcat_base::PROJECT_NAME),
-            PathBuf::from(clipcat_base::DAEMON_HISTORY_FILE_NAME),
-        ]
-        .into_iter()
-        .collect()
+        clipcat_base::paths::daemon_history_file_path()
     }
 
     #[inline]
-    pub fn default_snippet_directory() -> PathBuf {
-        const DEFAULT_SNIPPET_DIRECTORY_NAME: &str = "snippets";
-        let base_dirs = BaseDirs::new().expect("`BaseDirs::new` always success");
-        [
-            PathBuf::from(base_dirs.data_dir()),
-            PathBuf::from(clipcat_base::PROJECT_NAME),
-            PathBuf::from(DEFAULT_SNIPPET_DIRECTORY_NAME),
-        ]
-        .into_iter()
-        .collect()
-    }
+    pub fn default_snippet_directory() -> PathBuf { clipcat_base::paths::daemon_snippets_dir() }
 
     #[inline]
     pub const fn default_synchronize_selection_with_clipboard() -> bool { true }
@@ -197,15 +179,7 @@ impl Config {
     pub const fn default_history_flush_interval_seconds() -> u64 { 30 }
 
     #[inline]
-    pub fn default_pid_file_path() -> PathBuf {
-        let base_dirs = BaseDirs::new().expect("`BaseDirs::new` always success");
-        [
-            base_dirs.runtime_dir().map_or_else(std::env::temp_dir, PathBuf::from),
-            PathBuf::from(format!("{}.pid", clipcat_base::DAEMON_PROGRAM_NAME)),
-        ]
-        .into_iter()
-        .collect()
-    }
+    pub fn default_pid_file_path() -> PathBuf { clipcat_base::paths::daemon_pid_file_path() }
 
     #[inline]
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self, Error> {

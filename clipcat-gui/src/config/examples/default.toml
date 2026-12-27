@@ -11,9 +11,9 @@
 [daemon]
 # gRPC endpoint of clipcatd.
 # Default: the local Unix socket path for the current user
-# (e.g. "unix:///run/user/<uid>/clipcat/grpc.sock"), with a localhost fallback.
+# (e.g. "unix:///run/user/<uid>/clipcat/clipcatd/grpc.sock"), with a localhost fallback.
 # Uncomment to pin a fixed endpoint:
-#endpoint = "unix:///run/user/<uid>/clipcat/grpc.sock"
+#endpoint = "unix:///run/user/<uid>/clipcat/clipcatd/grpc.sock"
 #endpoint = "http://127.0.0.1:45045"
 
 # Optional access token for authenticating with clipcatd.

@@ -2,7 +2,7 @@ pub mod config;
 mod error;
 mod state;
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use clipcat_base::{ClipEntry, ClipEntryMetadata, ClipboardKind};
 use snafu::ResultExt;
@@ -10,7 +10,9 @@ use tokio::sync::{Mutex, broadcast};
 
 use self::state::ClipStoreState;
 pub use self::{config::Config, error::Error};
-use crate::{platform_clipboard::PlatformClipboard, snippets::LoadedSnippet};
+use crate::{
+    persistence::ImageStore, platform_clipboard::PlatformClipboard, snippets::LoadedSnippet,
+};
 
 #[derive(Clone, Debug)]
 pub enum ClipStoreEvent {
@@ -25,11 +27,21 @@ pub enum ClipStoreEvent {
 #[derive(Clone)]
 pub struct MemoryStore {
     state: Arc<Mutex<ClipStoreState>>,
+    image_store: Option<ImageStore>,
 }
 
 impl MemoryStore {
     pub fn new(platform_clipboard: Arc<dyn PlatformClipboard>, config: Config) -> Self {
-        Self { state: Arc::new(Mutex::new(ClipStoreState::new(platform_clipboard, config))) }
+        Self {
+            state: Arc::new(Mutex::new(ClipStoreState::new(platform_clipboard, config))),
+            image_store: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_image_store(mut self, image_store: ImageStore) -> Self {
+        self.image_store = Some(image_store);
+        self
     }
 
     pub async fn subscribe(&self) -> broadcast::Receiver<ClipStoreEvent> {
@@ -56,10 +68,26 @@ impl MemoryStore {
         self.state.lock().await.list(preview_length)
     }
 
-    pub async fn get(&self, id: u64) -> Option<ClipEntry> { self.state.lock().await.get(id) }
+    pub async fn get(&self, id: u64) -> Option<ClipEntry> {
+        let (clip, snippet_path) = {
+            let state = self.state.lock().await;
+            let clip = state.get(id)?;
+            let snippet_path = state.snippet_path(id);
+            drop(state);
+            (clip, snippet_path)
+        };
+        Some(self.materialize(clip, snippet_path.as_deref()).await)
+    }
 
     pub async fn get_current_clip(&self, kind: ClipboardKind) -> Option<ClipEntry> {
-        self.state.lock().await.get_current_clip(kind)
+        let (clip, snippet_path) = {
+            let state = self.state.lock().await;
+            let clip = state.get_current_clip(kind)?;
+            let snippet_path = state.snippet_path(clip.id());
+            drop(state);
+            (clip, snippet_path)
+        };
+        Some(self.materialize(clip, snippet_path.as_deref()).await)
     }
 
     pub async fn insert(&self, data: ClipEntry) -> u64 { self.state.lock().await.insert(data) }
@@ -90,15 +118,17 @@ impl MemoryStore {
         id: u64,
         clipboard_kind: ClipboardKind,
     ) -> Result<Option<ClipEntry>, Error> {
-        let (platform_clipboard, clip) = {
+        let (platform_clipboard, clip, snippet_path) = {
             let mut state = self.state.lock().await;
             let clip = state.prepare_mark(id, clipboard_kind);
-            (state.platform_clipboard(), clip)
+            let snippet_path = state.snippet_path(id);
+            (state.platform_clipboard(), clip, snippet_path)
         };
 
         let Some(clip) = clip else {
             return Ok(None);
         };
+        let clip = self.materialize(clip, snippet_path.as_deref()).await;
 
         platform_clipboard
             .store(clipboard_kind, clip.as_ref().clone())
@@ -106,6 +136,40 @@ impl MemoryStore {
             .context(error::StoreClipboardContentSnafu)?;
         self.state.lock().await.emit_marked(id, clipboard_kind);
         Ok(Some(clip))
+    }
+
+    async fn materialize(&self, mut clip: ClipEntry, snippet_path: Option<&Path>) -> ClipEntry {
+        if !clip.is_image_deferred() {
+            return clip;
+        }
+
+        if let Some(store) = &self.image_store {
+            let store = store.clone();
+            let digest = clip.sha256_digest().to_vec();
+            if let Some(bytes) = store.load(&digest).await {
+                clip.materialize_image(bytes);
+                return clip;
+            }
+        }
+
+        if let Some(path) = snippet_path {
+            match tokio::fs::read(path).await {
+                Ok(data) => {
+                    clip.materialize_image(data.into());
+                    return clip;
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "Failed to read deferred snippet image `{}` (id: {id}): {err}",
+                        path.display(),
+                        id = clip.id()
+                    );
+                }
+            }
+        }
+
+        tracing::warn!("Missing image payload for deferred clip (id: {id})", id = clip.id());
+        clip
     }
 
     pub async fn is_snippet(&self, id: u64) -> bool { self.state.lock().await.is_snippet(id) }
@@ -186,17 +250,17 @@ mod tests {
 
         let n = 25;
         let clips = create_clips(n);
-        store.import(&clips).await;
+        // export/import contract: newest-first.
+        let mut newest_first = clips.clone();
+        newest_first.reverse();
+        store.import(&newest_first).await;
 
         assert_eq!(store.len().await, cap);
         assert_eq!(store.capacity().await, cap);
 
-        let mut exported = store.export(false).await;
-        exported.sort_unstable();
-        let mut clips = clips[(n - store.capacity().await)..].to_vec();
-        clips.sort_unstable();
-        assert_eq!(exported.len(), clips.len());
-        assert_eq!(exported, clips);
+        let exported = store.export(false).await;
+        let expected = newest_first[..store.capacity().await].to_vec();
+        assert_eq!(exported, expected);
     }
 
     #[tokio::test]
@@ -222,7 +286,9 @@ mod tests {
     #[tokio::test]
     async fn test_import() {
         let n = 10;
-        let mut clips = create_clips(n);
+        let clips = create_clips(n);
+        let mut newest_first = clips.clone();
+        newest_first.reverse();
         let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
         let store = MemoryStore::new(
             platform_clipboard,
@@ -233,18 +299,15 @@ mod tests {
             },
         );
 
-        store.import(&clips).await;
+        store.import(&newest_first).await;
         assert_eq!(store.len().await, n);
 
         assert!(store.get_current_clip(ClipboardKind::Clipboard).await.is_none());
         assert!(store.get_current_clip(ClipboardKind::Primary).await.is_none());
         assert_eq!(store.len().await, n);
 
-        let mut exported = store.export(false).await;
-        clips.sort_unstable();
-        exported.sort_unstable();
-
-        assert_eq!(exported.len(), clips.len());
+        let exported = store.export(false).await;
+        assert_eq!(exported, newest_first);
     }
 
     #[tokio::test]
@@ -504,6 +567,289 @@ mod tests {
         assert_eq!(store.len().await, 1);
         let current = store.get_current_clip(ClipboardKind::Clipboard).await.unwrap();
         assert_eq!(current.as_utf8_string(), "watching clipboard event");
+    }
+
+    #[tokio::test]
+    async fn test_ordering_clock_rollback_preserves_copy_sequence() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let t = time::macros::datetime!(2026-01-01 10:00:00 UTC);
+        let first =
+            ClipEntry::new(b"first", &mime::TEXT_PLAIN_UTF_8, ClipboardKind::Clipboard, Some(t))
+                .unwrap();
+        let second = ClipEntry::new(
+            b"second",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 02:00:00 UTC)),
+        )
+        .unwrap();
+        let third = ClipEntry::new(
+            b"third",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 01:00:00 UTC)),
+        )
+        .unwrap();
+
+        let _ = store.insert(first).await;
+        let _ = store.insert(second).await;
+        let _ = store.insert(third).await;
+
+        let listed = store.list(80).await.into_iter().map(|m| m.preview).collect::<Vec<_>>();
+        assert_eq!(listed, vec!["third", "second", "first"]);
+    }
+
+    #[tokio::test]
+    async fn test_ordering_recopied_clip_becomes_newest() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let alpha = ClipEntry::new(
+            b"alpha",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 10:00:00 UTC)),
+        )
+        .unwrap();
+        let beta = ClipEntry::new(
+            b"beta",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 09:00:00 UTC)),
+        )
+        .unwrap();
+        let alpha_again = ClipEntry::new(
+            b"alpha",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:30:00 UTC)),
+        )
+        .unwrap();
+
+        let _ = store.insert(alpha).await;
+        let _ = store.insert(beta).await;
+        let _ = store.insert(alpha_again).await;
+
+        let listed = store.list(80).await.into_iter().map(|m| m.preview).collect::<Vec<_>>();
+        assert_eq!(listed, vec!["alpha", "beta"]);
+    }
+
+    #[tokio::test]
+    async fn test_ordering_eviction_uses_copy_sequence_not_timestamp() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 3,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let a = ClipEntry::new(
+            b"A",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 10:00:00 UTC)),
+        )
+        .unwrap();
+        let b = ClipEntry::new(
+            b"B",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 02:00:00 UTC)),
+        )
+        .unwrap();
+        let c = ClipEntry::new(
+            b"C",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 01:00:00 UTC)),
+        )
+        .unwrap();
+        let a_again = ClipEntry::new(
+            b"A",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:30:00 UTC)),
+        )
+        .unwrap();
+        let d = ClipEntry::new(
+            b"D",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:10:00 UTC)),
+        )
+        .unwrap();
+
+        let _ = store.insert(a).await;
+        let _ = store.insert(b).await;
+        let _ = store.insert(c).await;
+        let _ = store.insert(a_again).await;
+        let _ = store.insert(d).await;
+
+        let listed = store.list(80).await.into_iter().map(|m| m.preview).collect::<Vec<_>>();
+        assert_eq!(listed, vec!["D", "A", "C"]);
+    }
+
+    #[tokio::test]
+    async fn test_ordering_mark_promotes_clip_to_newest() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let a = ClipEntry::new(
+            b"A",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 01:00:00 UTC)),
+        )
+        .unwrap();
+        let b = ClipEntry::new(
+            b"B",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 09:00:00 UTC)),
+        )
+        .unwrap();
+        let a_id = store.insert(a).await;
+        let _ = store.insert(b).await;
+
+        drop(store.mark(a_id, ClipboardKind::Clipboard).await.unwrap());
+
+        let listed = store.list(80).await.into_iter().map(|m| m.preview).collect::<Vec<_>>();
+        assert_eq!(listed, vec!["A", "B"]);
+    }
+
+    #[tokio::test]
+    async fn test_ordering_import_export_round_trip_preserves_order() {
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(
+            platform_clipboard,
+            Config {
+                capacity: 20,
+                primary_threshold: time::Duration::milliseconds(0),
+                max_incremental_change_chars: None,
+            },
+        );
+
+        let newest = ClipEntry::new(
+            b"newest",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:00:00 UTC)),
+        )
+        .unwrap();
+        let middle = ClipEntry::new(
+            b"middle",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 10:00:00 UTC)),
+        )
+        .unwrap();
+        let oldest = ClipEntry::new(
+            b"oldest",
+            &mime::TEXT_PLAIN_UTF_8,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 05:00:00 UTC)),
+        )
+        .unwrap();
+        let clips = vec![newest, middle, oldest];
+
+        store.import(&clips).await;
+        let exported = store.export(false).await;
+        assert_eq!(exported, clips);
+    }
+
+    #[tokio::test]
+    async fn test_get_materializes_deferred_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = clipcat_base::encode_raw_rgba_as_png(
+            2,
+            2,
+            &[10_u8, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255],
+        )
+        .unwrap();
+        let mut full =
+            ClipEntry::new(&png, &mime::IMAGE_PNG, ClipboardKind::Clipboard, None).unwrap();
+        let digest_hex = hex::encode(full.sha256_digest());
+        let image_dir = dir.path().join("images");
+        std::fs::create_dir_all(&image_dir).unwrap();
+        std::fs::write(image_dir.join(format!("{digest_hex}.png")), &png).unwrap();
+
+        full.defer_image_payload();
+        assert!(full.is_image_deferred());
+
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard, Config::default())
+            .with_image_store(crate::persistence::ImageStore::new(dir.path()));
+        let id = store.insert(full).await;
+
+        let got = store.get(id).await.unwrap();
+        assert!(!got.is_image_deferred());
+        assert_eq!(got.encoded().unwrap(), png);
+    }
+
+    #[tokio::test]
+    async fn test_get_materializes_deferred_snippet_image_from_source_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = clipcat_base::encode_raw_rgba_as_png(
+            2,
+            2,
+            &[1_u8, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255],
+        )
+        .unwrap();
+        let snippet_path = dir.path().join("snippet.png");
+        std::fs::write(&snippet_path, &png).unwrap();
+
+        let deferred = ClipEntry::new_deferred(
+            &png,
+            &mime::IMAGE_PNG,
+            ClipboardKind::Clipboard,
+            Some(time::macros::datetime!(2026-01-01 00:00:00 UTC)),
+        )
+        .unwrap();
+        assert!(deferred.is_image_deferred());
+
+        let platform_clipboard = Arc::new(LocalPlatformClipboard::new());
+        let store = MemoryStore::new(platform_clipboard, Config::default());
+        let id = store
+            .insert_snippet(crate::snippets::LoadedSnippet {
+                entry: deferred,
+                meta: clipcat_base::ClipSnippetMeta {
+                    name: "snippet.png".to_owned(),
+                    path: Some(snippet_path),
+                    writable: false,
+                    source_kind: clipcat_base::SnippetSourceKind::File,
+                },
+            })
+            .await;
+
+        let got = store.get(id).await.unwrap();
+        assert!(!got.is_image_deferred());
+        assert_eq!(got.encoded().unwrap(), png);
     }
 
     #[tokio::test]
