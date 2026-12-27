@@ -6,21 +6,24 @@ This document describes how to run `clipcatd` as a long-running service.
 
 Put the following snippet in `$XDG_CONFIG_HOME/systemd/user/clipcat.service`:
 
-```text
+```ini
 [Unit]
 Description=Clipcat Daemon
+After=graphical-session.target
 PartOf=graphical-session.target
-
-[Install]
-WantedBy=graphical-session.target
 
 [Service]
 # NOTE: We assume that your `clipcatd` is located at `/usr/bin/clipcatd`.
-ExecStartPre=/bin/rm -f %t/clipcat/clipcatd/grpc.sock
 ExecStart=/usr/bin/clipcatd --no-daemon --replace
 Restart=on-failure
 Type=simple
+
+[Install]
+WantedBy=graphical-session.target
 ```
+
+> [!NOTE]
+> Starting from `v0.31.0`, `clipcatd` automatically removes a stale local gRPC socket left by an unclean shutdown. Manual `rm -f` cleanup in `ExecStartPre` is no longer needed.
 
 Enable and start `clipcat` with the following commands:
 
