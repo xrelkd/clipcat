@@ -350,6 +350,28 @@ pkill clipcatd
 </details>
 
 <details>
+    <summary>Auto-paste after selection with <code>clipcat-menu</code></summary>
+
+`clipcat-menu` can optionally run an external command after a clip is inserted (`[after_insert]` in `clipcat-menu.toml`). Clipcat does not simulate key presses itself; it only executes the configured program.
+
+Common tools:
+
+| Environment | Tool      | Official link                             | Example `program` / `args`                                              |
+| ----------- | --------- | ----------------------------------------- | ----------------------------------------------------------------------- |
+| X11         | `xdotool` | <https://github.com/jordansissel/xdotool> | `program = "xdotool"`, `args = ["key", "--clearmodifiers", "ctrl+v"]`   |
+| Wayland     | `wtype`   | <https://github.com/atx/wtype>            | `program = "wtype"`, `args = ["-M", "ctrl", "-k", "v", "-m", "ctrl"]`   |
+| Wayland     | `ydotool` | <https://github.com/ReimuNotMoe/ydotool>  | `program = "ydotool"`, `args = ["key", "29:1", "47:1", "47:0", "29:0"]` |
+| Wayland     | `wdotool` | <https://github.com/cushycush/wdotool>    | `program = "wdotool"`, `args = ["key", "--clearmodifiers", "ctrl+v"]`   |
+
+Notes:
+
+- Verify the command manually in your desktop session first (for example, `wdotool key --clearmodifiers ctrl+v`). Wayland tools may require a running compositor/session and backend-specific permissions.
+- `ydotool` uses Linux input key codes; `wtype`/`wdotool` accept key names.
+- This hook runs only for `clipcat-menu insert` after a successful selection.
+
+</details>
+
+<details>
     <summary>Reacting to new clips with <code>clipcatctl tail</code></summary>
 
 `clipcatctl tail -f` streams each new clip's id and preview as it is
@@ -980,6 +1002,17 @@ extra_arguments = [
 program = "fzf"
 # Arguments for calling the external program.
 args = []
+
+# Optional command executed after a clip is successfully selected (auto-paste).
+# Disabled when unset.
+# Examples:
+#   X11 (xdotool):     program = "xdotool", args = ["key", "--clearmodifiers", "ctrl+v"]
+#   Wayland (wtype):   program = "wtype",   args = ["-M", "ctrl", "-k", "v", "-m", "ctrl"]
+#   Wayland (ydotool): program = "ydotool", args = ["key", "29:1", "47:1", "47:0", "29:0"]
+#   Wayland (wdotool): program = "wdotool", args = ["key", "--clearmodifiers", "ctrl+v"]
+# [after_insert]
+# program = "xdotool"
+# args = ["key", "--clearmodifiers", "ctrl+v"]
 
 [log]
 # Emit log messages to a log file.
