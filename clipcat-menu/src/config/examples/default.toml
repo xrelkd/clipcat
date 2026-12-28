@@ -72,9 +72,10 @@ args    = []
 # Optional command executed after a clip is successfully selected.
 # Useful for auto-paste. Disabled when unset.
 # Examples:
-#   X11 (xdotool):     program = "xdotool", args = ["key", "--clearmodifiers", "ctrl+v"]
-#   Wayland (wtype):   program = "wtype",   args = ["-M", "ctrl", "-k", "v", "-m", "ctrl"]
-#   Wayland (ydotool): program = "ydotool", args = ["key", "29:1", "47:1", "47:0", "29:0"]
+#   X11 (xdotool):       program = "xdotool", args = ["key", "--clearmodifiers", "ctrl+v"]
+#   Wayland (wtype):     program = "wtype",   args = ["-M", "ctrl", "-k", "v", "-m", "ctrl"]
+#   Wayland (ydotool):   program = "ydotool", args = ["key", "29:1", "47:1", "47:0", "29:0"]
+#   Wayland (wdotool):   program = "wdotool", args = ["key", "--clearmodifiers", "ctrl+v"]
 # [after_insert]
 # program = "xdotool"
 # args = ["key", "--clearmodifiers", "ctrl+v"]
