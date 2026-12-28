@@ -1,9 +1,10 @@
 mod config;
 
 use std::{
+    collections::HashSet,
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -32,6 +33,7 @@ pub struct Coordinator {
     notification: Notification,
     snippet_manager: SnippetManager,
     config: Config,
+    unsupported_sync_targets: Arc<Mutex<HashSet<ClipboardKind>>>,
 }
 
 enum Event {
@@ -59,6 +61,7 @@ impl Coordinator {
             notification,
             snippet_manager,
             config,
+            unsupported_sync_targets: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -140,6 +143,14 @@ impl Coordinator {
     #[inline]
     pub async fn insert_snippets(&self, snippets: &[LoadedSnippet]) {
         self.store.insert_snippets(snippets).await;
+    }
+
+    async fn handle_new_snippet(&self, snippet: LoadedSnippet) {
+        let previous_id = self.snippet_manager.upsert_loaded_snippet(&snippet).await;
+        self.insert_snippets(std::slice::from_ref(&snippet)).await;
+        if let Some(previous_id) = previous_id {
+            let _removed = self.store.remove(previous_id).await;
+        }
     }
 
     pub async fn remove(&self, id: u64) -> Result<bool, Error> {
@@ -318,29 +329,52 @@ impl Coordinator {
         }
     }
 
+    fn is_unsupported_sync_target(&self, kind: ClipboardKind) -> bool {
+        self.unsupported_sync_targets.lock().is_ok_and(|set| set.contains(&kind))
+    }
+
+    fn remember_unsupported_sync_target(&self, kind: ClipboardKind) -> bool {
+        self.unsupported_sync_targets.lock().is_ok_and(|mut set| set.insert(kind))
+    }
+
     async fn sync_clip_across_clipboards(&self, id: u64, source_kind: ClipboardKind) {
-        let target_kind = match source_kind {
-            ClipboardKind::Clipboard => ClipboardKind::Primary,
-            ClipboardKind::Primary => ClipboardKind::Clipboard,
-            ClipboardKind::Secondary => return,
-        };
+        for &target_kind in self.config.targets_for(source_kind) {
+            if target_kind == source_kind || self.is_unsupported_sync_target(target_kind) {
+                continue;
+            }
 
-        let should_sync =
-            self.get_current_clip(target_kind).await.is_none_or(|current| current.id() != id);
-        if !should_sync {
-            return;
-        }
+            let should_sync =
+                self.get_current_clip(target_kind).await.is_none_or(|current| current.id() != id);
+            if !should_sync {
+                continue;
+            }
 
-        if let Err(err) = self.mark(id, target_kind).await {
-            tracing::warn!("{err}");
+            if let Err(err) = self.mark(id, target_kind).await {
+                let is_unsupported = matches!(
+                    &err,
+                    MemoryStoreError::StoreClipboardContent {
+                        source: crate::platform_clipboard::Error::UnsupportedClipboardKind { .. }
+                    }
+                );
+                if is_unsupported {
+                    if self.remember_unsupported_sync_target(target_kind) {
+                        tracing::warn!(
+                            "Selection sync target {target_kind} is not supported on this \
+                             platform; disabling this target for future sync attempts"
+                        );
+                    } else {
+                        tracing::debug!(
+                            "Selection sync target {target_kind} is not supported on this \
+                             platform; skipping"
+                        );
+                    }
+                } else {
+                    tracing::warn!("Failed to synchronize clip {id} to {target_kind}: {err}");
+                }
+            }
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Event loop keeps control flow explicit; splitting would fragment shutdown/flush \
-                  logic"
-    )]
     pub async fn run(
         &self,
         handle: Handle<Error, true>,
@@ -425,7 +459,7 @@ impl Coordinator {
                     }
                 }
                 Event::NewSnippet(snippet) => {
-                    self.insert_snippets(std::slice::from_ref(&snippet)).await;
+                    self.handle_new_snippet(snippet).await;
                 }
                 Event::NewClip(clip) => {
                     tracing::debug!(
@@ -435,14 +469,8 @@ impl Coordinator {
                     );
 
                     match self.insert_normal(clip.clone()).await {
-                        Ok(id) => {
-                            if self.config.synchronize_selection_with_clipboard {
-                                self.sync_clip_across_clipboards(id, clip.kind()).await;
-                            }
-                        }
-                        Err(err) => {
-                            tracing::error!("{err}");
-                        }
+                        Ok(id) => self.sync_clip_across_clipboards(id, clip.kind()).await,
+                        Err(err) => tracing::error!("{err}"),
                     }
                 }
             }

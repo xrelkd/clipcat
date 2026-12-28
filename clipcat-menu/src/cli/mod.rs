@@ -10,7 +10,7 @@ use snafu::ResultExt;
 use tokio::runtime::Runtime;
 
 use crate::{
-    config::{Config, DEFAULT_CONFIG_TOML},
+    config::{CommandAction, Config, DEFAULT_CONFIG_TOML},
     error::{self, Error},
     finder::{FinderRunner, FinderType, MultiSelectionResult, SingleSelectionResult},
     shadow,
@@ -64,8 +64,9 @@ pub enum Commands {
         client: bool,
     },
 
-    #[clap(about = "Output shell completion code for the specified shell (bash, zsh, fish)")]
-    Completions { shell: clap_complete::Shell },
+    #[clap(about = "Output shell completion code for the specified shell (bash, elvish, fish, \
+                    powershell, zsh, nushell)")]
+    Completions { shell: clipcat_cli::completions::Shell },
 
     #[clap(about = "Print available text finders")]
     ListFinder,
@@ -153,7 +154,7 @@ impl Cli {
             Some(Commands::Completions { shell }) => {
                 let mut app = Self::command();
                 let bin_name = app.get_name().to_string();
-                clap_complete::generate(*shell, &mut app, bin_name, &mut std::io::stdout());
+                shell.generate(&mut app, &bin_name, &mut std::io::stdout());
                 return Ok(());
             }
             Some(Commands::Config { command }) => {
@@ -307,6 +308,7 @@ impl Cli {
             };
             let clips = client.list(config.preview_length).await?;
 
+            let after_insert = config.after_insert.as_ref();
             match commands {
                 Some(Commands::Version { .. }) => print_version(&client).await?,
                 Some(Commands::Insert { mut kinds }) => {
@@ -317,9 +319,18 @@ impl Cli {
                         kinds.dedup();
                     }
 
-                    insert_clip(&clips, &finder, &client, &kinds).await?;
+                    insert_clip(&clips, &finder, &client, &kinds, after_insert).await?;
                 }
-                None => insert_clip(&clips, &finder, &client, &[ClipboardKind::Clipboard]).await?,
+                None => {
+                    insert_clip(
+                        &clips,
+                        &finder,
+                        &client,
+                        &[ClipboardKind::Clipboard],
+                        after_insert,
+                    )
+                    .await?;
+                }
                 Some(Commands::Remove) => {
                     let result = finder.multiple_select(&clips).await?;
                     match result {
@@ -381,6 +392,7 @@ async fn insert_clip(
     finder: &FinderRunner,
     client: &Client,
     clipboard_kinds: &[ClipboardKind],
+    after_insert: Option<&CommandAction>,
 ) -> Result<(), Error> {
     let result = finder.single_select(clips).await?;
     match result {
@@ -389,6 +401,7 @@ async fn insert_clip(
             for &clipboard_kind in clipboard_kinds {
                 let _ok = client.mark(clip.id, clipboard_kind).await?;
             }
+            run_after_insert_action(after_insert).await?;
         }
         SingleSelectionResult::Delete(index, clip) => {
             tracing::info!("Deleting clip (index: {index}, id: {:016x})", clip.id);
@@ -400,6 +413,28 @@ async fn insert_clip(
     }
 
     Ok(())
+}
+
+async fn run_after_insert_action(action: Option<&CommandAction>) -> Result<(), Error> {
+    let Some(action) = action else {
+        return Ok(());
+    };
+
+    if action.program.trim().is_empty() {
+        return Err(Error::Operation { error: "after_insert.program is empty".to_string() });
+    }
+
+    let status = tokio::process::Command::new(&action.program)
+        .args(&action.args)
+        .status()
+        .await
+        .context(error::RunAfterInsertCommandSnafu { program: action.program.clone() })?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::AfterInsertCommandFailed { program: action.program.clone(), status })
+    }
 }
 
 fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {

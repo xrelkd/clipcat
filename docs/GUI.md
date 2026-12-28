@@ -128,7 +128,7 @@ Default config path:
 ```toml
 [daemon]
 # gRPC endpoint of clipcatd (Unix socket or HTTP).
-#endpoint = "unix:///run/user/<uid>/clipcat/grpc.sock"
+#endpoint = "unix:///run/user/<uid>/clipcat/clipcatd/grpc.sock"
 
 # Auto-start local clipcatd when not reachable.
 # Supported values: "if_needed" (alias: "if-needed"), "never"

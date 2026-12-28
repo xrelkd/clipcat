@@ -1,5 +1,5 @@
 [workspace.package]
-version      = "0.32.0"
+version      = "0.33.0"
 authors      = ["xrelkd <46590321+xrelkd@users.noreply.github.com>"]
 repository   = "https://github.com/xrelkd/clipcat"
 readme       = "README.md"
@@ -85,6 +85,7 @@ zbus = { version = "6", default-features = false, features = [
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
+clap_complete_nushell = "4"
 daemonize = "0.5"
 directories = "6"
 exitcode = "1"

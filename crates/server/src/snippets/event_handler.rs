@@ -122,6 +122,9 @@ where
     P: AsRef<Path>,
 {
     let path = path.as_ref().to_path_buf();
+    if path.file_name().and_then(|s| s.to_str()) == Some(".snippet-image-cache.json") {
+        return None;
+    }
     let data = match std::fs::read(&path) {
         Ok(data) => data,
         Err(err) => {
@@ -136,7 +139,7 @@ where
     }
 
     let mime = infer_file_mime(&path, &data)?;
-    let clip = ClipEntry::new(
+    let clip = ClipEntry::new_deferred(
         &data,
         &mime,
         clipcat_base::ClipboardKind::Clipboard,

@@ -10,9 +10,9 @@
 
 # gRPC endpoint of clipcatd.
 # Default: the local Unix socket path for the current user
-# (e.g. "unix:///run/user/<uid>/clipcat/grpc.sock"), with a localhost fallback.
+# (e.g. "unix:///run/user/<uid>/clipcat/clipcatd/grpc.sock"), with a localhost fallback.
 # Uncomment to pin a fixed endpoint:
-#server_endpoint = "unix:///run/user/<uid>/clipcat/grpc.sock"
+#server_endpoint = "unix:///run/user/<uid>/clipcat/clipcatd/grpc.sock"
 #server_endpoint = "http://127.0.0.1:45045"
 
 # Optional access token for authenticating with clipcatd.
@@ -33,22 +33,6 @@ preview_length = 80
 # Default: 8388608 (8 MiB)
 #grpc_max_message_size = 8388608
 
-[log]
-# Write logs to journald.
-emit_journald = true
-
-# Write logs to stdout.
-emit_stdout = false
-
-# Write logs to stderr.
-emit_stderr = false
-
-# Log level: "TRACE", "DEBUG", "INFO", "WARN", or "ERROR".
-level = "INFO"
-
-# Optional log file path. Omit to disable file logging.
-#file_path = "/path/to/clipcat-menu.log"
-
 # Finder-specific settings. Only the selected finder is used.
 # `menu_length` and `line_length` defaults are platform-dependent.
 
@@ -67,13 +51,6 @@ menu_prompt        = "Clipcat"
 extra_arguments    = []
 show_source_prefix = false
 
-[choose]
-#line_length = 70
-#menu_length = 15
-menu_prompt        = "Clipcat"
-extra_arguments    = []
-show_source_prefix = false
-
 [fuzzel]
 #line_length = 100
 #menu_length = 30
@@ -81,6 +58,40 @@ menu_prompt        = "Clipcat"
 extra_arguments    = []
 show_source_prefix = false
 
+[choose]
+#line_length = 70
+#menu_length = 15
+menu_prompt        = "Clipcat"
+extra_arguments    = []
+show_source_prefix = false
+
 [custom_finder]
 program = "fzf"
 args    = []
+
+# Optional command executed after a clip is successfully selected.
+# Useful for auto-paste. Disabled when unset.
+# Examples:
+#   X11 (xdotool):       program = "xdotool", args = ["key", "--clearmodifiers", "ctrl+v"]
+#   Wayland (wtype):     program = "wtype",   args = ["-M", "ctrl", "-k", "v", "-m", "ctrl"]
+#   Wayland (ydotool):   program = "ydotool", args = ["key", "29:1", "47:1", "47:0", "29:0"]
+#   Wayland (wdotool):   program = "wdotool", args = ["key", "--clearmodifiers", "ctrl+v"]
+# [after_insert]
+# program = "xdotool"
+# args = ["key", "--clearmodifiers", "ctrl+v"]
+
+[log]
+# Write logs to journald.
+emit_journald = true
+
+# Write logs to stdout.
+emit_stdout = false
+
+# Write logs to stderr.
+emit_stderr = false
+
+# Log level: "TRACE", "DEBUG", "INFO", "WARN", or "ERROR".
+level = "INFO"
+
+# Optional log file path. Omit to disable file logging.
+#file_path = "/path/to/clipcat-menu.log"

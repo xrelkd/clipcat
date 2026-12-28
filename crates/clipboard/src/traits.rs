@@ -1,6 +1,6 @@
 use clipcat_base::ClipboardContent;
 
-use crate::{ClipboardKind, Error, ListenerKind};
+use crate::{ClipboardKind, Error, ListenerKind, pubsub::Change};
 
 /// Loads clipboard content from a backend.
 pub trait Load {
@@ -50,7 +50,7 @@ pub trait Wait {
     /// Returns [`Error::NotifierClosed`] when the notification channel is no
     /// longer available. Returns a backend-specific [`Error`] variant when
     /// waiting fails.
-    fn wait(&self) -> Result<(ClipboardKind, mime::Mime), Error>;
+    fn wait(&self) -> Result<(ClipboardKind, Change), Error>;
 }
 
 /// Creates subscribers that receive clipboard change notifications.
@@ -109,8 +109,10 @@ pub trait LoadWait: Load + Subscribe {
     /// Propagates errors returned by [`Subscribe::subscribe`], [`Wait::wait`],
     /// or [`Load::load`].
     fn load_wait(&self) -> Result<ClipboardContent, Error> {
-        let (_, mime) = self.subscribe()?.wait()?;
-        self.load(Some(mime))
+        match self.subscribe()?.wait()? {
+            (_, Change::Available(mime)) => self.load(Some(mime)),
+            (_, Change::Unavailable) => Err(Error::Empty),
+        }
     }
 }
 

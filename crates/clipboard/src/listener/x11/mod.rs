@@ -138,8 +138,20 @@ fn build_thread(
                                         continue;
                                     }
 
-                                    if let Some(mime) = common::select_mime(&mut formats) {
+                                    if formats.is_empty() {
+                                        notifier.notify_unavailable();
+                                    } else if let Some(mime) = common::select_mime(&mut formats) {
                                         notifier.notify_all(mime);
+                                    } else {
+                                        // Some clipboard providers offer only
+                                        // non-standard MIME/type names. Fall
+                                        // back so subscribers still observe the
+                                        // change.
+                                        tracing::debug!(
+                                            "No parseable MIME type in clipboard event, using \
+                                             fallback"
+                                        );
+                                        notifier.notify_all(mime::APPLICATION_OCTET_STREAM);
                                     }
                                 }
                                 Err(err) => {
@@ -147,6 +159,7 @@ fn build_thread(
                                         "Clipboard is changed but we could not get available \
                                          formats, error: {err}"
                                     );
+                                    notifier.notify_unavailable();
                                 }
                             }
                         }

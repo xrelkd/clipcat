@@ -53,6 +53,9 @@ pub enum Error {
     #[snafu(display("Could not generate clip filter, error: {source}"))]
     GenerateClipFilter { source: crate::watcher::ClipboardWatcherOptionsError },
 
+    #[snafu(display("Could not generate text transformer, error: {source}"))]
+    GenerateTextTransformer { source: crate::watcher::ClipboardWatcherOptionsError },
+
     #[snafu(display("Could not create managed snippet directory `{}`, error: {source}", path.display()))]
     CreateManagedSnippetDirectory { path: PathBuf, source: std::io::Error },
 

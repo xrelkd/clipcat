@@ -12,6 +12,20 @@ body:
         - For GNOME Wayland watcher issues, check [GNOME Wayland notes](https://github.com/xrelkd/clipcat/blob/main/docs/GNOME_WAYLAND.md).
         - Clipcat supports Linux only (macOS is not supported since v0.31.0).
 
+        If you'd like, feel free to leave a short greeting or a kind note for the maintainers. (Optional)
+
+  - type: markdown
+    attributes:
+      value: |
+        **Reporting is helpful even if you cannot fix it yourself.** If you can fix it, PRs are welcome.
+
+        Before opening a PR (or asking an AI coding agent to prepare one):
+        - Base your branch on `develop` (not `main`).
+        - Read [`AGENTS.md`](https://github.com/xrelkd/clipcat/blob/develop/AGENTS.md), [`CONTRIBUTING.md`](https://github.com/xrelkd/clipcat/blob/develop/CONTRIBUTING.md), and [`conventions.md`](https://github.com/xrelkd/clipcat/blob/develop/conventions.md).
+        - Keep the change focused to this issue / one scope.
+        - Run `cargo fmt`, `cargo clippy --all-targets --all-features`, and relevant tests (prefer `cargo nextest run` / the Nix devshell commands used by this repo).
+        - In the PR, include reproduction, root cause/fix summary, and what you tested. AI-assisted PRs are fine, but please verify the result yourself.
+
   - type: dropdown
     id: component
     attributes:
@@ -135,6 +149,30 @@ body:
       label: Additional context
       description: Screenshots, copied content type (text/image), source app, selection type (clipboard/primary), or anything else that helps.
 
+  - type: textarea
+    id: encouragement
+    attributes:
+      label: Greeting / encouragement for maintainers (optional)
+      description: Optional. If Clipcat helped you, or you just want to say hi, feel free to leave a short note here.
+      placeholder: |
+        Hi! Thanks for building and maintaining Clipcat.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: willing_to_contribute
+    attributes:
+      label: Are you willing to contribute a PR?
+      description: Optional. This helps avoid duplicate work. AI-assisted contributions are welcome if you verify them.
+      options:
+        - "No / not sure yet"
+        - "Yes, I plan to open a PR myself"
+        - "Yes, I plan to open a PR with help from an AI coding agent"
+        - "Maybe, I need maintainer guidance first"
+      default: 0
+    validations:
+      required: false
+
   - type: checkboxes
     id: checks
     attributes:
@@ -144,3 +182,5 @@ body:
           required: true
         - label: I can reproduce this issue, or I described when/how often it happens.
           required: true
+        - label: If I open a PR (including an AI-assisted PR), I will follow AGENTS.md / CONTRIBUTING.md / conventions.md and include test results.
+          required: false

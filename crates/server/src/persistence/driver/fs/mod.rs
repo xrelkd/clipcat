@@ -11,6 +11,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use bytes::Bytes;
 use clipcat_base::ClipEntry;
 use snafu::ResultExt;
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -21,7 +22,7 @@ use tokio::{
 
 use crate::persistence::{Error, driver::Driver, error};
 
-const CURRENT_SCHEMA: u64 = model::v3::Manifest::SCHEMA_VERSION;
+const CURRENT_SCHEMA: u64 = model::v4::Manifest::SCHEMA_VERSION;
 const LOG_COMPACTION_THRESHOLD_BYTES: u64 = 4 * 1024 * 1024;
 
 pub struct FileSystemDriver {
@@ -41,7 +42,7 @@ impl FileSystemDriver {
             .context(error::CreateDirectorySnafu { file_path: file_path.clone() })?;
 
         Self::migrate_legacy_if_needed(&file_path).await?;
-        Self::ensure_v3_layout(&file_path).await?;
+        Self::ensure_layout(&file_path).await?;
 
         let manifest = read_manifest(&file_path).await?;
         let manifest_path = manifest_file_path(&file_path);
@@ -78,6 +79,12 @@ impl FileSystemDriver {
             if manifest.schema == CURRENT_SCHEMA {
                 return Ok(());
             }
+            if manifest.schema == model::v3::Manifest::SCHEMA_VERSION {
+                tracing::info!("Clip history schema `{}` is out-of-date", manifest.schema);
+                let clips = Self::load_clips_v3(file_path).await?;
+                migrate::v4::migrate_to(file_path, clips).await?;
+                return Ok(());
+            }
         }
 
         let header_file_path = header_file_path(file_path);
@@ -95,7 +102,7 @@ impl FileSystemDriver {
             model::v1::FileHeader::SCHEMA_VERSION => {
                 tracing::info!("Clip history schema `{}` is out-of-date", header.schema);
                 let clips = migrate::v1::load(clips_file_path(file_path)).await?;
-                migrate::v3::migrate_to(file_path, clips).await?;
+                migrate::v4::migrate_to(file_path, clips).await?;
                 drop(tokio::fs::remove_file(&header_file_path).await);
                 drop(tokio::fs::remove_file(clips_file_path(file_path)).await);
                 Ok(())
@@ -105,7 +112,7 @@ impl FileSystemDriver {
                 let clips =
                     migrate::v2::load(clips_file_path(file_path), image_dir_path(file_path))
                         .await?;
-                migrate::v3::migrate_to(file_path, clips).await?;
+                migrate::v4::migrate_to(file_path, clips).await?;
                 drop(tokio::fs::remove_file(&header_file_path).await);
                 drop(tokio::fs::remove_file(clips_file_path(file_path)).await);
                 Ok(())
@@ -114,14 +121,23 @@ impl FileSystemDriver {
         }
     }
 
-    async fn ensure_v3_layout(file_path: &Path) -> Result<(), Error> {
+    async fn ensure_layout(file_path: &Path) -> Result<(), Error> {
         let manifest_path = manifest_file_path(file_path);
         if tokio::fs::try_exists(&manifest_path).await.unwrap_or(false) {
             let manifest = read_manifest(file_path).await?;
             if manifest.schema > CURRENT_SCHEMA {
                 return Err(Error::NewerSchema { new: manifest.schema, current: CURRENT_SCHEMA });
             }
-            return Ok(());
+            if manifest.schema == CURRENT_SCHEMA {
+                return Ok(());
+            }
+            if manifest.schema == model::v3::Manifest::SCHEMA_VERSION {
+                tracing::info!("Clip history schema `{}` is out-of-date", manifest.schema);
+                let clips = Self::load_clips_v3(file_path).await?;
+                migrate::v4::migrate_to(file_path, clips).await?;
+                return Ok(());
+            }
+            return Err(Error::NewerSchema { new: manifest.schema, current: CURRENT_SCHEMA });
         }
 
         let has_legacy = tokio::fs::try_exists(clips_file_path(file_path)).await.unwrap_or(false)
@@ -130,10 +146,10 @@ impl FileSystemDriver {
             return Ok(());
         }
 
-        migrate::v3::migrate_to(file_path, Vec::new()).await
+        migrate::v4::migrate_to(file_path, Vec::new()).await
     }
 
-    async fn append_record(&mut self, record: &model::v3::Record) -> Result<(), Error> {
+    async fn append_record(&mut self, record: &model::v4::Record) -> Result<(), Error> {
         let payload = postcard::to_stdvec(record).context(error::EncodeRecordSnafu)?;
         let log_path = log_file_path(&self.file_path);
         let len = u32::try_from(payload.len()).unwrap_or(u32::MAX);
@@ -168,6 +184,13 @@ impl FileSystemDriver {
         if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
             return Ok(());
         }
+        if clip.is_image_deferred() {
+            tracing::warn!(
+                "Deferred image payload missing on disk, cannot persist: {}",
+                file_path.display()
+            );
+            return Ok(());
+        }
         let content = match clip.encoded() {
             Ok(content) => content,
             Err(err) => {
@@ -198,7 +221,7 @@ impl FileSystemDriver {
 
         for clip in clips {
             self.store_image_if_needed(clip).await?;
-            let value = model::v3::ClipboardValue::from_clip(clip);
+            let value = model::v4::ClipboardValue::from_clip(clip);
             let payload = postcard::to_stdvec(&value).context(error::EncodeRecordSnafu)?;
             let len = u32::try_from(payload.len()).unwrap_or(u32::MAX);
             let checksum = crc32fast::hash(&payload);
@@ -273,35 +296,45 @@ impl FileSystemDriver {
         let (clips, snapshot_corrupted, log_corrupted) = tokio::task::spawn_blocking(move || {
             let snapshot_path = snapshot_path_for_task;
             let log_path = log_path_for_task;
+            // Snapshot is stored newest-first. Convert to oldest-first so log
+            // replay (chronological) can append newest items at the end.
             let mut clips: Vec<ClipEntry> = Vec::new();
 
             let snapshot_corrupted = if snapshot_path.exists() {
-                let (values, corrupted) = read_snapshot_values(&snapshot_path)?;
-                values
+                let (values, corrupted) = read_snapshot_values_v4(&snapshot_path)?;
+                let mut snapshot_clips: Vec<ClipEntry> = values
                     .into_iter()
-                    .filter_map(|value| decode_value(value, &image_dir_path))
-                    .for_each(|clip| clips.push(clip));
+                    .filter_map(|value| decode_value_v4(value, &image_dir_path))
+                    .collect();
+                // Snapshot is newest-first; convert to oldest-first and keep
+                // latest copy.
+                snapshot_clips.reverse();
+                dedupe_last_occurrence_by_id(&mut snapshot_clips);
+                clips = snapshot_clips;
                 corrupted
             } else {
                 false
             };
 
-            let (records, log_corrupted) = read_log_records(&log_path)?;
+            let (records, log_corrupted) = read_log_records_v4(&log_path)?;
             for record in records {
                 match record {
-                    model::v3::Record::Put { entry } => {
-                        if let Some(clip) = decode_value(entry, &image_dir_path) {
+                    model::v4::Record::Put { entry } => {
+                        if let Some(clip) = decode_value_v4(entry, &image_dir_path) {
+                            clips.retain(|existing| existing.id() != clip.id());
                             clips.push(clip);
                         }
                     }
-                    model::v3::Record::Remove { id } => {
+                    model::v4::Record::Remove { id } => {
                         clips.retain(|clip| clip.id() != id);
                     }
-                    model::v3::Record::Clear => clips.clear(),
+                    model::v4::Record::Clear => clips.clear(),
                 }
             }
 
-            clips.sort_unstable();
+            // Canonical in-memory/export order is newest-first.
+            dedupe_last_occurrence_by_id(&mut clips);
+            clips.reverse();
             Ok((clips, snapshot_corrupted, log_corrupted))
         })
         .await
@@ -317,6 +350,61 @@ impl FileSystemDriver {
 
         Ok((clips, corrupted))
     }
+
+    async fn load_clips_v3(file_path: &Path) -> Result<Vec<ClipEntry>, Error> {
+        let snapshot_path = snapshot_file_path(file_path);
+        let log_path = log_file_path(file_path);
+        let image_dir_path = image_dir_path(file_path);
+        let snapshot_path_for_task = snapshot_path.clone();
+        let log_path_for_task = log_path.clone();
+
+        let (clips, ..) = tokio::task::spawn_blocking(move || {
+            let snapshot_path = snapshot_path_for_task;
+            let log_path = log_path_for_task;
+            // Same replay semantics as v4: preserve copy/use order (last
+            // occurrence wins).
+            let mut clips: Vec<ClipEntry> = Vec::new();
+
+            let snapshot_corrupted = if snapshot_path.exists() {
+                let (values, corrupted) = read_snapshot_values_v3(&snapshot_path)?;
+                let mut snapshot_clips: Vec<ClipEntry> = values
+                    .into_iter()
+                    .filter_map(|value| decode_value_v3(value, &image_dir_path))
+                    .collect();
+                // Snapshot is newest-first; convert to oldest-first and keep
+                // latest copy.
+                snapshot_clips.reverse();
+                dedupe_last_occurrence_by_id(&mut snapshot_clips);
+                clips = snapshot_clips;
+                corrupted
+            } else {
+                false
+            };
+
+            let (records, log_corrupted) = read_log_records_v3(&log_path)?;
+            for record in records {
+                match record {
+                    model::v3::Record::Put { entry } => {
+                        if let Some(clip) = decode_value_v3(entry, &image_dir_path) {
+                            clips.retain(|existing| existing.id() != clip.id());
+                            clips.push(clip);
+                        }
+                    }
+                    model::v3::Record::Remove { id } => {
+                        clips.retain(|clip| clip.id() != id);
+                    }
+                    model::v3::Record::Clear => clips.clear(),
+                }
+            }
+
+            dedupe_last_occurrence_by_id(&mut clips);
+            clips.reverse();
+            Ok((clips, snapshot_corrupted, log_corrupted))
+        })
+        .await
+        .context(error::JoinTaskSnafu)??;
+        Ok(clips)
+    }
 }
 
 #[async_trait]
@@ -325,17 +413,35 @@ impl Driver for FileSystemDriver {
         self.compact_snapshot(clips).await
     }
 
-    async fn load(&mut self) -> Result<Vec<ClipEntry>, Error> {
-        let (clips, corrupted) = self.load_clips().await?;
+    async fn load(&mut self, capacity: usize) -> Result<Vec<ClipEntry>, Error> {
+        let (mut clips, corrupted) = self.load_clips().await?;
+        let stored_count = clips.len();
+
+        // Keep newest clips up to capacity. `load_clips()` returns
+        // newest-first.
+        if clips.len() > capacity {
+            clips.truncate(capacity);
+        }
+
         let log_path = log_file_path(&self.file_path);
         let log_bytes = std::fs::metadata(&log_path).map_or(0, |m| m.len());
-        let should_compact = corrupted || log_bytes > LOG_COMPACTION_THRESHOLD_BYTES;
+        let over_capacity = stored_count != clips.len();
+        let should_compact =
+            corrupted || log_bytes > LOG_COMPACTION_THRESHOLD_BYTES || over_capacity;
         if should_compact {
-            let snapshot_path = snapshot_file_path(&self.file_path);
-            tracing::info!(
-                "Compacting clipboard history snapshot at `{}`",
-                snapshot_path.display()
-            );
+            if over_capacity {
+                tracing::info!(
+                    "Compacting clipboard history to capacity {capacity}, {stored_count} \
+                     record(s)                      loaded, {retained} retained",
+                    retained = clips.len()
+                );
+            } else {
+                let snapshot_path = snapshot_file_path(&self.file_path);
+                tracing::info!(
+                    "Compacting clipboard history snapshot at `{}`",
+                    snapshot_path.display()
+                );
+            }
             self.compact_snapshot(&clips).await?;
         }
         Ok(clips)
@@ -345,13 +451,13 @@ impl Driver for FileSystemDriver {
 
     async fn put(&mut self, clip: &ClipEntry) -> Result<(), Error> {
         self.store_image_if_needed(clip).await?;
-        let record = model::v3::Record::Put { entry: model::v3::ClipboardValue::from_clip(clip) };
+        let record = model::v4::Record::Put { entry: model::v4::ClipboardValue::from_clip(clip) };
         self.append_record(&record).await?;
         self.flush_log().await
     }
 
     async fn remove(&mut self, id: u64) -> Result<(), Error> {
-        self.append_record(&model::v3::Record::Remove { id }).await?;
+        self.append_record(&model::v4::Record::Remove { id }).await?;
         self.flush_log().await
     }
 
@@ -372,7 +478,46 @@ impl Driver for FileSystemDriver {
     }
 }
 
-fn decode_value(value: model::v3::ClipboardValue, image_dir_path: &Path) -> Option<ClipEntry> {
+fn dedupe_last_occurrence_by_id(clips: &mut Vec<ClipEntry>) {
+    let mut seen = HashSet::new();
+    let mut kept_rev = Vec::with_capacity(clips.len());
+    for clip in clips.drain(..).rev() {
+        if seen.insert(clip.id()) {
+            kept_rev.push(clip);
+        }
+    }
+    kept_rev.reverse();
+    *clips = kept_rev;
+}
+
+fn decode_value_v4(value: model::v4::ClipboardValue, image_dir_path: &Path) -> Option<ClipEntry> {
+    if value.is_image() {
+        if value.image.is_some() {
+            return value.into_deferred_image_clip();
+        }
+        // Backward-compatible fallback: image record without metadata.
+        let file_path = image_file_path_from_digest(image_dir_path, &value.data);
+        let data = match std::fs::read(&file_path) {
+            Ok(data) => data,
+            Err(err) => {
+                tracing::error!("Failed to read image file `{}`: {err}", file_path.display());
+                return None;
+            }
+        };
+        let mut clip = ClipEntry::new(
+            &data,
+            &value.mime,
+            clipcat_base::ClipboardKind::from(usize::from(value.kind)),
+            Some(value.timestamp),
+        )
+        .ok()?;
+        clip.defer_image_payload();
+        return Some(clip);
+    }
+    value.into_text_clip()
+}
+
+fn decode_value_v3(value: model::v3::ClipboardValue, image_dir_path: &Path) -> Option<ClipEntry> {
     let data = if value.is_image() {
         let file_path = image_file_path_from_digest(image_dir_path, &value.data);
         match std::fs::read(&file_path) {
@@ -385,52 +530,33 @@ fn decode_value(value: model::v3::ClipboardValue, image_dir_path: &Path) -> Opti
     } else {
         value.data.clone()
     };
-    value.into_clip_entry(&data)
-}
-
-fn read_snapshot_values(path: &Path) -> Result<(Vec<model::v3::ClipboardValue>, bool), Error> {
-    let mut file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), false)),
-        Err(err) => {
-            return Err(err).context(error::ReadFileSnafu { file_path: path.to_path_buf() });
-        }
-    };
-    let mut out = Vec::new();
-    let mut corrupted = false;
-    loop {
-        match read_frame(&mut file, path)? {
-            FrameRead::Payload(payload) => {
-                match postcard::from_bytes::<model::v3::ClipboardValue>(&payload) {
-                    Ok(value) => out.push(value),
-                    Err(err) => {
-                        tracing::warn!(
-                            "History snapshot `{}` contains a corrupted record, keeping {} valid \
-                             record(s): {err}",
-                            path.display(),
-                            out.len()
-                        );
-                        corrupted = true;
-                        break;
-                    }
-                }
-            }
-            FrameRead::Eof => break,
-            FrameRead::Corrupted => {
-                tracing::warn!(
-                    "History snapshot `{}` is truncated or corrupted, keeping {} valid record(s)",
-                    path.display(),
-                    out.len()
-                );
-                corrupted = true;
-                break;
-            }
-        }
+    let mut clip = value.into_clip_entry(&data)?;
+    if clip.mime().type_() == mime::IMAGE {
+        clip.defer_image_payload();
     }
-    Ok((out, corrupted))
+    Some(clip)
 }
 
-fn read_log_records(path: &Path) -> Result<(Vec<model::v3::Record>, bool), Error> {
+fn read_snapshot_values_v4(path: &Path) -> Result<(Vec<model::v4::ClipboardValue>, bool), Error> {
+    read_frame_values(path)
+}
+
+fn read_log_records_v4(path: &Path) -> Result<(Vec<model::v4::Record>, bool), Error> {
+    read_frame_values(path)
+}
+
+fn read_snapshot_values_v3(path: &Path) -> Result<(Vec<model::v3::ClipboardValue>, bool), Error> {
+    read_frame_values(path)
+}
+
+fn read_log_records_v3(path: &Path) -> Result<(Vec<model::v3::Record>, bool), Error> {
+    read_frame_values(path)
+}
+
+fn read_frame_values<T>(path: &Path) -> Result<(Vec<T>, bool), Error>
+where
+    T: serde::de::DeserializeOwned,
+{
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), false)),
@@ -442,25 +568,24 @@ fn read_log_records(path: &Path) -> Result<(Vec<model::v3::Record>, bool), Error
     let mut corrupted = false;
     loop {
         match read_frame(&mut file, path)? {
-            FrameRead::Payload(payload) => {
-                match postcard::from_bytes::<model::v3::Record>(&payload) {
-                    Ok(record) => out.push(record),
-                    Err(err) => {
-                        tracing::warn!(
-                            "History log `{}` contains a corrupted record, keeping {} valid \
-                             record(s): {err}",
-                            path.display(),
-                            out.len()
-                        );
-                        corrupted = true;
-                        break;
-                    }
+            FrameRead::Payload(payload) => match postcard::from_bytes::<T>(&payload) {
+                Ok(value) => out.push(value),
+                Err(err) => {
+                    eprintln!("DESER_ERR err={err}");
+                    tracing::warn!(
+                        "History file `{}` contains a corrupted record, keeping {} valid \
+                         record(s): {err}",
+                        path.display(),
+                        out.len()
+                    );
+                    corrupted = true;
+                    break;
                 }
-            }
+            },
             FrameRead::Eof => break,
             FrameRead::Corrupted => {
                 tracing::warn!(
-                    "History log `{}` is truncated or corrupted, keeping {} valid record(s)",
+                    "History file `{}` is truncated or corrupted, keeping {} valid record(s)",
                     path.display(),
                     out.len()
                 );
@@ -520,7 +645,7 @@ fn read_frame(file: &mut std::fs::File, file_path: &Path) -> Result<FrameRead, E
     Ok(FrameRead::Payload(payload))
 }
 
-async fn read_manifest(file_path: &Path) -> Result<model::v3::Manifest, Error> {
+async fn read_manifest(file_path: &Path) -> Result<model::v4::Manifest, Error> {
     let manifest_path = manifest_file_path(file_path);
     let content = tokio::fs::read(&manifest_path)
         .await
@@ -531,7 +656,7 @@ async fn read_manifest(file_path: &Path) -> Result<model::v3::Manifest, Error> {
 async fn write_manifest(file_path: &Path) -> Result<(), Error> {
     let manifest_path = manifest_file_path(file_path);
     let content =
-        serde_json::to_string_pretty(&model::v3::Manifest::new(OffsetDateTime::now_utc()))
+        serde_json::to_string_pretty(&model::v4::Manifest::new(OffsetDateTime::now_utc()))
             .context(error::SeriailizeManifestSnafu)?;
     tokio::fs::write(&manifest_path, content)
         .await
@@ -570,6 +695,35 @@ where
 #[inline]
 fn image_file_name(digest: &[u8]) -> String {
     format!("{digest}.png", digest = hex::encode(digest))
+}
+
+/// Reads image payload bytes back from the content-addressed image store.
+#[derive(Clone, Debug)]
+pub struct ImageStore {
+    image_dir_path: PathBuf,
+}
+
+impl ImageStore {
+    #[must_use]
+    pub fn new<P>(file_path: P) -> Self
+    where
+        P: AsRef<Path>,
+    {
+        Self { image_dir_path: image_dir_path(file_path) }
+    }
+
+    /// Loads encoded image bytes by sha256 digest.
+    #[must_use]
+    pub async fn load(&self, sha256_digest: &[u8]) -> Option<Bytes> {
+        let file_path = image_file_path_from_digest(&self.image_dir_path, sha256_digest);
+        match tokio::fs::read(&file_path).await {
+            Ok(content) => Some(Bytes::from(content)),
+            Err(err) => {
+                tracing::error!("Failed to read image file `{}`: {err}", file_path.display());
+                None
+            }
+        }
+    }
 }
 
 fn manifest_file_path<P>(file_path: P) -> PathBuf

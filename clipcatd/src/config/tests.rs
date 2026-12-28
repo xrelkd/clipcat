@@ -106,3 +106,122 @@ fn test_validate_reports_no_grpc_listener() {
     assert!(report.has_errors(), "errors: {:?}", report.lines());
     assert!(report.lines().iter().any(|l| l.contains("no gRPC endpoint")));
 }
+
+#[test]
+fn test_selection_sync_config_overrides_legacy_toggle() {
+    let toml_str = r#"
+        synchronize_selection_with_clipboard = false
+        [selection_sync]
+        clipboard = ["primary", "secondary"]
+        primary = ["clipboard"]
+        secondary = ["clipboard", "primary"]
+    "#;
+    let config: Config = toml::from_str(toml_str).expect("config should parse");
+    let targets = config.resolved_selection_sync_targets();
+    assert_eq!(
+        targets,
+        [
+            vec![clipcat_base::ClipboardKind::Primary, clipcat_base::ClipboardKind::Secondary],
+            vec![clipcat_base::ClipboardKind::Clipboard],
+            vec![clipcat_base::ClipboardKind::Clipboard, clipcat_base::ClipboardKind::Primary],
+        ]
+    );
+}
+
+#[test]
+fn test_legacy_synchronize_selection_with_clipboard_maps_to_bidirectional_targets() {
+    let config: Config = toml::from_str("synchronize_selection_with_clipboard = true").unwrap();
+    assert_eq!(
+        config.resolved_selection_sync_targets(),
+        [
+            vec![clipcat_base::ClipboardKind::Primary],
+            vec![clipcat_base::ClipboardKind::Clipboard],
+            Vec::new(),
+        ]
+    );
+
+    let config: Config = toml::from_str("synchronize_selection_with_clipboard = false").unwrap();
+    assert_eq!(config.resolved_selection_sync_targets(), [Vec::new(), Vec::new(), Vec::new()]);
+}
+
+#[test]
+fn test_validate_accepts_selection_sync_table() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcatd.toml");
+    std::fs::write(
+        &path,
+        br#"
+[selection_sync]
+clipboard = ["primary", "secondary"]
+primary = ["clipboard", "secondary"]
+secondary = ["clipboard", "primary"]
+"#,
+    )
+    .unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        !report.lines().iter().any(|l| l.contains("unknown top-level key")),
+        "lines: {:?}",
+        report.lines()
+    );
+}
+
+#[test]
+fn test_validate_accepts_watcher_transforms() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcatd.toml");
+    std::fs::write(
+        &path,
+        br#"
+[[watcher.transforms]]
+type = "trim"
+
+[[watcher.transforms]]
+type = "normalize_line_endings"
+
+[[watcher.transforms]]
+type = "strip_url_tracking_params"
+denylist = ["utm_*", "fbclid"]
+
+[[watcher.transforms]]
+type = "replace_regex"
+pattern = "foo"
+replacement = "bar"
+"#,
+    )
+    .unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        !report.lines().iter().any(|l| l.contains("unknown key watcher.transforms")),
+        "lines: {:?}",
+        report.lines()
+    );
+}
+
+#[test]
+fn test_validate_reports_invalid_transform_regex() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcatd.toml");
+    std::fs::write(
+        &path,
+        br#"
+[[watcher.transforms]]
+type = "replace_regex"
+pattern = "("
+replacement = "x"
+"#,
+    )
+    .unwrap();
+    let report = crate::config::validate_file(&path).unwrap();
+    assert!(report.has_errors(), "errors: {:?}", report.lines());
+    assert!(
+        report
+            .lines()
+            .iter()
+            .any(|l| l.contains("watcher.transforms[0]") && l.contains("invalid regex pattern")),
+        "lines: {:?}",
+        report.lines()
+    );
+}

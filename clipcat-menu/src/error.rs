@@ -38,6 +38,12 @@ pub enum Error {
     #[snafu(display("{source}"))]
     Finder { source: FinderError },
 
+    #[snafu(display("Could not run after-insert command `{program}`, error: {source}"))]
+    RunAfterInsertCommand { program: String, source: std::io::Error },
+
+    #[snafu(display("After-insert command `{program}` exited with {status}"))]
+    AfterInsertCommandFailed { program: String, status: std::process::ExitStatus },
+
     #[snafu(display("Error occurs while interacting with server, error: {error}"))]
     Operation { error: String },
 }

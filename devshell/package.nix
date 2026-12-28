@@ -70,7 +70,8 @@ rustPlatform.buildRustPackage {
             installShellCompletion --cmd $cmd \
               --bash <($out/bin/$cmd completions bash) \
               --fish <($out/bin/$cmd completions fish) \
-              --zsh  <($out/bin/$cmd completions zsh)
+              --zsh  <($out/bin/$cmd completions zsh) \
+              --nushell <($out/bin/$cmd completions nushell)
           done
         ''
     )

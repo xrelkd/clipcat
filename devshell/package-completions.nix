@@ -10,6 +10,7 @@ pkgs.runCommand "clipcat-completions"
       installShellCompletion --cmd $cmd \
         --bash <(${clipcat}/bin/$cmd completions bash) \
         --fish <(${clipcat}/bin/$cmd completions fish) \
-        --zsh  <(${clipcat}/bin/$cmd completions zsh)
+        --zsh  <(${clipcat}/bin/$cmd completions zsh) \
+        --nushell <(${clipcat}/bin/$cmd completions nushell)
     done
   ''

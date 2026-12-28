@@ -1,15 +1,15 @@
 use clipcat_base::ClipboardKind;
-use clipcat_clipboard::ClipboardWait;
+use clipcat_clipboard::{ClipboardChange, ClipboardWait};
 use tokio::{sync::mpsc, task};
 
 #[derive(Debug)]
 pub struct Subscriber {
-    receiver: mpsc::UnboundedReceiver<(ClipboardKind, mime::Mime)>,
+    receiver: mpsc::UnboundedReceiver<(ClipboardKind, ClipboardChange)>,
     join_handles: task::JoinSet<()>,
 }
 
 impl Subscriber {
-    pub async fn next(&mut self) -> Option<(ClipboardKind, mime::Mime)> {
+    pub async fn next(&mut self) -> Option<(ClipboardKind, ClipboardChange)> {
         self.receiver.recv().await
     }
 }

@@ -205,14 +205,13 @@ impl clipcat_clipboard::EventObserver for Notification {
 }
 
 async fn install_icon() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    tokio::task::spawn_blocking(move || write_icon_to(&base.join("clipcat")))
-        .await
-        .unwrap_or_else(|_| std::env::temp_dir().join("clipcat/notification-icon.png"))
+    let dir = clipcat_base::paths::program_cache_dir(clipcat_base::DAEMON_PROGRAM_NAME);
+    tokio::task::spawn_blocking(move || write_icon_to(&dir)).await.unwrap_or_else(|_| {
+        std::env::temp_dir()
+            .join(clipcat_base::PROJECT_NAME)
+            .join(clipcat_base::DAEMON_PROGRAM_NAME)
+            .join("notification-icon.png")
+    })
 }
 
 fn icon_path_uri(path: &Path) -> String {

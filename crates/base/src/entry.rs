@@ -21,7 +21,24 @@ pub struct Entry {
 
     timestamp: OffsetDateTime,
 
+    id: u64,
+
     sha256_digest: Vec<u8>,
+
+    /// When set, the image bytes are not loaded in memory and `content.bytes`
+    /// is empty. `len()`/metadata use this value.
+    deferred_byte_length: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeferredImageMeta {
+    pub width: usize,
+    pub height: usize,
+    pub byte_length: usize,
+    pub mime: mime::Mime,
+    pub sha256_digest: Vec<u8>,
+    pub clipboard_kind: ClipboardKind,
+    pub timestamp: Option<OffsetDateTime>,
 }
 
 impl Entry {
@@ -54,7 +71,53 @@ impl Entry {
         let sha256_digest = compute_sha256_digest(&content);
         let timestamp = timestamp.unwrap_or_else(OffsetDateTime::now_utc);
 
-        Ok(Self { content, clipboard_kind, timestamp, sha256_digest })
+        Ok(Self {
+            id: stable_id(&sha256_digest),
+            content,
+            clipboard_kind,
+            timestamp,
+            sha256_digest,
+            deferred_byte_length: None,
+        })
+    }
+
+    /// Creates an entry from clipboard data, deferring image payload bytes.
+    ///
+    /// For image data, this parses dimensions and computes the digest from
+    /// `data` without keeping the image bytes in memory. For plaintext data,
+    /// this behaves like [`Self::new`].
+    ///
+    /// # Errors
+    #[inline]
+    pub fn new_deferred(
+        data: &[u8],
+        mime: &mime::Mime,
+        clipboard_kind: ClipboardKind,
+        timestamp: Option<OffsetDateTime>,
+    ) -> Result<Self, Error> {
+        if mime.type_() != mime::IMAGE {
+            return Self::new(data, mime, clipboard_kind, timestamp);
+        }
+
+        let image_format = image_format_from_mime(mime).ok_or(Error::FormatNotAvailable)?;
+        let cursor = std::io::Cursor::new(&data);
+        let mut reader = image::ImageReader::new(cursor);
+        reader.set_format(image_format);
+        let (width, height) = reader.into_dimensions().context(ConvertImageSnafu {})?;
+
+        let mut hasher = Sha256::new();
+        hasher.update(data);
+        let sha256_digest = hasher.finalize().to_vec();
+
+        Ok(Self::deferred_image(DeferredImageMeta {
+            width: width as usize,
+            height: height as usize,
+            byte_length: data.len(),
+            mime: mime.clone(),
+            sha256_digest,
+            clipboard_kind,
+            timestamp,
+        }))
     }
 
     #[inline]
@@ -70,17 +133,89 @@ impl Entry {
         timestamp: Option<OffsetDateTime>,
     ) -> Self {
         let sha256_digest = compute_sha256_digest(&content);
+        let id = stable_id(&sha256_digest);
         Self {
             content,
             clipboard_kind,
             timestamp: timestamp.unwrap_or_else(OffsetDateTime::now_utc),
+            id,
             sha256_digest,
+            deferred_byte_length: None,
+        }
+    }
+
+    /// Creates an image entry whose bytes are not loaded in memory.
+    ///
+    /// The ID is derived deterministically from `sha256_digest`.
+    #[must_use]
+    pub fn deferred_image(meta: DeferredImageMeta) -> Self {
+        let DeferredImageMeta {
+            width,
+            height,
+            byte_length,
+            mime,
+            sha256_digest,
+            clipboard_kind,
+            timestamp,
+        } = meta;
+        let id = stable_id(&sha256_digest);
+        Self {
+            content: ClipboardContent::Image { width, height, bytes: Bytes::new(), mime },
+            clipboard_kind,
+            timestamp: timestamp.unwrap_or_else(OffsetDateTime::now_utc),
+            id,
+            sha256_digest,
+            deferred_byte_length: Some(byte_length),
         }
     }
 
     #[inline]
     #[must_use]
-    pub fn id(&self) -> u64 { self.content.id() }
+    pub const fn is_image_deferred(&self) -> bool { self.deferred_byte_length.is_some() }
+
+    #[inline]
+    #[must_use]
+    pub const fn image_dimensions(&self) -> Option<(usize, usize)> {
+        match &self.content {
+            ClipboardContent::Image { width, height, .. } => Some((*width, *height)),
+            ClipboardContent::Plaintext(_) => None,
+        }
+    }
+
+    /// Materializes deferred image bytes in-place.
+    pub fn materialize_image(&mut self, bytes: Bytes) {
+        if self.deferred_byte_length.is_none() {
+            return;
+        }
+        if let ClipboardContent::Image { bytes: slot, .. } = &mut self.content {
+            *slot = bytes;
+        }
+        self.deferred_byte_length = None;
+    }
+
+    /// Returns a copy with image bytes materialized.
+    #[must_use]
+    pub fn with_image_bytes(mut self, bytes: Bytes) -> Self {
+        self.materialize_image(bytes);
+        self
+    }
+
+    /// Drops in-memory image bytes while keeping metadata.
+    ///
+    /// This is a no-op for non-image clips or already-deferred images.
+    pub fn defer_image_payload(&mut self) {
+        if self.deferred_byte_length.is_some() {
+            return;
+        }
+        if let ClipboardContent::Image { bytes, .. } = &mut self.content {
+            self.deferred_byte_length = Some(bytes.len());
+            *bytes = Bytes::new();
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn id(&self) -> u64 { self.id }
 
     #[inline]
     #[must_use]
@@ -117,7 +252,7 @@ impl Entry {
             .to_offset(UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC))
             .format(&Rfc3339)
             .unwrap_or_default();
-        let size = humansize::format_size(self.content.len(), humansize::BINARY);
+        let size = humansize::format_size(self.len(), humansize::BINARY);
         let content_type = self.content.mime();
         format!("[{content_type} {size} {timestamp}]")
     }
@@ -167,11 +302,21 @@ impl Entry {
 
     #[inline]
     #[must_use]
-    pub const fn is_empty(&self) -> bool { self.content.is_empty() }
+    pub const fn is_empty(&self) -> bool {
+        match self.deferred_byte_length {
+            Some(byte_length) => byte_length == 0,
+            None => self.content.is_empty(),
+        }
+    }
 
     #[inline]
     #[must_use]
-    pub const fn len(&self) -> usize { self.content.len() }
+    pub const fn len(&self) -> usize {
+        match self.deferred_byte_length {
+            Some(byte_length) => byte_length,
+            None => self.content.len(),
+        }
+    }
 
     #[inline]
     #[must_use]
@@ -185,6 +330,9 @@ impl Entry {
     /// # Errors
     #[inline]
     pub fn encoded(&self) -> Result<Vec<u8>, Error> {
+        if self.is_image_deferred() {
+            return Err(Error::ImageNotLoaded);
+        }
         match &self.content {
             ClipboardContent::Plaintext(text) => Ok(text.as_bytes().to_vec()),
             ClipboardContent::Image { bytes, .. } => Ok(bytes.to_vec()),
@@ -214,17 +362,20 @@ impl Default for Entry {
     fn default() -> Self {
         let content = ClipboardContent::Plaintext(String::new());
         let sha256_digest = compute_sha256_digest(&content);
+        let id = stable_id(&sha256_digest);
         Self {
             content,
             clipboard_kind: ClipboardKind::Clipboard,
             timestamp: OffsetDateTime::now_utc(),
+            id,
             sha256_digest,
+            deferred_byte_length: None,
         }
     }
 }
 
 impl PartialEq for Entry {
-    fn eq(&self, other: &Self) -> bool { self.content == other.content }
+    fn eq(&self, other: &Self) -> bool { self.sha256_digest == other.sha256_digest }
 }
 
 impl PartialOrd for Entry {
@@ -241,7 +392,7 @@ impl Ord for Entry {
 }
 
 impl Hash for Entry {
-    fn hash<H: Hasher>(&self, state: &mut H) { self.content.hash(state); }
+    fn hash<H: Hasher>(&self, state: &mut H) { self.sha256_digest.hash(state); }
 }
 
 impl AsRef<ClipboardContent> for Entry {
@@ -356,6 +507,22 @@ fn compute_sha256_digest(content: &ClipboardContent) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
+/// Derives a stable 64-bit clip ID from a SHA-256 digest.
+///
+/// Previous schemes:
+/// - timestamp-based IDs collided on fast CPUs;
+/// - `DefaultHasher` over full content was process-local and not stable across
+///   restarts.
+///
+/// Using the digest head keeps IDs deterministic, stable across processes, and
+/// cheap to compute (no payload bytes required once digest is known).
+fn stable_id(sha256_digest: &[u8]) -> u64 {
+    let mut bytes = [0_u8; 8];
+    let len = bytes.len().min(sha256_digest.len());
+    bytes[..len].copy_from_slice(&sha256_digest[..len]);
+    u64::from_le_bytes(bytes)
+}
+
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub))]
 pub enum Error {
@@ -365,6 +532,9 @@ pub enum Error {
     #[snafu(display("The image is empty"))]
     EmptyImage,
 
+    #[snafu(display("The image is not loaded from the clip history"))]
+    ImageNotLoaded,
+
     #[snafu(display("Error occurs while converting image, error: {source}"))]
     ConvertImage { source: image::ImageError },
 }
@@ -373,8 +543,7 @@ pub enum Error {
 mod tests {
     use bytes::Bytes;
 
-    use super::Entry;
-    use crate::{ClipboardContent, ClipboardKind};
+    use crate::{ClipEntry as Entry, ClipboardContent, ClipboardKind};
 
     fn png_bytes(color: [u8; 4]) -> Vec<u8> {
         let mut out = Vec::new();
@@ -426,5 +595,27 @@ mod tests {
         assert_eq!(entry.mime(), mime::IMAGE_JPEG);
         assert_eq!(entry.encoded().expect("encoded bytes"), jpeg);
         assert_eq!(entry.content().len(), jpeg.len());
+    }
+
+    #[test]
+    fn deferred_image_reports_metadata_and_can_materialize() {
+        let png = png_bytes([1, 2, 3, 255]);
+        let mut entry = Entry::new(&png, &mime::IMAGE_PNG, ClipboardKind::Clipboard, None)
+            .expect("create png entry");
+        let id = entry.id();
+        let digest = entry.sha256_digest().to_vec();
+        let len = entry.len();
+
+        entry.defer_image_payload();
+        assert!(entry.is_image_deferred());
+        assert_eq!(entry.id(), id);
+        assert_eq!(entry.sha256_digest(), digest.as_slice());
+        assert_eq!(entry.len(), len);
+        assert!(entry.encoded().is_err());
+        assert_eq!(entry.as_bytes(), <&[u8]>::default());
+
+        entry.materialize_image(Bytes::from(png.clone()));
+        assert!(!entry.is_image_deferred());
+        assert_eq!(entry.encoded().expect("encoded"), png);
     }
 }

@@ -1,7 +1,10 @@
-use super::{
-    Config, DEFAULT_CONFIG_TOML, default_finder, default_line_length, default_menu_length,
+use crate::{
+    config::{
+        Config, DEFAULT_CONFIG_TOML, default_finder, default_line_length, default_menu_length,
+        validate_file,
+    },
+    finder::FinderType,
 };
-use crate::finder::FinderType;
 
 #[test]
 fn test_partial_config_preserves_defaults() {
@@ -37,6 +40,7 @@ fn test_empty_toml_defaults_match_config_default() {
     assert_eq!(from_toml.preview_length, from_default.preview_length);
     assert_eq!(from_toml.finder, from_default.finder);
     assert_eq!(from_toml.grpc_max_message_size, from_default.grpc_max_message_size);
+    assert_eq!(from_toml.after_insert, from_default.after_insert);
     assert_eq!(from_toml.log.level, from_default.log.level);
 }
 
@@ -96,6 +100,7 @@ level = "INFO"
     assert_eq!(from_toml.fuzzel, from_default.fuzzel);
     assert_eq!(from_toml.choose, from_default.choose);
     assert_eq!(from_toml.custom_finder, from_default.custom_finder);
+    assert_eq!(from_toml.after_insert, from_default.after_insert);
     assert_eq!(from_toml.log.level, from_default.log.level);
 }
 
@@ -220,7 +225,7 @@ fn test_validate_embedded_default_config_has_no_errors_or_endpoint_warnings() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("clipcat-menu.toml");
     std::fs::write(&path, DEFAULT_CONFIG_TOML).unwrap();
-    let report = crate::config::validate_file(&path).unwrap();
+    let report = validate_file(&path).unwrap();
     assert!(!report.has_errors(), "errors: {:?}", report.lines());
     assert!(
         !report.lines().iter().any(|l| l.contains("server_endpoint")),
@@ -234,7 +239,7 @@ fn test_validate_reports_unknown_key() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("clipcat-menu.toml");
     std::fs::write(&path, b"unknown_field_1 = \"rofi\"\n").unwrap();
-    let report = crate::config::validate_file(&path).unwrap();
+    let report = validate_file(&path).unwrap();
     assert!(report.lines().iter().any(|l| l.contains("unknown top-level key")));
 }
 
@@ -244,7 +249,65 @@ fn test_validate_reports_custom_finder_with_empty_program() {
     let path = dir.path().join("clipcat-menu.toml");
     std::fs::write(&path, b"finder = \"custom\"\n\n[custom_finder]\nprogram = \"\"\nargs = []\n")
         .unwrap();
-    let report = crate::config::validate_file(&path).unwrap();
+    let report = validate_file(&path).unwrap();
     assert!(report.has_errors(), "errors: {:?}", report.lines());
     assert!(report.lines().iter().any(|l| l.contains("custom_finder.program")));
+}
+
+#[test]
+fn test_after_insert_command_parsing() {
+    let config: Config = toml::from_str(
+        r#"
+[after_insert]
+program = "xdotool"
+args = ["key", "--clearmodifiers", "ctrl+v"]
+"#,
+    )
+    .unwrap();
+    let action = config.after_insert.expect("after_insert should be present");
+    assert_eq!(action.program, "xdotool");
+    assert_eq!(action.args, vec!["key", "--clearmodifiers", "ctrl+v"]);
+
+    let config: Config = toml::from_str(
+        r#"
+[after_insert]
+program = "wtype"
+"#,
+    )
+    .unwrap();
+    let action = config.after_insert.expect("after_insert should be present");
+    assert_eq!(action.program, "wtype");
+    assert_eq!(action.args, Vec::<String>::new());
+}
+
+#[test]
+fn test_validate_reports_after_insert_with_empty_program() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-menu.toml");
+    std::fs::write(&path, b"[after_insert]\nprogram = \"\"\nargs = []\n").unwrap();
+    let report = validate_file(&path).unwrap();
+    assert!(report.has_errors(), "errors: {:?}", report.lines());
+    assert!(report.lines().iter().any(|l| l.contains("after_insert.program")));
+}
+
+#[test]
+fn test_validate_accepts_valid_after_insert() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-menu.toml");
+    std::fs::write(
+        &path,
+        b"finder = \"rofi\"\n[after_insert]\nprogram = \"xdotool\"\nargs = [\"key\", \"ctrl+v\"]\n",
+    )
+    .unwrap();
+    let report = validate_file(&path).unwrap();
+    assert!(!report.has_errors(), "errors: {:?}", report.lines());
+}
+
+#[test]
+fn test_validate_reports_unknown_after_insert_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clipcat-menu.toml");
+    std::fs::write(&path, b"[after_insert]\nprogram = \"xdotool\"\nunknown = 1\n").unwrap();
+    let report = validate_file(&path).unwrap();
+    assert!(report.lines().iter().any(|l| l.contains("unknown key after_insert.unknown")));
 }

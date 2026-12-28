@@ -10,8 +10,8 @@ use std::{
 use clipcat_base::ClipEntry;
 use tokio::sync::{mpsc, oneshot};
 
-pub use self::error::Error;
 use self::state::State;
+pub use self::{driver::ImageStore, error::Error};
 
 #[derive(Clone)]
 pub struct Persistence {
@@ -43,8 +43,8 @@ impl Persistence {
                     Event::Clear { reply_sender } => {
                         drop(reply_sender.send(state.clear().await));
                     }
-                    Event::Load { reply_sender } => {
-                        drop(reply_sender.send(state.load().await));
+                    Event::Load { capacity, reply_sender } => {
+                        drop(reply_sender.send(state.load(capacity).await));
                     }
                     Event::Save { data, reply_sender } => {
                         drop(reply_sender.send(state.save(&data).await));
@@ -63,6 +63,10 @@ impl Persistence {
 
     #[must_use]
     pub fn path(&self) -> &Path { self.file_path.as_ref() }
+
+    /// A handle for reading image payload bytes back from history storage.
+    #[must_use]
+    pub fn image_store(&self) -> ImageStore { ImageStore::new(self.file_path.as_ref()) }
 
     pub async fn put(&self, data: &ClipEntry) -> Result<(), Error> {
         let (reply_sender, reply_receiver) = oneshot::channel();
@@ -86,9 +90,11 @@ impl Persistence {
         reply_receiver.await.unwrap_or(Err(Error::TaskClosed))
     }
 
-    pub async fn load(&self) -> Result<Vec<ClipEntry>, Error> {
+    pub async fn load(&self, capacity: usize) -> Result<Vec<ClipEntry>, Error> {
         let (reply_sender, reply_receiver) = oneshot::channel();
-        self.command_sender.send(Event::Load { reply_sender }).map_err(|_| Error::TaskClosed)?;
+        self.command_sender
+            .send(Event::Load { capacity, reply_sender })
+            .map_err(|_| Error::TaskClosed)?;
         reply_receiver.await.unwrap_or(Err(Error::TaskClosed))
     }
 
@@ -127,6 +133,7 @@ enum Event {
         reply_sender: oneshot::Sender<Result<(), Error>>,
     },
     Load {
+        capacity: usize,
         reply_sender: oneshot::Sender<Result<Vec<ClipEntry>, Error>>,
     },
     Save {
@@ -155,7 +162,7 @@ mod tests {
         let clip = make_text("persisted");
         persistence.put(&clip).await.unwrap();
 
-        let loaded = persistence.load().await.unwrap();
+        let loaded = persistence.load(usize::MAX).await.unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].as_utf8_string(), "persisted");
     }
@@ -171,12 +178,12 @@ mod tests {
         persistence.put(&clip_b).await.unwrap();
 
         persistence.remove(id_a).await.unwrap();
-        let loaded = persistence.load().await.unwrap();
+        let loaded = persistence.load(usize::MAX).await.unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].as_utf8_string(), "b");
 
         persistence.clear().await.unwrap();
-        let loaded = persistence.load().await.unwrap();
+        let loaded = persistence.load(usize::MAX).await.unwrap();
         assert_eq!(loaded, Vec::<ClipEntry>::new());
     }
 
@@ -188,7 +195,7 @@ mod tests {
         let keep = clips[1..].to_vec();
         persistence.save_and_shrink_to(&keep, 1).await.unwrap();
 
-        let loaded = persistence.load().await.unwrap();
+        let loaded = persistence.load(usize::MAX).await.unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].as_utf8_string(), "2");
     }

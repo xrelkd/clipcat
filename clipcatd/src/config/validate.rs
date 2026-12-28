@@ -132,10 +132,42 @@ pub fn validate_file<P: AsRef<Path>>(path: P) -> Result<ValidationReport, Error>
         ));
     }
 
+    for (index, rule) in config.watcher.transforms.iter().enumerate() {
+        if let clipcat_server::TransformRule::ReplaceRegex { pattern, .. } = rule
+            && let Err(err) = regex::Regex::new(pattern)
+        {
+            report.push_error(format!(
+                "watcher.transforms[{index}] (replace_regex): invalid regex pattern `{pattern}`: \
+                 {err}"
+            ));
+        }
+    }
+
     if config.watcher.sensitive_x11_atoms.is_some() {
         report.push_warning(
             "watcher.sensitive_x11_atoms is deprecated; use watcher.sensitive_mime_types instead",
         );
+    }
+
+    if let Some(selection_sync) = &config.selection_sync {
+        if !config.synchronize_selection_with_clipboard {
+            report.push_warning(
+                "selection_sync is set; it takes precedence over \
+                 synchronize_selection_with_clipboard=false",
+            );
+        }
+        for (name, targets) in [
+            ("selection_sync.clipboard", &selection_sync.clipboard),
+            ("selection_sync.primary", &selection_sync.primary),
+            ("selection_sync.secondary", &selection_sync.secondary),
+        ] {
+            let mut seen = HashSet::new();
+            for target in targets {
+                if !seen.insert(*target) {
+                    report.push_warning(format!("{name} contains duplicate target {target:?}"));
+                }
+            }
+        }
     }
 
     // Path existence/permission hints (non-fatal where appropriate).
@@ -223,7 +255,9 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
         "max_history",
         "clear_history_on_start",
         "synchronize_selection_with_clipboard",
+        "selection_sync",
         "history_file_path",
+        "snippet_directory",
         "history_flush_interval_seconds",
         "log",
         "watcher",
@@ -260,6 +294,12 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
     check_nested_unknown_keys(table, "dbus", &["enable", "identifier"], report);
     check_nested_unknown_keys(
         table,
+        "selection_sync",
+        &["clipboard", "primary", "secondary"],
+        report,
+    );
+    check_nested_unknown_keys(
+        table,
         "desktop_notification",
         &["enable", "timeout_ms", "long_plaintext_length"],
         report,
@@ -277,7 +317,9 @@ fn report_unknown_keys(value: &toml::Value, report: &mut ValidationReport) {
             "filter_text_max_length",
             "denied_text_regex_patterns",
             "capture_image",
+            "preserve_last_content_on_unavailable",
             "filter_image_max_size",
+            "transforms",
         ],
         report,
     );

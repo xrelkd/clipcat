@@ -19,5 +19,9 @@ tracing            = { workspace = true }
 tracing-journald   = { workspace = true }
 tracing-subscriber = { workspace = true }
 
+clap                  = { workspace = true }
+clap_complete         = { workspace = true }
+clap_complete_nushell = { workspace = true }
+
 [lints]
 workspace = true

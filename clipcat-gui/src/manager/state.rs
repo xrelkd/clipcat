@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::ManagerPage;
 
-const MANAGER_STATE_FILE_NAME: &str = "clipcat-gui-manager-state.toml";
+const MANAGER_STATE_FILE_NAME: &str = "manager-state.toml";
+const LEGACY_MANAGER_STATE_FILE_NAME: &str = "clipcat-gui-manager-state.toml";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -23,27 +24,49 @@ pub struct ManagerUiState {
 
 impl ManagerUiState {
     #[must_use]
-    pub fn path() -> PathBuf { clipcat_base::PROJECT_STATE_DIR.join(MANAGER_STATE_FILE_NAME) }
+    pub fn path() -> PathBuf {
+        clipcat_base::paths::program_state_dir(clipcat_base::GUI_PROGRAM_NAME)
+            .join(MANAGER_STATE_FILE_NAME)
+    }
+
+    #[must_use]
+    fn legacy_path() -> PathBuf {
+        clipcat_base::PROJECT_STATE_DIR.join(LEGACY_MANAGER_STATE_FILE_NAME)
+    }
 
     #[must_use]
     pub fn load() -> Self {
         let path = Self::path();
         match Self::load_from(&path) {
-            Ok(state) => state,
+            Ok(Some(state)) => return state,
+            Ok(None) => {}
             Err(err) => {
                 tracing::warn!("Failed to load manager UI state from {}: {err}", path.display());
+                return Self::default();
+            }
+        }
+
+        let legacy_path = Self::legacy_path();
+        match Self::load_from(&legacy_path) {
+            Ok(Some(state)) => state,
+            Ok(None) => Self::default(),
+            Err(err) => {
+                tracing::warn!(
+                    "Failed to load manager UI state from {}: {err}",
+                    legacy_path.display()
+                );
                 Self::default()
             }
         }
     }
 
-    fn load_from(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+    fn load_from(path: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let content = match fs::read_to_string(path) {
             Ok(content) => content,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(Box::new(err)),
         };
-        Ok(toml::from_str(&content)?)
+        Ok(Some(toml::from_str(&content)?))
     }
 
     /// Saves manager UI state.
@@ -67,8 +90,9 @@ impl ManagerUiState {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 pub(super) enum ClipSortKey {
     #[default]
+    RecentActivity,
     Timestamp,
-    Index,
+    Id,
     Type,
     Content,
 }
@@ -76,8 +100,9 @@ pub(super) enum ClipSortKey {
 impl ClipSortKey {
     pub(super) const fn label(self) -> &'static str {
         match self {
+            Self::RecentActivity => "Recent activity",
             Self::Timestamp => "Timestamp",
-            Self::Index => "Index",
+            Self::Id => "ID",
             Self::Type => "Type",
             Self::Content => "Content",
         }
@@ -138,18 +163,19 @@ mod tests {
         };
         state.save_to(&path).expect("save should succeed");
 
-        let loaded = ManagerUiState::load_from(&path).expect("load should succeed");
+        let loaded = ManagerUiState::load_from(&path)
+            .expect("load should succeed")
+            .expect("state should exist");
         assert_eq!(loaded.window_width, Some(1234.5));
         assert_eq!(loaded.window_height, Some(789.0));
         assert_eq!(loaded.page, ManagerPage::Status);
     }
 
     #[test]
-    fn missing_state_file_uses_default() {
+    fn missing_state_file_returns_none() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("missing.toml");
-
-        let loaded = ManagerUiState::load_from(&path).expect("load should succeed");
-        assert_eq!(loaded, ManagerUiState::default());
+        let loaded = ManagerUiState::load_from(&path).expect("missing file should not error");
+        assert!(loaded.is_none());
     }
 }
