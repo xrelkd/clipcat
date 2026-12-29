@@ -52,10 +52,10 @@ clear_history_on_start = false
 # When set, this takes precedence over `synchronize_selection_with_clipboard`.
 # Each field lists target selections to update when a clip is captured from
 # that source selection. Supported values: "clipboard", "primary", "secondary".
-[selection_sync]
-clipboard = ["primary", "secondary"]
-primary   = ["clipboard", "secondary"]
-secondary = ["clipboard", "primary"]
+# [selection_sync]
+# clipboard = ["primary", "secondary"]
+# primary   = ["clipboard", "secondary"]
+# secondary = ["clipboard", "primary"]
 
 [log]
 # Write logs to journald.
