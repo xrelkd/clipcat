@@ -713,10 +713,10 @@ clear_history_on_start = false
 # that source selection. Supported values: "clipboard", "primary", "secondary".
 # Remove `secondary` entries if you do not use X11 secondary selection.
 # Note: `secondary` is X11-only; on Wayland it is unsupported and will be skipped.
-[selection_sync]
-clipboard = ["primary", "secondary"]
-primary   = ["clipboard", "secondary"]
-secondary = ["clipboard", "primary"]
+# [selection_sync]
+# clipboard = ["primary", "secondary"]
+# primary   = ["clipboard", "secondary"]
+# secondary = ["clipboard", "primary"]
 
 [log]
 # Emit log messages to a log file.
