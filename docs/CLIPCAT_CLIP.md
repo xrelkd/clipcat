@@ -27,10 +27,13 @@ printf 'hello\n' | clipcat-clip copy
 # Copy literal text / file
 clipcat-clip copy --text 'hello'
 clipcat-clip copy --file ./notes.txt
+clipcat-clip copy --file ./image.png --mime image/png
 
 # Paste to stdout / file
 clipcat-clip paste
 clipcat-clip paste --file ./clipboard.txt
+clipcat-clip paste --show-mime
+clipcat-clip paste --base64
 
 # Diagnostics
 clipcat-clip doctor
@@ -49,10 +52,23 @@ Global options (common):
 --mode <auto|daemon|direct>
 --endpoint <http://...|unix-socket-path>
 --ssh-endpoint <http://...|unix-socket-path>
---selection <clipboard|primary|secondary>
+--selection <clipboard|primary|secondary|c|p|s>
 --timeout-ms <N>
 --on-unavailable <fail|fallback-direct>
 --config <PATH>
+```
+
+Environment variables (CLI flags override env, env overrides config file):
+
+```text
+CLIPCAT_CLIP_CONFIG
+CLIPCAT_CLIP_MODE
+CLIPCAT_CLIP_ENDPOINT
+CLIPCAT_CLIP_SSH_ENDPOINT
+CLIPCAT_CLIP_SELECTION
+CLIPCAT_CLIP_TIMEOUT_MS
+CLIPCAT_CLIP_ON_UNAVAILABLE
+CLIPCAT_CLIP_LOG_LEVEL
 ```
 
 xclip-style compatibility arguments are also accepted:

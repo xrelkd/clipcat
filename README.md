@@ -193,14 +193,23 @@ It provides one interface for:
 printf 'hello\n' | clipcat-clip copy
 clipcat-clip paste
 
-# xclip-style compatibility
-printf 'hello\n' | clipcat-clip -i -selection clipboard
+# xclip-style compatibility / short selection names (c|p|s)
+printf 'hello\n' | clipcat-clip -i -selection c
 clipcat-clip -o -selection clipboard
+
+# Binary/file copy (MIME inferred when omitted; can be set explicitly)
+clipcat-clip copy --file ./image.png --mime image/png
+
+# Paste helpers
+clipcat-clip paste --show-mime
+clipcat-clip paste --base64
 
 # Diagnostics / config
 clipcat-clip doctor
 clipcat-clip config path
 ```
+
+Environment variables are supported for common settings (for example `CLIPCAT_CLIP_ENDPOINT`, `CLIPCAT_CLIP_MODE`, `CLIPCAT_CLIP_SELECTION`, `CLIPCAT_CLIP_TIMEOUT_MS`).
 
 For SSH setup, Neovim/tmux integration, xclip/wl-clipboard comparison, and troubleshooting (including remote desktop + tmux + nvim cases), see [docs/CLIPCAT_CLIP.md](docs/CLIPCAT_CLIP.md).
 
@@ -666,21 +675,21 @@ Commands:
 
 Options:
   -c, --config <CONFIG_FILE>
-          Specify a configuration file
+          Specify a configuration file [env: CLIPCAT_CLIP_CONFIG=]
       --mode <MODE>
-          Backend selection mode [possible values: auto, daemon, direct]
+          Backend selection mode [env: CLIPCAT_CLIP_MODE=] [possible values: auto, daemon, direct]
       --endpoint <ENDPOINT>
-          Daemon gRPC endpoint (http://... or unix socket path)
+          Daemon gRPC endpoint (http://... or unix socket path) [env: CLIPCAT_CLIP_ENDPOINT=]
       --ssh-endpoint <SSH_ENDPOINT>
-          Daemon endpoint used when SSH session is detected
+          Daemon endpoint used when SSH session is detected [env: CLIPCAT_CLIP_SSH_ENDPOINT=]
       --selection <SELECTION>
-          Clipboard selection/kind (clipboard|primary|secondary)
+          Clipboard selection/kind (clipboard|primary|secondary|c|p|s) [env: CLIPCAT_CLIP_SELECTION=]
       --timeout-ms <TIMEOUT_MS>
-          Daemon connect/request timeout in milliseconds
+          Daemon connect/request timeout in milliseconds [env: CLIPCAT_CLIP_TIMEOUT_MS=]
       --on-unavailable <ON_UNAVAILABLE>
-          Behavior when daemon endpoint is unavailable [possible values: fail, fallback-direct]
+          Behavior when daemon endpoint is unavailable [env: CLIPCAT_CLIP_ON_UNAVAILABLE=] [possible values: fail, fallback-direct]
       --log-level <LOG_LEVEL>
-          Specify a log level
+          Specify a log level [env: CLIPCAT_CLIP_LOG_LEVEL=]
       --json
           Output errors as JSON
   -h, --help
