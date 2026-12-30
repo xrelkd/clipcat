@@ -92,7 +92,7 @@ clipcat-clip -o -selection clipboard
    - uses daemon endpoint
    - if unavailable: `fail` by default (or `fallback-direct` when configured)
 2. SSH session detected (`SSH_CONNECTION` / `SSH_TTY` / `SSH_CLIENT`)
-   - prefers daemon endpoint (`ssh_endpoint`, then `endpoint`, then `http://127.0.0.1:14545`)
+   - prefers daemon endpoint (`ssh_endpoint`, then `endpoint`, then `http://127.0.0.1:45050`)
    - fails fast if unavailable (to avoid writing to the wrong remote clipboard silently)
 3. Local desktop session (`WAYLAND_DISPLAY` / `DISPLAY`)
    - tries local `clipcatd` first
@@ -131,20 +131,20 @@ This avoids exposing `clipcatd` to the network and keeps the trust boundary at S
 ### 1. Forward a dedicated remote port
 
 Do **not** forward remote `127.0.0.1:45045` if the remote machine may also run its own `clipcatd` on `45045`.
-Use a dedicated port, for example `14545`:
+Use a dedicated port, for example `45050`:
 
 ```sshconfig
 Host my-remote
   HostName remote.example.com
   User alice
-  RemoteForward 127.0.0.1:14545 127.0.0.1:45045
+  RemoteForward 127.0.0.1:45050 127.0.0.1:45045
   ExitOnForwardFailure no
 ```
 
 If local `clipcatd` listens on a Unix socket only, OpenSSH can forward to a socket path:
 
 ```sshconfig
-RemoteForward 127.0.0.1:14545 /run/user/1000/clipcat/clipcatd/grpc.sock
+RemoteForward 127.0.0.1:45050 /run/user/1000/clipcat/clipcatd/grpc.sock
 ```
 
 ### 2. Set remote environment (recommended)
@@ -153,9 +153,9 @@ On the remote machine (`~/.zshenv` / `~/.profile` / shell startup):
 
 ```bash
 if [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ] || [ -n "${SSH_CLIENT:-}" ]; then
-  export CLIPCAT_CLIP_ENDPOINT="http://127.0.0.1:14545"
+  export CLIPCAT_CLIP_ENDPOINT="http://127.0.0.1:45050"
   # Optional compatibility for existing clipcatctl-based scripts:
-  export CLIPCATCTL_SERVER_ENDPOINT="http://127.0.0.1:14545"
+  export CLIPCATCTL_SERVER_ENDPOINT="http://127.0.0.1:45050"
 fi
 ```
 
@@ -203,7 +203,7 @@ Notes:
 - In scripts, prefer explicit flags for clarity:
 
 ```bash
-printf '%s' "$TOKEN" | clipcat-clip --mode daemon --endpoint http://127.0.0.1:14545 copy
+printf '%s' "$TOKEN" | clipcat-clip --mode daemon --endpoint http://127.0.0.1:45050 copy
 ```
 
 ## Troubleshooting
@@ -233,8 +233,8 @@ Check:
 If you need to target your laptop's `clipcatd` from a remote SSH shell, use an explicit tunnel endpoint:
 
 ```bash
-clipcat-clip --mode daemon --endpoint http://127.0.0.1:14545 doctor
-printf 'hello-local\n' | clipcat-clip --mode daemon --endpoint http://127.0.0.1:14545 copy
+clipcat-clip --mode daemon --endpoint http://127.0.0.1:45050 doctor
+printf 'hello-local\n' | clipcat-clip --mode daemon --endpoint http://127.0.0.1:45050 copy
 ```
 
 ### "Remote desktop + tmux + nvim: I want to copy to my local laptop clipboard"
@@ -244,8 +244,8 @@ A plain remote desktop session is not the same as an SSH session.
 
 Checklist:
 
-1. Create an SSH connection with reverse forward (`127.0.0.1:14545 -> local clipcatd:45045`).
-2. Inside the remote tmux session, export `CLIPCAT_CLIP_ENDPOINT=http://127.0.0.1:14545` (or restart tmux after updating shell env).
+1. Create an SSH connection with reverse forward (`127.0.0.1:45050 -> local clipcatd:45045`).
+2. Inside the remote tmux session, export `CLIPCAT_CLIP_ENDPOINT=http://127.0.0.1:45050` (or restart tmux after updating shell env).
 3. Verify with `clipcat-clip doctor` and a manual `copy`/`paste` test.
 4. In Neovim, ensure `clipboard` provider uses `clipcat-clip` (and restart Neovim if needed).
 
@@ -256,7 +256,7 @@ In that case, use the remote machine's own clipboard/daemon (local workflow) or 
 
 - Run `clipcat-clip doctor`.
 - Check `timeout_ms` (default is small).
-- Confirm the endpoint is reachable (`nc -z 127.0.0.1 14545` or a manual `clipcat-clip --mode daemon ... paste`).
+- Confirm the endpoint is reachable (`nc -z 127.0.0.1 45050` or a manual `clipcat-clip --mode daemon ... paste`).
 - Avoid pointing SSH sessions at a non-forwarded default remote port.
 
 ### "SSH tunnel exists but doesn't work"
