@@ -186,7 +186,7 @@ It provides one interface for:
 
 - local desktop clipboard access (X11/Wayland, `direct` mode)
 - Clipcat daemon access (`daemon` mode, gRPC)
-- SSH workflows via reverse tunnel to your local `clipcatd` (`auto` mode)
+- SSH workflows via reverse tunnel to your local `clipcatd`
 
 ```bash
 # Copy / paste
