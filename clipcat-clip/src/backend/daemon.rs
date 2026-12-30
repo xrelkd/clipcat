@@ -67,7 +67,10 @@ pub async fn copy(
 }
 
 /// # Errors
-pub async fn paste(target: &DaemonTarget, kind: ClipboardKind) -> Result<Vec<u8>, Error> {
+pub async fn paste(
+    target: &DaemonTarget,
+    kind: ClipboardKind,
+) -> Result<crate::backend::PasteOutput, Error> {
     let client = connect(target).await?;
     let fut = client.get_current_clip(kind);
     let clip = timeout(target.timeout, fut)
@@ -80,7 +83,9 @@ pub async fn paste(target: &DaemonTarget, kind: ClipboardKind) -> Result<Vec<u8>
             operation: "get_current_clip".to_owned(),
             message: source.to_string(),
         })?;
-    clip.encoded().context(error::EncodeClipEntrySnafu)
+    let mime = clip.mime();
+    let data = clip.encoded().context(error::EncodeClipEntrySnafu)?;
+    Ok(crate::backend::PasteOutput { data, mime })
 }
 
 fn duration_ms(duration: Duration) -> u64 {

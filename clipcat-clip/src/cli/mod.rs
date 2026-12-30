@@ -25,36 +25,55 @@ pub struct Cli {
     #[clap(subcommand)]
     commands: Option<Commands>,
 
-    #[clap(long = "config", short = 'c', help = "Specify a configuration file")]
+    #[clap(
+        long = "config",
+        short = 'c',
+        env = "CLIPCAT_CLIP_CONFIG",
+        help = "Specify a configuration file"
+    )]
     config_file: Option<PathBuf>,
 
-    #[clap(long = "mode", value_enum, help = "Backend selection mode")]
+    #[clap(long = "mode", value_enum, env = "CLIPCAT_CLIP_MODE", help = "Backend selection mode")]
     mode: Option<Mode>,
 
-    #[clap(long = "endpoint", help = "Daemon gRPC endpoint (http://... or unix socket path)")]
+    #[clap(
+        long = "endpoint",
+        env = "CLIPCAT_CLIP_ENDPOINT",
+        help = "Daemon gRPC endpoint (http://... or unix socket path)"
+    )]
     endpoint: Option<http::Uri>,
 
-    #[clap(long = "ssh-endpoint", help = "Daemon endpoint used when SSH session is detected")]
+    #[clap(
+        long = "ssh-endpoint",
+        env = "CLIPCAT_CLIP_SSH_ENDPOINT",
+        help = "Daemon endpoint used when SSH session is detected"
+    )]
     ssh_endpoint: Option<http::Uri>,
 
     #[clap(
         long = "selection",
         global = true,
-        help = "Clipboard selection/kind (clipboard|primary|secondary)"
+        env = "CLIPCAT_CLIP_SELECTION",
+        help = "Clipboard selection/kind (clipboard|primary|secondary|c|p|s)"
     )]
     selection: Option<ClipboardKind>,
 
-    #[clap(long = "timeout-ms", help = "Daemon connect/request timeout in milliseconds")]
+    #[clap(
+        long = "timeout-ms",
+        env = "CLIPCAT_CLIP_TIMEOUT_MS",
+        help = "Daemon connect/request timeout in milliseconds"
+    )]
     timeout_ms: Option<u64>,
 
     #[clap(
         long = "on-unavailable",
         value_enum,
+        env = "CLIPCAT_CLIP_ON_UNAVAILABLE",
         help = "Behavior when daemon endpoint is unavailable"
     )]
     on_unavailable: Option<OnUnavailable>,
 
-    #[clap(long = "log-level", help = "Specify a log level")]
+    #[clap(long = "log-level", env = "CLIPCAT_CLIP_LOG_LEVEL", help = "Specify a log level")]
     log_level: Option<tracing::Level>,
 
     #[clap(long = "json", global = true, help = "Output errors as JSON")]
@@ -74,10 +93,10 @@ pub enum Commands {
         #[clap(
             long = "mime",
             short = 'm',
-            default_value = "text/plain; charset=utf-8",
-            help = "MIME type of copied content"
+            help = "MIME type of copied content (default: inferred from input; text/plain; \
+                    charset=utf-8 for UTF-8 text)"
         )]
-        mime: String,
+        mime: Option<String>,
 
         #[clap(
             long = "foreground",
@@ -98,6 +117,12 @@ pub enum Commands {
     Paste {
         #[clap(long = "file", short = 'f', help = "Write output to file instead of stdout")]
         file_path: Option<PathBuf>,
+
+        #[clap(long = "base64", help = "Encode output as base64")]
+        base64: bool,
+
+        #[clap(long = "show-mime", help = "Print MIME type to stderr")]
+        show_mime: bool,
     },
 
     #[clap(about = "Show resolved backend decision and effective settings")]
@@ -279,6 +304,10 @@ impl Cli {
         Ok(0)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "CLI dispatch keeps copy/paste branches explicit for readability"
+    )]
     fn run_runtime_command(self) -> Result<i32, Error> {
         let Some(command) = self.commands.clone() else {
             Self::command().print_help().context(error::WriteStdoutSnafu)?;
@@ -295,10 +324,14 @@ impl Cli {
 
         match command {
             Commands::Copy { text, file_path, mime, foreground, background } => {
-                let mime = mime
-                    .parse::<mime::Mime>()
-                    .map_err(|source| Error::ParseMime { value: mime, source })?;
+                let text_input = text.is_some();
                 let data = runtime.block_on(read_input(text, file_path))?;
+                let mime = match mime {
+                    Some(mime) => mime
+                        .parse::<mime::Mime>()
+                        .map_err(|source| Error::ParseMime { value: mime, source })?,
+                    None => infer_mime(&data, text_input),
+                };
                 let direct_copy_mode = if foreground {
                     DirectCopyMode::Foreground
                 } else if background {
@@ -351,7 +384,7 @@ impl Cli {
                     }
                 }
             }
-            Commands::Paste { file_path } => {
+            Commands::Paste { file_path, base64, show_mime } => {
                 let resolved = runtime.block_on(
                     ResolveInput {
                         mode: config.mode,
@@ -365,7 +398,7 @@ impl Cli {
                     .resolve(),
                 )?;
 
-                let data = match resolved.kind {
+                let output = match resolved.kind {
                     BackendKind::Daemon => {
                         let target = resolved.daemon.ok_or_else(|| Error::DaemonUnavailable {
                             reason: "daemon backend selected but no target resolved".to_owned(),
@@ -382,6 +415,13 @@ impl Cli {
                         backend::direct::paste::paste(config.selection)?
                     }
                 };
+
+                if show_mime {
+                    eprintln!("mime: {}", output.mime);
+                }
+
+                let data =
+                    if base64 { base64_encode(&output.data).into_bytes() } else { output.data };
 
                 runtime.block_on(write_output(file_path, &data))?;
                 Ok(0)
@@ -491,6 +531,40 @@ fn init_tracing(log_config: &clipcat_cli::config::LogConfig, fallback_level: tra
         .map(|layer| layer.with_syslog_identifier(clipcat_base::CLIP_PROGRAM_NAME.to_string()));
 
     tracing_subscriber::registry().with(level_filter).with(file_layer).with(journald_layer).init();
+}
+
+fn infer_mime(data: &[u8], text_input: bool) -> mime::Mime {
+    if text_input {
+        return mime::TEXT_PLAIN_UTF_8;
+    }
+    if simdutf8::basic::from_utf8(data).is_ok() {
+        mime::TEXT_PLAIN_UTF_8
+    } else {
+        mime::APPLICATION_OCTET_STREAM
+    }
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        out.push(char::from(ALPHABET[usize::from(b0 >> 2)]));
+        out.push(char::from(ALPHABET[usize::from(((b0 & 0b0000_0011) << 4) | (b1 >> 4))]));
+        if chunk.len() >= 2 {
+            out.push(char::from(ALPHABET[usize::from(((b1 & 0b0000_1111) << 2) | (b2 >> 6))]));
+        } else {
+            out.push('=');
+        }
+        if chunk.len() == 3 {
+            out.push(char::from(ALPHABET[usize::from(b2 & 0b0011_1111)]));
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 fn normalize_compat_args<I, T>(args: I) -> Vec<String>
@@ -608,5 +682,45 @@ mod tests {
         .unwrap();
         assert!(matches!(cli.commands, Some(Commands::Copy { .. })));
         assert_eq!(cli.selection, Some(clipcat_base::ClipboardKind::Primary));
+    }
+
+    #[test]
+    fn parse_short_selection_names() {
+        let cli = Cli::try_parse_from(["clipcat-clip", "--selection", "c", "paste"]).unwrap();
+        assert_eq!(cli.selection, Some(clipcat_base::ClipboardKind::Clipboard));
+        let cli = Cli::try_parse_from(["clipcat-clip", "--selection", "p", "paste"]).unwrap();
+        assert_eq!(cli.selection, Some(clipcat_base::ClipboardKind::Primary));
+        let cli = Cli::try_parse_from(["clipcat-clip", "--selection", "s", "paste"]).unwrap();
+        assert_eq!(cli.selection, Some(clipcat_base::ClipboardKind::Secondary));
+    }
+
+    #[test]
+    fn parse_paste_base64_and_show_mime() {
+        let cli =
+            Cli::try_parse_from(["clipcat-clip", "paste", "--base64", "--show-mime"]).unwrap();
+        match cli.commands {
+            Some(Commands::Paste { file_path, base64, show_mime }) => {
+                assert!(file_path.is_none());
+                assert!(base64);
+                assert!(show_mime);
+            }
+            _ => panic!("expected paste command"),
+        }
+    }
+
+    #[test]
+    fn infer_mime_detects_binary() {
+        assert_eq!(super::infer_mime(b"hello", false), mime::TEXT_PLAIN_UTF_8);
+        assert_eq!(super::infer_mime(&[0xff, 0xfe, 0x00], false), mime::APPLICATION_OCTET_STREAM);
+        assert_eq!(super::infer_mime(&[0xff, 0xfe], true), mime::TEXT_PLAIN_UTF_8);
+    }
+
+    #[test]
+    fn base64_encode_roundtrip_basic() {
+        assert_eq!(super::base64_encode(b""), "");
+        assert_eq!(super::base64_encode(b"f"), "Zg==");
+        assert_eq!(super::base64_encode(b"fo"), "Zm8=");
+        assert_eq!(super::base64_encode(b"foo"), "Zm9v");
+        assert_eq!(super::base64_encode(b"hello"), "aGVsbG8=");
     }
 }

@@ -29,6 +29,12 @@ pub struct ResolvedBackend {
 }
 
 #[derive(Clone, Debug)]
+pub struct PasteOutput {
+    pub data: Vec<u8>,
+    pub mime: mime::Mime,
+}
+
+#[derive(Clone, Debug)]
 pub struct ResolveInput {
     pub mode: Mode,
     pub endpoint: Option<String>,
