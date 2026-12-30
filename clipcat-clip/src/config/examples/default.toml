@@ -6,8 +6,8 @@
 
 # Endpoint used when an SSH session is detected.
 # Recommended when forwarding local clipcatd to remote loopback:
-#   RemoteForward 127.0.0.1:14545 127.0.0.1:45045
-# ssh_endpoint = "http://127.0.0.1:14545"
+#   RemoteForward 127.0.0.1:45050 127.0.0.1:45045
+# ssh_endpoint = "http://127.0.0.1:45050"
 
 # access_token = ""
 # access_token_file_path = ""

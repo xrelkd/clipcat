@@ -90,7 +90,7 @@ impl ResolveInput {
         if let Some(endpoint) = self.endpoint.as_deref() {
             return Ok(Some(Self::parse_endpoint(endpoint)?));
         }
-        Ok(Some(Self::parse_endpoint("http://127.0.0.1:14545")?))
+        Ok(Some(Self::parse_endpoint(clipcat_base::DEFAULT_CLIP_SSH_FORWARD_ENDPOINT)?))
     }
 
     async fn resolve_auto(&self) -> Result<ResolvedBackend, Error> {
@@ -197,8 +197,12 @@ mod tests {
 
     #[test]
     fn parse_endpoint_accepts_http_uri() {
-        let uri = ResolveInput::parse_endpoint("http://127.0.0.1:14545").unwrap();
-        assert_eq!(uri.to_string(), "http://127.0.0.1:14545/");
+        let uri =
+            ResolveInput::parse_endpoint(clipcat_base::DEFAULT_CLIP_SSH_FORWARD_ENDPOINT).unwrap();
+        assert_eq!(
+            uri.to_string(),
+            format!("{}/", clipcat_base::DEFAULT_CLIP_SSH_FORWARD_ENDPOINT)
+        );
     }
 
     #[test]
@@ -235,7 +239,10 @@ mod tests {
             on_unavailable: OnUnavailable::Fail,
         };
         let uri = input.ssh_endpoint().unwrap().unwrap();
-        assert_eq!(uri.to_string(), "http://127.0.0.1:14545/");
+        assert_eq!(
+            uri.to_string(),
+            format!("{}/", clipcat_base::DEFAULT_CLIP_SSH_FORWARD_ENDPOINT)
+        );
     }
 
     #[test]

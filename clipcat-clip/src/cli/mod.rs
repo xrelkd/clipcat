@@ -632,7 +632,7 @@ mod tests {
             "--mode",
             "daemon",
             "--endpoint",
-            "http://127.0.0.1:14545",
+            clipcat_base::DEFAULT_CLIP_SSH_FORWARD_ENDPOINT,
             "paste",
         ])
         .unwrap();
