@@ -17,7 +17,7 @@
     <a href="https://github.com/xrelkd/clipcat/blob/main/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/xrelkd/clipcat"></a>
 </p>
 
-**[Features](#features) | [Quick Start](#quick-start) | [Installation](#installation) | [Advanced Highlights](#advanced-highlights) | [Clipboard bridge (clipcat-clip)](#clipboard-bridge-clipcat-clip) | [Usage](#usage) | [Configuration](#configuration) | [Contributing](#contributing)**
+**[Features](#features) | [Quick Start](#quick-start) | [Installation](#installation) | [Why a background daemon?](#why-a-background-daemon) | [Usage](#usage) | [Configuration](#configuration) | [Advanced Highlights](#advanced-highlights) | [Contributing](#contributing)**
 
 <details>
 <summary>Table of contents</summary>
@@ -26,13 +26,14 @@
 - [Features](#features)
 - [Quick Start](#quick-start)
 - [Installation](#installation)
-- [Advanced Highlights](#advanced-highlights)
+- [Why a background daemon?](#why-a-background-daemon)
 - [GUI (clipcat-gui)](#gui-clipcat-gui)
 - [Clipboard bridge (clipcat-clip)](#clipboard-bridge-clipcat-clip)
 - [Usage](#usage)
 - [Integration](#integration)
 - [Command Line Interface](#command-line-interface)
 - [Configuration](#configuration)
+- [Advanced Highlights](#advanced-highlights)
 - [Architecture](#architecture)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
@@ -136,25 +137,14 @@ Pre-built binaries can also be downloaded from the [GitHub releases page](https:
 
 Detailed instructions for installing `Clipcat` can be found [here](docs/INSTALL.md).
 
-## Advanced Highlights
+## Why a background daemon?
 
-These features are useful once you are up and running. Each item includes the related configuration key.
+- **Linux clipboard ownership is fragile**: on X11, clipboard/selection content is usually provided by the source application. When that app exits, the content can disappear unless another program takes ownership. Wayland behavior differs by compositor/protocol, but clipboard lifetime is still not a durable "system history" by default.
+- **`clipcatd` is the watcher and owner**: it watches clipboard/primary selections, records history (text/images), can preserve the last content on owner loss, applies capture policies (filters, sensitive-MIME checks, transforms, deduplication, sync rules), and serves clients over gRPC (HTTP/Unix socket).
+- **Clients stay focused**: `clipcatctl` (CLI/scripts), `clipcat-menu` (launcher workflow), `clipcat-gui` (tray/manager), and `clipcat-clip` (local/SSH/editor bridge) use the same daemon instead of each reimplementing clipboard capture.
+- **Best fit**: Linux power users, keyboard-driven workflows, and scriptable/remote clipboard setups. `clipcat-gui` + autostart lowers the entry barrier for basic use, while `clipcat-menu` remains the fast keyboard path; both can share the same daemon.
 
-- **Sensitive content filtering**: Use this when copying passwords or secrets from password managers and you do not want them stored in history. Clipcat checks clipboard MIME metadata before storing a clip and skips matches. Configure it with `[watcher].sensitive_mime_types` (default includes `x-kde-passwordManagerHint`).
-
-- **Capture filters**: Use this to reduce noise from oversized or unwanted clipboard content. Clipcat can ignore text by length/regex and ignore images by size or disable image capture entirely. Configure it with `[watcher].denied_text_regex_patterns`, `filter_text_min_length`, `filter_text_max_length`, `capture_image`, and `filter_image_max_size`.
-
-- **Incremental selection deduplication**: Use this when drag-selecting text generates many intermediate clipboard updates. Within a time window, Clipcat collapses grow/shrink plaintext updates into the current entry instead of creating many history items. Configure it with `primary_threshold_ms` and optional `max_incremental_change_chars`.
-
-- **Selection synchronization rules**: Use this when you want clipboard/primary/secondary selections to stay in sync with custom directions. Clipcat applies per-source sync targets after capture. Configure it with `[selection_sync].clipboard/primary/secondary` (this takes precedence over `synchronize_selection_with_clipboard`).
-
-- **Preserve clipboard on source exit**: Use this on X11 when copied content disappears after the source application closes. Clipcat can restore the last captured clipboard content when the selection becomes unavailable. Enable it with `[watcher].preserve_last_content_on_unavailable = true`.
-
-- **Capture-time plaintext transforms**: Use this to normalize copied text before it enters history (for example trimming spaces or removing URL tracking parameters). Clipcat applies configured plaintext transforms in order after sensitive checks and before content filters/deduplication. Configure it with `[[watcher.transforms]]` (`trim`, `normalize_line_endings`, `strip_url_tracking_params`, `replace_regex`).
-
-- **Event-driven automation**: Use this when you want scripts to react to new clipboard entries. `clipcatctl tail -f` streams newly captured clips, and hooks can inspect/update clips with other `clipcatctl` commands. Run it as a long-lived user command/service (see the `tail -f` integration example in this README).
-
-- **Config inspection and validation**: Use this before starting or deploying `clipcatd` to catch config mistakes early. Clipcat can show the resolved/default/effective config and validate schema/unknown keys/regex/listener settings. Use `clipcatd config path|show|default|check|init` (and equivalent `config` commands for other clients).
+Details and trade-offs: [Architecture & Linux clipboard behavior](docs/ARCHITECTURE.md).
 
 ## GUI (clipcat-gui)
 
@@ -1181,9 +1171,31 @@ level = "INFO"
 
 </details>
 
+## Advanced Highlights
+
+These features are useful once you are up and running. Each item includes the related configuration key.
+
+- **Sensitive content filtering**: Use this when copying passwords or secrets from password managers and you do not want them stored in history. Clipcat checks clipboard MIME metadata before storing a clip and skips matches. Configure it with `[watcher].sensitive_mime_types` (default includes `x-kde-passwordManagerHint`).
+
+- **Capture filters**: Use this to reduce noise from oversized or unwanted clipboard content. Clipcat can ignore text by length/regex and ignore images by size or disable image capture entirely. Configure it with `[watcher].denied_text_regex_patterns`, `filter_text_min_length`, `filter_text_max_length`, `capture_image`, and `filter_image_max_size`.
+
+- **Incremental selection deduplication**: Use this when drag-selecting text generates many intermediate clipboard updates. Within a time window, Clipcat collapses grow/shrink plaintext updates into the current entry instead of creating many history items. Configure it with `primary_threshold_ms` and optional `max_incremental_change_chars`.
+
+- **Selection synchronization rules**: Use this when you want clipboard/primary/secondary selections to stay in sync with custom directions. Clipcat applies per-source sync targets after capture. Configure it with `[selection_sync].clipboard/primary/secondary` (this takes precedence over `synchronize_selection_with_clipboard`).
+
+- **Preserve clipboard on source exit**: Use this on X11 when copied content disappears after the source application closes. Clipcat can restore the last captured clipboard content when the selection becomes unavailable. Enable it with `[watcher].preserve_last_content_on_unavailable = true`.
+
+- **Capture-time plaintext transforms**: Use this to normalize copied text before it enters history (for example trimming spaces or removing URL tracking parameters). Clipcat applies configured plaintext transforms in order after sensitive checks and before content filters/deduplication. Configure it with `[[watcher.transforms]]` (`trim`, `normalize_line_endings`, `strip_url_tracking_params`, `replace_regex`).
+
+- **Event-driven automation**: Use this when you want scripts to react to new clipboard entries. `clipcatctl tail -f` streams newly captured clips, and hooks can inspect/update clips with other `clipcatctl` commands. Run it as a long-lived user command/service (see the `tail -f` integration example in this README).
+
+- **Config inspection and validation**: Use this before starting or deploying `clipcatd` to catch config mistakes early. Clipcat can show the resolved/default/effective config and validate schema/unknown keys/regex/listener settings. Use `clipcatd config path|show|default|check|init` (and equivalent `config` commands for other clients).
+
 ## Architecture
 
 Clipcat uses a Client-Server architecture. There are two role types in this architecture: `Server` and `Client`.
+
+For the design rationale (why a daemon is required on Linux, clipboard ownership pitfalls, and workflow trade-offs), see [Architecture & Linux clipboard behavior](docs/ARCHITECTURE.md).
 
 ### Clipcat Server
 
@@ -1252,6 +1264,7 @@ Clipcat can watch any combination of these selections using `enable_clipboard`, 
 
 ## Troubleshooting
 
+- **Why does Clipcat need a background daemon?** — see [Architecture & Linux clipboard behavior](docs/ARCHITECTURE.md) for the Linux clipboard ownership model, daemon responsibilities, and client workflow split.
 - **GNOME Wayland: `clipcatd` watcher fails to start** — this is usually a compositor protocol limitation (GNOME Mutter does not expose the data-control protocols used by the Wayland watcher). Use the X11 backend workaround or see [GNOME Wayland notes](docs/GNOME_WAYLAND.md) for details.
 - **Sensitive clipboard content (KeePassXC / 1Password)** — see [Sensitive Clipboard Content](docs/SENSITIVE_CONTENT.md) for MIME-based filtering behavior, KeePassXC defaults, and 1Password limitations/workarounds.
 - **X11/Wayland selection differences** — see [X11/Wayland Selection Differences](docs/X11_WAYLAND_SELECTIONS.md) for `clipboard`/`primary`/`secondary` support, selection sync behavior, and X11 ownership-loss notes.
