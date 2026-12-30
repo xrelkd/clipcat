@@ -15,9 +15,10 @@ name = "clipcat"
 [workspace]
 resolver = "2"
 members = [
+  "clipcat-clip",
+  "clipcat-gui",
   "clipcat-menu",
   "clipcat-notify",
-  "clipcat-gui",
   "clipcatctl",
   "clipcatd",
 
