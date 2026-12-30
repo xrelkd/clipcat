@@ -29,6 +29,14 @@ use crate::{ClipboardKind, uri_list};
 const LONG_TIMEOUT: Duration = Duration::from_secs(2);
 const SHORT_SLEEP: Duration = Duration::from_millis(5);
 
+struct ClaimedSelection {
+    conn: RustConnection,
+    window: xproto::Window,
+    selection: Atom,
+    atoms: Atoms,
+    data: HashMap<Atom, Vec<u8>>,
+}
+
 #[derive(Clone, Debug)]
 struct Atoms {
     clipboard: Atom,
@@ -130,20 +138,26 @@ pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardCo
     Err(Error::UnsupportedContent)
 }
 
-fn image_png_bytes(bytes: &Bytes, mime: &mime::Mime) -> Vec<u8> {
-    if *mime == mime::IMAGE_PNG {
-        return bytes.to_vec();
-    }
-    // Best effort: convert to PNG for X11 image/png target.
-    image::load_from_memory(bytes)
-        .ok()
-        .and_then(|img| {
-            let mut png = Vec::new();
-            img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-                .ok()
-                .map(|()| png)
-        })
-        .unwrap_or_else(|| bytes.to_vec())
+/// Stores clipboard content in the X11 backend, invokes `on_ready` once
+/// ownership is claimed, then blocks until selection ownership is lost or the
+/// serve timeout expires.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the X11 connection cannot be established or
+/// selection ownership cannot be claimed.
+pub fn store_blocking_with_ready<F>(
+    kind: ClipboardKind,
+    content: ClipboardContent,
+    on_ready: F,
+) -> Result<(), Error>
+where
+    F: FnOnce(),
+{
+    let claimed = claim(kind, content)?;
+    on_ready();
+    serve_loop(claimed);
+    Ok(())
 }
 
 /// Stores clipboard content in the X11 backend.
@@ -156,109 +170,10 @@ fn image_png_bytes(bytes: &Bytes, mime: &mime::Mime) -> Vec<u8> {
 /// Returns an [`Error`] when the X11 connection cannot be established or
 /// selection ownership cannot be claimed.
 pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error> {
-    let (conn, _screen, window, atoms) = open(None)?;
-    let selection = atoms.selection(kind);
-    let set_cookie = conn
-        .set_selection_owner(window, selection, CURRENT_TIME)
-        .context(error::ConnectionSnafu)?;
-    drop(set_cookie);
-    conn.flush().context(error::ConnectionSnafu)?;
-
-    let owner = conn
-        .get_selection_owner(selection)
-        .context(error::ConnectionSnafu)?
-        .reply()
-        .context(error::ReplySnafu)?
-        .owner;
-    if owner != window {
-        return Err(Error::ContentNotAvailable);
-    }
-
-    let data: HashMap<Atom, Vec<u8>> = match content {
-        ClipboardContent::Plaintext(text) => {
-            let bytes = text.into_bytes();
-            HashMap::from([
-                (atoms.utf8_string, bytes.clone()),
-                (atoms.text_plain_utf8, bytes.clone()),
-                (atoms.text, bytes),
-            ])
-        }
-        ClipboardContent::Image { bytes, mime, .. } => {
-            HashMap::from([(atoms.png, image_png_bytes(&bytes, &mime))])
-        }
-    };
-
-    // Serve selection requests in a background thread so store() can return.
-    // This keeps selection ownership alive (like arboard wait()).
+    let claimed = claim(kind, content)?;
     let handle =
         thread::Builder::new().name(format!("clipcat-x11-store-{kind:?}")).spawn(move || {
-            let deadline = Instant::now() + Duration::from_hours(24);
-            while Instant::now() < deadline {
-                let event = match conn.poll_for_event() {
-                    Ok(Some(event)) => event,
-                    Ok(None) => {
-                        thread::sleep(Duration::from_millis(10));
-                        continue;
-                    }
-                    Err(_) => break,
-                };
-                let Event::SelectionRequest(req) = event else { continue };
-                if req.selection != selection {
-                    continue;
-                }
-                let mut property = req.property;
-                if property == Atom::from(AtomEnum::NONE) {
-                    property = req.target;
-                }
-
-                if req.target == atoms.targets {
-                    let targets = targets_reply(&atoms);
-                    drop(conn.change_property32(
-                        PropMode::REPLACE,
-                        req.requestor,
-                        property,
-                        AtomEnum::ATOM,
-                        &targets,
-                    ));
-                } else if let Some(bytes) = data.get(&req.target) {
-                    // Best-effort for image/png and utf8 text.
-                    let format = 8u8;
-                    drop(conn.change_property(
-                        PropMode::REPLACE,
-                        req.requestor,
-                        property,
-                        req.target,
-                        format,
-                        bytes.len().try_into().unwrap_or(u32::MAX),
-                        bytes,
-                    ));
-                } else {
-                    // Unsupported target.
-                    property = Atom::from(AtomEnum::NONE);
-                    let _unused_name = atom_name(&conn, req.target);
-                }
-
-                let notify = xproto::SelectionNotifyEvent {
-                    response_type: xproto::SELECTION_NOTIFY_EVENT,
-                    sequence: 0,
-                    time: req.time,
-                    requestor: req.requestor,
-                    selection: req.selection,
-                    target: req.target,
-                    property,
-                };
-                drop(conn.send_event(false, req.requestor, EventMask::NO_EVENT, notify));
-                drop(conn.flush());
-                // If selection was replaced by another owner, stop serving.
-                if let Ok(cookie) = conn.get_selection_owner(selection)
-                    && let Ok(reply) = cookie.reply()
-                    && reply.owner != window
-                {
-                    break;
-                }
-            }
-            drop(conn.destroy_window(window));
-            drop(conn.flush());
+            serve_loop(claimed);
         });
     drop(handle);
     Ok(())
@@ -351,6 +266,127 @@ pub fn list_mime_types(kind: ClipboardKind) -> Result<Vec<String>, Error> {
     drop(conn.destroy_window(window));
     drop(conn.flush());
     Ok(Vec::new())
+}
+
+fn image_png_bytes(bytes: &Bytes, mime: &mime::Mime) -> Vec<u8> {
+    if *mime == mime::IMAGE_PNG {
+        return bytes.to_vec();
+    }
+    // Best effort: convert to PNG for X11 image/png target.
+    image::load_from_memory(bytes)
+        .ok()
+        .and_then(|img| {
+            let mut png = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .ok()
+                .map(|()| png)
+        })
+        .unwrap_or_else(|| bytes.to_vec())
+}
+
+fn claim(kind: ClipboardKind, content: ClipboardContent) -> Result<ClaimedSelection, Error> {
+    let (conn, _screen, window, atoms) = open(None)?;
+    let selection = atoms.selection(kind);
+    let set_cookie = conn
+        .set_selection_owner(window, selection, CURRENT_TIME)
+        .context(error::ConnectionSnafu)?;
+    drop(set_cookie);
+    conn.flush().context(error::ConnectionSnafu)?;
+
+    let owner = conn
+        .get_selection_owner(selection)
+        .context(error::ConnectionSnafu)?
+        .reply()
+        .context(error::ReplySnafu)?
+        .owner;
+    if owner != window {
+        return Err(Error::ContentNotAvailable);
+    }
+
+    let data: HashMap<Atom, Vec<u8>> = match content {
+        ClipboardContent::Plaintext(text) => {
+            let bytes = text.into_bytes();
+            HashMap::from([
+                (atoms.utf8_string, bytes.clone()),
+                (atoms.text_plain_utf8, bytes.clone()),
+                (atoms.text, bytes),
+            ])
+        }
+        ClipboardContent::Image { bytes, mime, .. } => {
+            HashMap::from([(atoms.png, image_png_bytes(&bytes, &mime))])
+        }
+    };
+
+    Ok(ClaimedSelection { conn, window, selection, atoms, data })
+}
+
+fn serve_loop(claimed: ClaimedSelection) {
+    let ClaimedSelection { conn, window, selection, atoms, data } = claimed;
+    let deadline = Instant::now() + Duration::from_hours(24);
+    while Instant::now() < deadline {
+        let event = match conn.poll_for_event() {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            Err(_) => break,
+        };
+        let Event::SelectionRequest(req) = event else { continue };
+        if req.selection != selection {
+            continue;
+        }
+        let mut property = req.property;
+        if property == Atom::from(AtomEnum::NONE) {
+            property = req.target;
+        }
+
+        if req.target == atoms.targets {
+            let targets = targets_reply(&atoms);
+            drop(conn.change_property32(
+                PropMode::REPLACE,
+                req.requestor,
+                property,
+                AtomEnum::ATOM,
+                &targets,
+            ));
+        } else if let Some(bytes) = data.get(&req.target) {
+            let format = 8u8;
+            drop(conn.change_property(
+                PropMode::REPLACE,
+                req.requestor,
+                property,
+                req.target,
+                format,
+                bytes.len().try_into().unwrap_or(u32::MAX),
+                bytes,
+            ));
+        } else {
+            property = Atom::from(AtomEnum::NONE);
+            let _unused_name = atom_name(&conn, req.target);
+        }
+
+        let notify = xproto::SelectionNotifyEvent {
+            response_type: xproto::SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: req.time,
+            requestor: req.requestor,
+            selection: req.selection,
+            target: req.target,
+            property,
+        };
+        drop(conn.send_event(false, req.requestor, EventMask::NO_EVENT, notify));
+        drop(conn.flush());
+        // If selection was replaced by another owner, stop serving.
+        if let Ok(cookie) = conn.get_selection_owner(selection)
+            && let Ok(reply) = cookie.reply()
+            && reply.owner != window
+        {
+            break;
+        }
+    }
+    drop(conn.destroy_window(window));
+    drop(conn.flush());
 }
 
 fn intern_atom(conn: &RustConnection, name: &[u8]) -> Result<Atom, Error> {

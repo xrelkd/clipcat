@@ -17,7 +17,7 @@
     <a href="https://github.com/xrelkd/clipcat/blob/main/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/xrelkd/clipcat"></a>
 </p>
 
-**[Features](#features) | [Quick Start](#quick-start) | [Installation](#installation) | [Advanced Highlights](#advanced-highlights) | [Usage](#usage) | [Configuration](#configuration) | [Contributing](#contributing)**
+**[Features](#features) | [Quick Start](#quick-start) | [Installation](#installation) | [Advanced Highlights](#advanced-highlights) | [Clipboard bridge (clipcat-clip)](#clipboard-bridge-clipcat-clip) | [Usage](#usage) | [Configuration](#configuration) | [Contributing](#contributing)**
 
 <details>
 <summary>Table of contents</summary>
@@ -28,6 +28,7 @@
 - [Installation](#installation)
 - [Advanced Highlights](#advanced-highlights)
 - [GUI (clipcat-gui)](#gui-clipcat-gui)
+- [Clipboard bridge (clipcat-clip)](#clipboard-bridge-clipcat-clip)
 - [Usage](#usage)
 - [Integration](#integration)
 - [Command Line Interface](#command-line-interface)
@@ -68,10 +69,16 @@
 ## Features
 
 - [x] Clipboard history for plaintext and images, with persistent storage
-- [x] Multi-client workflow: `clipcatd` daemon with `clipcatctl` (CLI), `clipcat-menu` (launcher/finder), and `clipcat-gui` (Linux tray + manager)
+- [x] Multi-client workflow:
+  - `clipcatd`: daemon (clipboard watcher + history + gRPC server)
+  - `clipcatctl`: CLI client for query/control
+  - `clipcat-menu`: launcher/finder integration (rofi/dmenu/skim/...)
+  - `clipcat-gui`: Linux tray + clipboard manager window
+  - `clipcat-clip`: clipboard bridge command for local/SSH/editor workflows
 - [x] Linux clipboard support for X11 and Wayland selections
 - [x] gRPC API over HTTP and Unix domain socket, plus D-Bus integration
 - [x] Snippets, filtering, and configurable capture-time plaintext transforms
+- [x] SSH-friendly clipboard bridge (`clipcat-clip`) for local/remote workflows (auto daemon/direct selection, xclip-style args)
 - [ ] Support for `macOS` (not supported since `0.31.0`; Linux is the supported platform)
 
 > **macOS status:** Starting from `0.31.0`, macOS is no longer supported. Clipcat is developed and tested on Linux.
@@ -172,6 +179,40 @@ clipcat-gui config check
 
 For full GUI usage, keyboard shortcuts, and configuration reference, see [docs/GUI.md](docs/GUI.md).
 
+## Clipboard bridge (clipcat-clip)
+
+`clipcat-clip` is a lightweight clipboard command for shell/editor workflows.
+It provides one interface for:
+
+- local desktop clipboard access (X11/Wayland, `direct` mode)
+- Clipcat daemon access (`daemon` mode, gRPC)
+- SSH workflows via reverse tunnel to your local `clipcatd` (`auto` mode)
+
+```bash
+# Copy / paste
+printf 'hello\n' | clipcat-clip copy
+clipcat-clip paste
+
+# xclip-style compatibility / short selection names (c|p|s)
+printf 'hello\n' | clipcat-clip -i -selection c
+clipcat-clip -o -selection clipboard
+
+# Binary/file copy (MIME inferred when omitted; can be set explicitly)
+clipcat-clip copy --file ./image.png --mime image/png
+
+# Paste helpers
+clipcat-clip paste --show-mime
+clipcat-clip paste --base64
+
+# Diagnostics / config
+clipcat-clip doctor
+clipcat-clip config path
+```
+
+Environment variables are supported for common settings (for example `CLIPCAT_CLIP_ENDPOINT`, `CLIPCAT_CLIP_MODE`, `CLIPCAT_CLIP_SELECTION`, `CLIPCAT_CLIP_TIMEOUT_MS`).
+
+For SSH setup, Neovim/tmux integration, xclip/wl-clipboard comparison, and troubleshooting (including remote desktop + tmux + nvim cases), see [docs/CLIPCAT_CLIP.md](docs/CLIPCAT_CLIP.md).
+
 ## Usage
 
 > [!NOTE]
@@ -240,6 +281,10 @@ clipcat-gui manager --page status
 > Supported values: `if-needed` (auto-start when needed) and `never` (do not auto-start). The default is `if-needed`.
 
 ## Integration
+
+**Neovim**: use `clipcat-clip` as Neovim's clipboard provider so normal yank/paste works with Clipcat. See [docs/CLIPCAT_CLIP.md](docs/CLIPCAT_CLIP.md#neovim-integration).
+
+**SSH remote host**: use `clipcat-clip` with an SSH reverse tunnel to copy/paste between a remote host shell/editor and your local `clipcatd`. See [docs/CLIPCAT_CLIP.md](docs/CLIPCAT_CLIP.md#ssh-workflow-recommended).
 
 <details>
     <summary>Integrating with <a href="https://www.zsh.org/" target="_blank">Zsh</a></summary>
@@ -611,6 +656,50 @@ Key tray option:
 
 </details>
 
+<details>
+<summary><code>clipcat-clip --help</code></summary>
+
+```text
+$ clipcat-clip --help
+Lightweight clipboard command for local and SSH workflows
+
+Usage: clipcat-clip [OPTIONS] [COMMAND]
+
+Commands:
+  copy         Read data from stdin (or --text/--file) and copy to clipboard
+  paste        Paste clipboard content to stdout (or --file)
+  doctor       Show resolved backend decision and effective settings
+  completions  Output shell completion code for the specified shell (bash, elvish, fish, powershell, zsh, nushell)
+  config       Manage configuration file
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+  -c, --config <CONFIG_FILE>
+          Specify a configuration file [env: CLIPCAT_CLIP_CONFIG=]
+      --mode <MODE>
+          Backend selection mode [env: CLIPCAT_CLIP_MODE=] [possible values: auto, daemon, direct]
+      --endpoint <ENDPOINT>
+          Daemon gRPC endpoint (http://... or unix socket path) [env: CLIPCAT_CLIP_ENDPOINT=]
+      --ssh-endpoint <SSH_ENDPOINT>
+          Daemon endpoint used when SSH session is detected [env: CLIPCAT_CLIP_SSH_ENDPOINT=]
+      --selection <SELECTION>
+          Clipboard selection/kind (clipboard|primary|secondary|c|p|s) [env: CLIPCAT_CLIP_SELECTION=]
+      --timeout-ms <TIMEOUT_MS>
+          Daemon connect/request timeout in milliseconds [env: CLIPCAT_CLIP_TIMEOUT_MS=]
+      --on-unavailable <ON_UNAVAILABLE>
+          Behavior when daemon endpoint is unavailable [env: CLIPCAT_CLIP_ON_UNAVAILABLE=] [possible values: fail, fallback-direct]
+      --log-level <LOG_LEVEL>
+          Specify a log level [env: CLIPCAT_CLIP_LOG_LEVEL=]
+      --json
+          Output errors as JSON
+  -h, --help
+          Print help
+  -V, --version
+          Print version
+```
+
+</details>
+
 ## Configuration
 
 Configuration files are optional. If no config file is found, Clipcat uses built-in defaults and prints a hint.
@@ -649,6 +738,14 @@ clipcat-gui config cat
 clipcat-gui config default
 clipcat-gui config check
 clipcat-gui config init  # add --force to overwrite
+
+# clipcat-clip (clipboard bridge command)
+clipcat-clip config path
+clipcat-clip config show
+clipcat-clip config cat
+clipcat-clip config default
+clipcat-clip config check
+clipcat-clip config init # add --force to overwrite
 ```
 
 Use `config default` to see all available settings with defaults, `config show` to inspect the current effective configuration, then `config init` to create a file you can customize.
@@ -659,6 +756,7 @@ Use `config default` to see all available settings with defaults, `config show` 
 | `clipcatctl`   | `$XDG_CONFIG_HOME/clipcat/clipcatctl.toml`   |
 | `clipcat-menu` | `$XDG_CONFIG_HOME/clipcat/clipcat-menu.toml` |
 | `clipcat-gui`  | `$XDG_CONFIG_HOME/clipcat/clipcat-gui.toml`  |
+| `clipcat-clip` | `$XDG_CONFIG_HOME/clipcat/clipcat-clip.toml` |
 
 For default runtime/cache/data/state file locations and legacy-path compatibility after upgrades, see [Paths](docs/PATHS.md).
 
@@ -1138,6 +1236,7 @@ Clipcat can watch any combination of these selections using `enable_clipboard`, 
 | `clipcatctl`     | `Client`  | The `clipcat` client providing a command line interface.                                                |
 | `clipcat-menu`   | `Client`  | The `clipcat` client that calls a built-in finder or an external finder for selecting clips.            |
 | `clipcat-gui`    | `Client`  | The `clipcat` GUI client (Linux-only), providing a system tray and a clipboard manager window.          |
+| `clipcat-clip`   | `Client`  | Clipboard bridge command for local/SSH/editor workflows (`auto`/`daemon`/`direct`, xclip-style args).   |
 | `clipcat-notify` | Utility   | Monitors clipboard events and exits when a change is detected (exit code `0` on success, `1` on error). |
 
 > [!NOTE]
@@ -1156,6 +1255,7 @@ Clipcat can watch any combination of these selections using `enable_clipboard`, 
 - **GNOME Wayland: `clipcatd` watcher fails to start** — this is usually a compositor protocol limitation (GNOME Mutter does not expose the data-control protocols used by the Wayland watcher). Use the X11 backend workaround or see [GNOME Wayland notes](docs/GNOME_WAYLAND.md) for details.
 - **Sensitive clipboard content (KeePassXC / 1Password)** — see [Sensitive Clipboard Content](docs/SENSITIVE_CONTENT.md) for MIME-based filtering behavior, KeePassXC defaults, and 1Password limitations/workarounds.
 - **X11/Wayland selection differences** — see [X11/Wayland Selection Differences](docs/X11_WAYLAND_SELECTIONS.md) for `clipboard`/`primary`/`secondary` support, selection sync behavior, and X11 ownership-loss notes.
+- **SSH / remote clipboard (`clipcat-clip`)** — see [clipcat-clip](docs/CLIPCAT_CLIP.md) for auto/daemon/direct mode, SSH reverse tunnel setup, tmux/Neovim integration, and the "remote desktop + tmux + nvim but want local laptop clipboard" case.
 
 ## Contributing
 

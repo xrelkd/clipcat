@@ -66,7 +66,7 @@ rustPlatform.buildRustPackage {
         ''
       else
         ''
-          for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui; do
+          for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui clipcat-clip; do
             installShellCompletion --cmd $cmd \
               --bash <($out/bin/$cmd completions bash) \
               --fish <($out/bin/$cmd completions fish) \
@@ -99,7 +99,7 @@ rustPlatform.buildRustPackage {
     '';
 
   postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
-    for program in clipcatd clipcat-notify; do
+    for program in clipcatd clipcat-notify clipcat-clip; do
       wrapProgram "$out/bin/$program" \
         --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ wayland ]}"
     done

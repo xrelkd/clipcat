@@ -41,7 +41,8 @@ pub use self::{
     pubsub::{Change as ClipboardChange, Subscriber},
     traits::{
         EventObserver, Load as ClipboardLoad, LoadExt as ClipboardLoadExt,
-        LoadWait as ClipboardLoadWait, Store as ClipboardStore, StoreExt as ClipboardStoreExt,
+        LoadWait as ClipboardLoadWait, Store as ClipboardStore,
+        StoreBlocking as ClipboardStoreBlocking, StoreExt as ClipboardStoreExt,
         Subscribe as ClipboardSubscribe, Wait as ClipboardWait,
     },
 };

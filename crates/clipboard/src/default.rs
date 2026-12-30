@@ -398,6 +398,51 @@ impl ClipboardStore for Clipboard {
     }
 }
 
+impl crate::traits::StoreBlocking for Clipboard {
+    fn store_blocking(&self, content: ClipboardContent) -> Result<(), Error> {
+        self.store_blocking_with_ready(content, Box::new(|| {}))
+    }
+
+    fn store_blocking_with_ready(
+        &self,
+        content: ClipboardContent,
+        on_ready: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), Error> {
+        self.clear_on_drop.store(true, Ordering::Relaxed);
+
+        #[cfg(all(
+            unix,
+            not(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "android",
+                target_os = "emscripten"
+            ))
+        ))]
+        {
+            match self.backend {
+                LinuxClipboardBackend::Wayland => linux::wayland::store_blocking_with_ready(
+                    self.clipboard_kind,
+                    content,
+                    on_ready,
+                )
+                .map_err(|error| Error::WaylandBackend { error }),
+                LinuxClipboardBackend::X11 => {
+                    linux::x11::store_blocking_with_ready(self.clipboard_kind, content, on_ready)
+                        .map_err(|error| Error::X11Backend { error })
+                }
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            on_ready();
+            // macOS arboard does not expose a blocking selection-owner loop.
+            self.store(content)
+        }
+    }
+}
+
 impl Drop for Clipboard {
     fn drop(&mut self) {
         if self.clear_on_drop.load(Ordering::Relaxed) {

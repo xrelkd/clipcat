@@ -868,6 +868,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "clipcat-clip"
+version = "0.33.0"
+dependencies = [
+ "bytes",
+ "clap",
+ "clipcat-base",
+ "clipcat-cli",
+ "clipcat-client",
+ "clipcat-clipboard",
+ "directories",
+ "http",
+ "libc",
+ "mime",
+ "serde",
+ "serde_json",
+ "shadow-rs",
+ "shellexpand",
+ "simdutf8",
+ "snafu",
+ "tempfile",
+ "time",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-journald",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "clipcat-clipboard"
 version = "0.33.0"
 dependencies = [

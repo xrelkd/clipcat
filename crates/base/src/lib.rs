@@ -56,6 +56,9 @@ pub const DAEMON_HISTORY_FILE_NAME: &str = "clipcatd-history";
 pub const CTL_PROGRAM_NAME: &str = "clipcatctl";
 pub const CTL_CONFIG_NAME: &str = "clipcatctl.toml";
 
+pub const CLIP_PROGRAM_NAME: &str = "clipcat-clip";
+pub const CLIP_CONFIG_NAME: &str = "clipcat-clip.toml";
+
 pub const MENU_PROGRAM_NAME: &str = "clipcat-menu";
 pub const MENU_CONFIG_NAME: &str = "clipcat-menu.toml";
 
@@ -72,6 +75,9 @@ pub const DEFAULT_WEBUI_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 pub const DEFAULT_METRICS_PORT: u16 = 45047;
 pub const DEFAULT_METRICS_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+pub const DEFAULT_CLIP_SSH_FORWARD_PORT: u16 = 45050;
+pub const DEFAULT_CLIP_SSH_FORWARD_ENDPOINT: &str = "http://127.0.0.1:45050";
 
 pub const DEFAULT_MENU_PROMPT: &str = "Clipcat";
 
