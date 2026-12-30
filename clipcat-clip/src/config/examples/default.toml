@@ -1,0 +1,38 @@
+# Default configuration for clipcat-clip.
+
+# Optional daemon gRPC endpoint (http://host:port or unix socket path).
+# Leave unset to use auto-detection.
+# endpoint = "http://127.0.0.1:45045"
+
+# Endpoint used when an SSH session is detected.
+# Recommended when forwarding local clipcatd to remote loopback:
+#   RemoteForward 127.0.0.1:14545 127.0.0.1:45045
+# ssh_endpoint = "http://127.0.0.1:14545"
+
+# access_token = ""
+# access_token_file_path = ""
+
+# Daemon connect/request timeout in milliseconds.
+timeout_ms = 150
+
+# Backend mode: "auto", "daemon", or "direct".
+mode = "auto"
+
+# Behavior when daemon endpoint is unavailable: "fail" or "fallback-direct".
+on_unavailable = "fail"
+
+# Default clipboard selection: "clipboard", "primary", or "secondary".
+selection = "clipboard"
+
+# gRPC max message size in bytes.
+grpc_max_message_size = 8388608
+
+# Direct-copy process mode: "background" or "foreground".
+direct_copy_mode = "background"
+
+[log]
+# file_path = "/path/to/clipcat-clip.log"
+emit_journald = false
+emit_stdout   = false
+emit_stderr   = false
+level         = "INFO"
