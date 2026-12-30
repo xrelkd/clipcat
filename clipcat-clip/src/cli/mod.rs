@@ -304,10 +304,6 @@ impl Cli {
         Ok(0)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "CLI dispatch keeps copy/paste branches explicit for readability"
-    )]
     fn run_runtime_command(self) -> Result<i32, Error> {
         let Some(command) = self.commands.clone() else {
             Self::command().print_help().context(error::WriteStdoutSnafu)?;
@@ -317,117 +313,125 @@ impl Cli {
 
         let mut config = self.load_config()?;
         self.apply_overrides(&mut config);
-
         init_tracing(&config.log, config.log.level);
 
         let runtime = Runtime::new().context(error::InitializeTokioRuntimeSnafu)?;
 
         match command {
             Commands::Copy { text, file_path, mime, foreground, background } => {
-                let text_input = text.is_some();
-                let data = runtime.block_on(read_input(text, file_path))?;
-                let mime = match mime {
-                    Some(mime) => mime
-                        .parse::<mime::Mime>()
-                        .map_err(|source| Error::ParseMime { value: mime, source })?,
-                    None => infer_mime(&data, text_input),
-                };
-                let direct_copy_mode = if foreground {
-                    DirectCopyMode::Foreground
-                } else if background {
-                    DirectCopyMode::Background
-                } else {
-                    config.direct_copy_mode
-                };
-
-                let resolved = runtime.block_on(
-                    ResolveInput {
-                        mode: config.mode,
-                        endpoint: config.endpoint.clone(),
-                        ssh_endpoint: config.ssh_endpoint.clone(),
-                        access_token: config.access_token(),
-                        grpc_max_message_size: config.grpc_max_message_size,
-                        timeout: Duration::from_millis(config.timeout_ms),
-                        on_unavailable: config.on_unavailable,
-                    }
-                    .resolve(),
-                )?;
-
-                match resolved.kind {
-                    BackendKind::Daemon => {
-                        let target = resolved.daemon.ok_or_else(|| Error::DaemonUnavailable {
-                            reason: "daemon backend selected but no target resolved".to_owned(),
-                        })?;
-                        let _id = runtime.block_on(backend::daemon::copy(
-                            &target,
-                            &data,
-                            mime,
-                            config.selection,
-                        ))?;
-                        Ok(0)
-                    }
-                    BackendKind::Direct => {
-                        if !backend::direct::is_supported() {
-                            return Err(Error::DirectUnavailable {
-                                reason: "no desktop display detected (WAYLAND_DISPLAY/DISPLAY)"
-                                    .to_owned(),
-                            });
-                        }
-                        drop(runtime);
-                        backend::direct::copy::copy(
-                            config.selection,
-                            &data,
-                            &mime,
-                            direct_copy_mode,
-                        )?;
-                        Ok(0)
-                    }
-                }
+                Self::run_copy_command(
+                    &config, runtime, text, file_path, mime, foreground, background,
+                )
             }
             Commands::Paste { file_path, base64, show_mime } => {
-                let resolved = runtime.block_on(
-                    ResolveInput {
-                        mode: config.mode,
-                        endpoint: config.endpoint.clone(),
-                        ssh_endpoint: config.ssh_endpoint.clone(),
-                        access_token: config.access_token(),
-                        grpc_max_message_size: config.grpc_max_message_size,
-                        timeout: Duration::from_millis(config.timeout_ms),
-                        on_unavailable: config.on_unavailable,
-                    }
-                    .resolve(),
-                )?;
-
-                let output = match resolved.kind {
-                    BackendKind::Daemon => {
-                        let target = resolved.daemon.ok_or_else(|| Error::DaemonUnavailable {
-                            reason: "daemon backend selected but no target resolved".to_owned(),
-                        })?;
-                        runtime.block_on(backend::daemon::paste(&target, config.selection))?
-                    }
-                    BackendKind::Direct => {
-                        if !backend::direct::is_supported() {
-                            return Err(Error::DirectUnavailable {
-                                reason: "no desktop display detected (WAYLAND_DISPLAY/DISPLAY)"
-                                    .to_owned(),
-                            });
-                        }
-                        backend::direct::paste::paste(config.selection)?
-                    }
-                };
-
-                if show_mime {
-                    eprintln!("mime: {}", output.mime);
-                }
-
-                let data =
-                    if base64 { base64_encode(&output.data).into_bytes() } else { output.data };
-
-                runtime.block_on(write_output(file_path, &data))?;
-                Ok(0)
+                Self::run_paste_command(&config, &runtime, file_path, base64, show_mime)
             }
             Commands::Config { .. } | Commands::Completions { .. } | Commands::Doctor => Ok(0),
         }
+    }
+
+    fn resolve_backend(
+        config: &Config,
+        runtime: &Runtime,
+    ) -> Result<backend::ResolvedBackend, Error> {
+        runtime.block_on(
+            ResolveInput {
+                mode: config.mode,
+                endpoint: config.endpoint.clone(),
+                ssh_endpoint: config.ssh_endpoint.clone(),
+                access_token: config.access_token(),
+                grpc_max_message_size: config.grpc_max_message_size,
+                timeout: Duration::from_millis(config.timeout_ms),
+                on_unavailable: config.on_unavailable,
+            }
+            .resolve(),
+        )
+    }
+
+    fn run_copy_command(
+        config: &Config,
+        runtime: Runtime,
+        text: Option<String>,
+        file_path: Option<PathBuf>,
+        mime: Option<String>,
+        foreground: bool,
+        background: bool,
+    ) -> Result<i32, Error> {
+        let text_input = text.is_some();
+        let data = runtime.block_on(read_input(text, file_path))?;
+        let mime = match mime {
+            Some(mime) => mime
+                .parse::<mime::Mime>()
+                .map_err(|source| Error::ParseMime { value: mime, source })?,
+            None => infer_mime(&data, text_input),
+        };
+        let direct_copy_mode = if foreground {
+            DirectCopyMode::Foreground
+        } else if background {
+            DirectCopyMode::Background
+        } else {
+            config.direct_copy_mode
+        };
+
+        let resolved = Self::resolve_backend(config, &runtime)?;
+        match resolved.kind {
+            BackendKind::Daemon => {
+                let target = resolved.daemon.ok_or_else(|| Error::DaemonUnavailable {
+                    reason: "daemon backend selected but no target resolved".to_owned(),
+                })?;
+                let _id = runtime.block_on(backend::daemon::copy(
+                    &target,
+                    &data,
+                    mime,
+                    config.selection,
+                ))?;
+                Ok(0)
+            }
+            BackendKind::Direct => {
+                if !backend::direct::is_supported() {
+                    return Err(Error::DirectUnavailable {
+                        reason: "no desktop display detected (WAYLAND_DISPLAY/DISPLAY)".to_owned(),
+                    });
+                }
+                drop(runtime);
+                backend::direct::copy::copy(config.selection, &data, &mime, direct_copy_mode)?;
+                Ok(0)
+            }
+        }
+    }
+
+    fn run_paste_command(
+        config: &Config,
+        runtime: &Runtime,
+        file_path: Option<PathBuf>,
+        base64: bool,
+        show_mime: bool,
+    ) -> Result<i32, Error> {
+        let resolved = Self::resolve_backend(config, runtime)?;
+        let output = match resolved.kind {
+            BackendKind::Daemon => {
+                let target = resolved.daemon.ok_or_else(|| Error::DaemonUnavailable {
+                    reason: "daemon backend selected but no target resolved".to_owned(),
+                })?;
+                runtime.block_on(backend::daemon::paste(&target, config.selection))?
+            }
+            BackendKind::Direct => {
+                if !backend::direct::is_supported() {
+                    return Err(Error::DirectUnavailable {
+                        reason: "no desktop display detected (WAYLAND_DISPLAY/DISPLAY)".to_owned(),
+                    });
+                }
+                backend::direct::paste::paste(config.selection)?
+            }
+        };
+
+        if show_mime {
+            eprintln!("mime: {}", output.mime);
+        }
+
+        let data = if base64 { base64_encode(&output.data).into_bytes() } else { output.data };
+        runtime.block_on(write_output(file_path, &data))?;
+        Ok(0)
     }
 
     fn apply_overrides(&self, config: &mut Config) {
