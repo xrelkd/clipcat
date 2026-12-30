@@ -56,6 +56,9 @@ pub const DAEMON_HISTORY_FILE_NAME: &str = "clipcatd-history";
 pub const CTL_PROGRAM_NAME: &str = "clipcatctl";
 pub const CTL_CONFIG_NAME: &str = "clipcatctl.toml";
 
+pub const CLIP_PROGRAM_NAME: &str = "clipcat-clip";
+pub const CLIP_CONFIG_NAME: &str = "clipcat-clip.toml";
+
 pub const MENU_PROGRAM_NAME: &str = "clipcat-menu";
 pub const MENU_CONFIG_NAME: &str = "clipcat-menu.toml";
 
