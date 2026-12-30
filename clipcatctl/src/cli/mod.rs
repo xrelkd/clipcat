@@ -1,3 +1,4 @@
+mod doctor;
 mod output;
 mod session;
 mod tail;
@@ -96,6 +97,9 @@ pub enum Commands {
         #[clap(subcommand)]
         command: ConfigCommand,
     },
+
+    #[clap(about = "Show resolved settings and server health")]
+    Doctor,
 
     #[clap(about = "Insert new clip into clipboard")]
     Insert {
@@ -410,6 +414,9 @@ impl Cli {
     pub fn run(self) -> Result<i32, Error> {
         let client_version = Self::command().get_version().unwrap_or_default().to_string();
         let format = self.output_format();
+        let config_path =
+            self.config_file.as_ref().map_or_else(Config::search_config_file_path, Clone::clone);
+        let config_exists = config_path.exists();
 
         match &self.commands {
             Some(Commands::Version { client }) if *client => {
@@ -436,12 +443,14 @@ impl Cli {
         let config = self.load_config()?;
         config.log.registry();
 
-        Runtime::new().context(error::InitializeTokioRuntimeSnafu)?.block_on(Self::execute(
-            self.commands,
-            config,
-            client_version,
-            format,
-        ))
+        Runtime::new().context(error::InitializeTokioRuntimeSnafu)?.block_on(async move {
+            match self.commands {
+                Some(Commands::Doctor) => {
+                    doctor::run(&config, &config_path, config_exists, &client_version, format).await
+                }
+                commands => Self::execute(commands, config, client_version, format).await,
+            }
+        })
     }
 
     async fn execute(
@@ -476,7 +485,9 @@ impl Cli {
             Some(Commands::DisableWatcher) => session.disable_watcher().await,
             Some(Commands::ToggleWatcher) => session.toggle_watcher().await,
             Some(Commands::GetWatcherState) => session.get_watcher_state().await,
-            Some(Commands::Completions { .. } | Commands::Config { .. }) => Ok(0),
+            Some(Commands::Completions { .. } | Commands::Config { .. } | Commands::Doctor) => {
+                Ok(0)
+            }
         }
     }
 
@@ -578,6 +589,19 @@ mod tests {
     fn parse_config_check() {
         let cli = Cli::try_parse_from(["clipcatctl", "config", "check"]).unwrap();
         assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Check })));
+    }
+
+    #[test]
+    fn parse_doctor() {
+        let cli = Cli::try_parse_from(["clipcatctl", "doctor"]).unwrap();
+        assert!(matches!(cli.commands, Some(Commands::Doctor)));
+    }
+
+    #[test]
+    fn parse_doctor_json() {
+        let cli = Cli::try_parse_from(["clipcatctl", "--json", "doctor"]).unwrap();
+        assert!(cli.json);
+        assert!(matches!(cli.commands, Some(Commands::Doctor)));
     }
 
     #[test]

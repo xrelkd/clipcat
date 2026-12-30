@@ -234,6 +234,74 @@ pub enum GetContentOutput {
     Image { width: usize, height: usize, size_bytes: usize, mime: String },
 }
 
+#[derive(Serialize)]
+pub struct DoctorServerReport {
+    pub reachable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watcher_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "diagnostic report DTO; bool fields map directly to JSON/text output"
+)]
+pub struct DoctorReport {
+    pub ok: bool,
+    pub client_version: String,
+    pub config_path: String,
+    pub config_exists: bool,
+    pub server_endpoint: String,
+    pub access_token_configured: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access_token_file_path: Option<String>,
+    pub grpc_max_message_size: usize,
+    pub preview_length: usize,
+    pub show_source_prefix: bool,
+    pub server: DoctorServerReport,
+}
+
+impl RenderText for DoctorReport {
+    fn write_text<W: io::Write>(&self, out: &mut W) -> Result<(), Error> {
+        let lines = [
+            format!("ok: {}", self.ok),
+            format!("client_version: {}", self.client_version),
+            format!("config_path: {}", self.config_path),
+            format!("config_exists: {}", self.config_exists),
+            format!("server_endpoint: {}", self.server_endpoint),
+            format!("access_token_configured: {}", self.access_token_configured),
+            format!(
+                "access_token_file_path: {}",
+                self.access_token_file_path.as_deref().unwrap_or("(none)"),
+            ),
+            format!("grpc_max_message_size: {}", self.grpc_max_message_size),
+            format!("preview_length: {}", self.preview_length),
+            format!("show_source_prefix: {}", self.show_source_prefix),
+            format!("server_reachable: {}", self.server.reachable),
+            format!("server_version: {}", self.server.version.as_deref().unwrap_or("(unknown)")),
+            format!(
+                "watcher_state: {}",
+                self.server.watcher_state.as_deref().unwrap_or("(unknown)"),
+            ),
+            format!(
+                "clip_count: {}",
+                self.server.clip_count.map_or_else(|| "(unknown)".to_owned(), |n| n.to_string()),
+            ),
+            format!("server_error: {}", self.server.error.as_deref().unwrap_or("(none)")),
+        ];
+        for line in lines {
+            writeln!(out, "{line}").context(error::WriteStdoutSnafu)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct TextLineReport {
     pub line: String,
 }
