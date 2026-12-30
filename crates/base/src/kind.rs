@@ -76,9 +76,9 @@ impl FromStr for Kind {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
-            "clipboard" => Ok(Self::Clipboard),
-            "primary" => Ok(Self::Primary),
-            "secondary" => Ok(Self::Secondary),
+            "clipboard" | "c" => Ok(Self::Clipboard),
+            "primary" | "p" => Ok(Self::Primary),
+            "secondary" | "s" => Ok(Self::Secondary),
             _ => Err(Error::Parse { value: s.to_string() }),
         }
     }
