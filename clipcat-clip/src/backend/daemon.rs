@@ -6,7 +6,7 @@ use snafu::ResultExt;
 use tokio::time::timeout;
 
 use crate::{
-    backend::DaemonTarget,
+    backend::{DaemonTarget, PasteOutput},
     error::{self, Error},
 };
 
@@ -67,10 +67,7 @@ pub async fn copy(
 }
 
 /// # Errors
-pub async fn paste(
-    target: &DaemonTarget,
-    kind: ClipboardKind,
-) -> Result<crate::backend::PasteOutput, Error> {
+pub async fn paste(target: &DaemonTarget, kind: ClipboardKind) -> Result<PasteOutput, Error> {
     let client = connect(target).await?;
     let fut = client.get_current_clip(kind);
     let clip = timeout(target.timeout, fut)
@@ -85,9 +82,10 @@ pub async fn paste(
         })?;
     let mime = clip.mime();
     let data = clip.encoded().context(error::EncodeClipEntrySnafu)?;
-    Ok(crate::backend::PasteOutput { data, mime })
+    Ok(PasteOutput { data, mime })
 }
 
+#[inline]
 fn duration_ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
