@@ -26,7 +26,7 @@ stdenv.mkDerivation {
 
     mkdir -p $out/bin $out/share
 
-    for bin in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui; do
+    for bin in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-clip clipcat-gui; do
       src="${clipcat}/bin/$bin"
       if [ -f "${clipcat}/bin/.$bin-wrapped" ]; then
         src="${clipcat}/bin/.$bin-wrapped"

@@ -12,7 +12,7 @@ runCommand "${name}-${version}-${target}.tar.gz" { } ''
   staging=$(mktemp -d)
   mkdir -p "$staging/bin" "$staging/share"
 
-  for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify; do
+  for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-clip; do
     cp ${clipcat-distro}/bin/$cmd "$staging/bin/"
   done
 
