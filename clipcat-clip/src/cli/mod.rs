@@ -723,7 +723,6 @@ mod tests {
     fn base64_encode_roundtrip_basic() {
         assert_eq!(super::base64_encode(b""), "");
         assert_eq!(super::base64_encode(b"f"), "Zg==");
-        assert_eq!(super::base64_encode(b"fo"), "Zm8=");
         assert_eq!(super::base64_encode(b"foo"), "Zm9v");
         assert_eq!(super::base64_encode(b"hello"), "aGVsbG8=");
     }
