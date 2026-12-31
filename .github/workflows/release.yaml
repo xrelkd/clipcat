@@ -44,6 +44,7 @@ jobs:
           nix build .#deb-aarch64 --no-link
           nix build .#rpm-x86_64 --no-link
           nix build .#rpm-aarch64 --no-link
+          nix build .#archlinux-x86_64 --no-link
 
       - name: Build tarballs (non-tag)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -73,6 +74,9 @@ jobs:
 
           RPM_A64=$(nix build .#rpm-aarch64 --no-link --print-out-paths)
           cp "$RPM_A64"/*.rpm dist/
+
+          ARCHLINUX_X86=$(nix build .#archlinux-x86_64 --no-link --print-out-paths)
+          cp "$ARCHLINUX_X86"/*.rpm dist/
 
       - name: Collect tarballs (non-tag)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
