@@ -38,6 +38,18 @@ overrides:
       - libXcursor
       - libXi
       - libXrandr
+  archlinux:
+    depends:
+      - glibc
+      - dbus
+      - gcc-libs
+      - wayland
+      - libxkbcommon
+      - mesa
+      - libx11
+      - libxcursor
+      - libxi
+      - libxrandr
 
 contents:
   - src: ./usr/bin/clipcatd

@@ -76,7 +76,7 @@ jobs:
           cp "$RPM_A64"/*.rpm dist/
 
           ARCHLINUX_X86=$(nix build .#archlinux-x86_64 --no-link --print-out-paths)
-          cp "$ARCHLINUX_X86"/*.rpm dist/
+          cp "$ARCHLINUX_X86"/*.pkg.tar.zst dist/
 
       - name: Collect tarballs (non-tag)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
