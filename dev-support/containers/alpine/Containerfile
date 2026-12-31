@@ -26,6 +26,7 @@ RUN cargo build --locked --release \
     --package clipcatd \
     --package clipcatctl \
     --package clipcat-menu \
+    --package clipcat-clip \
     --package clipcat-notify
 
 # This is the 2nd stage: a very small image where we copy the binaries."
@@ -34,6 +35,7 @@ FROM alpine as clipcat
 COPY --from=builder /build/target/release/clipcatd       /usr/bin
 COPY --from=builder /build/target/release/clipcatctl     /usr/bin
 COPY --from=builder /build/target/release/clipcat-menu   /usr/bin
+COPY --from=builder /build/target/release/clipcat-clip   /usr/bin
 COPY --from=builder /build/target/release/clipcat-notify /usr/bin
 
 RUN <<EOF
@@ -45,6 +47,7 @@ set -eu
 /usr/bin/clipcatd       version
 /usr/bin/clipcatctl     version --client
 /usr/bin/clipcat-menu   version --client
+/usr/bin/clipcat-clip   version
 /usr/bin/clipcat-notify version
 
 EOF
