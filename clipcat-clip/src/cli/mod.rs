@@ -128,6 +128,9 @@ pub enum Commands {
     #[clap(about = "Show resolved backend decision and effective settings")]
     Doctor,
 
+    #[clap(about = "Print the client version information")]
+    Version,
+
     #[clap(about = "Output shell completion code for the specified shell (bash, elvish, fish, \
                     powershell, zsh, nushell)")]
     Completions { shell: clipcat_cli::completions::Shell },
@@ -177,6 +180,10 @@ impl Cli {
     /// # Errors
     pub fn run(self) -> Result<i32, Error> {
         match &self.commands {
+            Some(Commands::Version) => {
+                print_only_client_version()?;
+                Ok(0)
+            }
             Some(Commands::Completions { shell }) => {
                 let mut app = Self::command();
                 let bin_name = app.get_name().to_string();
@@ -326,7 +333,10 @@ impl Cli {
             Commands::Paste { file_path, base64, show_mime } => {
                 Self::run_paste_command(&config, &runtime, file_path, base64, show_mime)
             }
-            Commands::Config { .. } | Commands::Completions { .. } | Commands::Doctor => Ok(0),
+            Commands::Version
+            | Commands::Config { .. }
+            | Commands::Completions { .. }
+            | Commands::Doctor => Ok(0),
         }
     }
 
@@ -471,6 +481,17 @@ impl Cli {
             Ok(Config::default())
         }
     }
+}
+
+fn print_only_client_version() -> Result<(), Error> {
+    let client_version = Cli::command().get_version().unwrap_or_default().to_string();
+    std::io::stdout()
+        .write_all(Cli::command().render_long_version().as_bytes())
+        .context(error::WriteStdoutSnafu)?;
+    std::io::stdout()
+        .write_all(format!("Client Version: {client_version}\n").as_bytes())
+        .context(error::WriteStdoutSnafu)?;
+    Ok(())
 }
 
 fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {

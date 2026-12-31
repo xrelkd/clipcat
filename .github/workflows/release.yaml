@@ -25,13 +25,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Dependencies
-        run: |
-          sudo apt update
-          sudo apt install -y --fix-missing --no-install-recommends protobuf-compiler libprotobuf-dev
-
       - name: Install Nix
         uses: cachix/install-nix-action@v32
+
+      - name: Restore Nix store cache
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'devshell/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
 
       - name: Build release assets
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -42,6 +44,7 @@ jobs:
           nix build .#deb-aarch64 --no-link
           nix build .#rpm-x86_64 --no-link
           nix build .#rpm-aarch64 --no-link
+          nix build .#archlinux-x86_64 --no-link
 
       - name: Build tarballs (non-tag)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -71,6 +74,9 @@ jobs:
 
           RPM_A64=$(nix build .#rpm-aarch64 --no-link --print-out-paths)
           cp "$RPM_A64"/*.rpm dist/
+
+          ARCHLINUX_X86=$(nix build .#archlinux-x86_64 --no-link --print-out-paths)
+          cp "$ARCHLINUX_X86"/*.rpm dist/
 
       - name: Collect tarballs (non-tag)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
