@@ -7,8 +7,8 @@ target "clipcat" {
   platforms  = ["linux/amd64"]
   target     = "clipcat"
   contexts = {
-    rust   = "docker-image://docker.io/library/rust:1.95.0-alpine3.22"
-    alpine = "docker-image://docker.io/library/alpine:3.22"
+    rust   = "docker-image://docker.io/library/rust:1.99.0-alpine3.24"
+    alpine = "docker-image://docker.io/library/alpine:3.24"
   }
   args = {
     RUSTC_WRAPPER         = "/usr/bin/sccache"
