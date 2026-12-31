@@ -207,18 +207,9 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot 0.12.5",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
  "wl-clipboard-rs",
  "x11rb 0.13.2",
-]
-
-[[package]]
-name = "arc-swap"
-version = "1.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
-dependencies = [
- "rustversion",
 ]
 
 [[package]]
@@ -826,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-base"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "bytes",
  "directories",
@@ -845,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-cli"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -859,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-client"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "clipcat-base",
  "clipcat-proto",
@@ -877,8 +868,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "clipcat-clip"
+version = "0.34.0"
+dependencies = [
+ "bytes",
+ "clap",
+ "clipcat-base",
+ "clipcat-cli",
+ "clipcat-client",
+ "clipcat-clipboard",
+ "directories",
+ "http",
+ "libc",
+ "mime",
+ "serde",
+ "serde_json",
+ "shadow-rs",
+ "shellexpand",
+ "simdutf8",
+ "snafu",
+ "tempfile",
+ "time",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-journald",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "clipcat-clipboard"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "arboard",
  "bytes",
@@ -899,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-dbus-variant"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "clipcat-base",
  "mime",
@@ -910,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-external-editor"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "clipcat-base",
  "snafu",
@@ -919,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-gui"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -954,7 +974,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-menu"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -979,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-metrics"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "axum",
  "bytes",
@@ -993,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-notify"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1012,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-proto"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "clipcat-base",
  "mime",
@@ -1027,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "clipcat-server"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "async-trait",
  "bincode",
@@ -1066,7 +1086,7 @@ dependencies = [
 
 [[package]]
 name = "clipcatctl"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "bytes",
  "clap",
@@ -1082,11 +1102,13 @@ dependencies = [
  "lru 0.19.2",
  "mime",
  "serde",
+ "serde_json",
  "shadow-rs",
  "shellexpand",
  "simdutf8",
  "snafu",
  "tempfile",
+ "time",
  "tokio",
  "toml",
  "tracing",
@@ -1096,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "clipcatd"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1961,7 +1983,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3425,17 +3447,17 @@ dependencies = [
 
 [[package]]
 name = "ksni"
-version = "0.3.9"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a8d7f1e0780c380123b30566c46f273a42612eb54b607724ed99a6f7dedb332"
+checksum = "9099ded0b0743cfa2f5a3ac0794528a51f0f22fb340b74e0c1df2e33202c76e0"
 dependencies = [
- "arc-swap",
  "crossbeam-queue",
  "futures-util",
  "pastey 0.2.4",
+ "rustc-hash 2.1.5",
  "serde",
  "tokio",
- "zbus 5.19.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]
@@ -3524,7 +3546,7 @@ dependencies = [
 
 [[package]]
 name = "lifeline"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "tokio",
  "tokio-util",
@@ -4025,7 +4047,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6309,7 +6331,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6337,7 +6359,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "psm",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6484,7 +6506,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.7",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6702,9 +6724,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.55.0"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "libc",
@@ -7026,7 +7048,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -7735,7 +7757,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

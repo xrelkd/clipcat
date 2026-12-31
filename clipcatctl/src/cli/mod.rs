@@ -1,22 +1,40 @@
+mod doctor;
+mod output;
+mod session;
 mod tail;
 
-use std::{io::Write, num::ParseIntError, path::PathBuf};
+use std::{io::Write, path::PathBuf};
 
 use clap::{CommandFactory, Parser, Subcommand};
-use clipcat_base::{ClipEntryMetadata, ClipboardKind, ClipboardWatcherState};
-use clipcat_client::{Client, Clips as _, System, Watcher as _};
-use clipcat_external_editor::ExternalEditor;
+use clipcat_base::ClipboardKind;
 use snafu::ResultExt;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    runtime::Runtime,
-};
+use tokio::runtime::Runtime;
 
+use self::{
+    output::{OutputFormat, RenderJson, VersionOutput},
+    session::Session,
+};
 use crate::{
     config::{self, Config},
     error::{self, Error},
     shadow,
 };
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
+pub enum OutputFormatArg {
+    #[default]
+    Text,
+    Json,
+}
+
+impl From<OutputFormatArg> for OutputFormat {
+    fn from(value: OutputFormatArg) -> Self {
+        match value {
+            OutputFormatArg::Text => Self::Text,
+            OutputFormatArg::Json => Self::Json,
+        }
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -48,6 +66,18 @@ pub struct Cli {
 
     #[clap(long = "log-level", env = "CLIPCATCTL_LOG_LEVEL", help = "Specify a log level")]
     log_level: Option<tracing::Level>,
+
+    #[clap(
+        long = "output-format",
+        global = true,
+        value_enum,
+        default_value_t = OutputFormatArg::Text,
+        help = "Output format"
+    )]
+    output_format: OutputFormatArg,
+
+    #[clap(long = "json", global = true, help = "Alias for `--output-format json`")]
+    json: bool,
 }
 
 #[derive(Clone, Subcommand)]
@@ -67,6 +97,9 @@ pub enum Commands {
         #[clap(subcommand)]
         command: ConfigCommand,
     },
+
+    #[clap(about = "Show resolved settings and server health")]
+    Doctor,
 
     #[clap(about = "Insert new clip into clipboard")]
     Insert {
@@ -243,6 +276,107 @@ impl Default for Cli {
 }
 
 impl Cli {
+    fn run_config_command(
+        &self,
+        command: &ConfigCommand,
+        format: OutputFormat,
+    ) -> Result<i32, Error> {
+        match command {
+            ConfigCommand::Show => {
+                let config = self.load_config()?;
+                if matches!(format, OutputFormat::Json) {
+                    let value = serde_json::to_value(&config).context(error::SerializeJsonSnafu)?;
+                    value.print_json()?;
+                } else {
+                    let toml =
+                        toml::to_string_pretty(&config).context(error::SerializeConfigSnafu)?;
+                    std::io::stdout()
+                        .write_all(toml.as_bytes())
+                        .context(error::WriteStdoutSnafu)?;
+                }
+            }
+            ConfigCommand::Cat => {
+                let path = self
+                    .config_file
+                    .as_ref()
+                    .map_or_else(Config::search_config_file_path, Clone::clone);
+                let data =
+                    std::fs::read(&path).context(error::ReadConfigFileSnafu { filename: path })?;
+                std::io::stdout().write_all(&data).context(error::WriteStdoutSnafu)?;
+                if !data.ends_with(b"\n") {
+                    std::io::stdout().write_all(b"\n").context(error::WriteStdoutSnafu)?;
+                }
+            }
+            ConfigCommand::DefaultTemplate => {
+                std::io::stdout()
+                    .write_all(config::DEFAULT_CONFIG_TOML)
+                    .context(error::WriteStdoutSnafu)?;
+            }
+            ConfigCommand::Path => {
+                let path = self
+                    .config_file
+                    .as_ref()
+                    .map_or_else(Config::search_config_file_path, Clone::clone);
+                if matches!(format, OutputFormat::Json) {
+                    serde_json::json!({ "path": path.display().to_string() }).print_json()?;
+                } else {
+                    std::io::stdout()
+                        .write_all(format!("{}\n", path.display()).as_bytes())
+                        .context(error::WriteStdoutSnafu)?;
+                }
+            }
+            ConfigCommand::Check => {
+                let path = self
+                    .config_file
+                    .as_ref()
+                    .map_or_else(Config::search_config_file_path, Clone::clone);
+                let report =
+                    config::validate_file(&path).map_err(|source| Error::Config { source })?;
+                if matches!(format, OutputFormat::Json) {
+                    serde_json::json!({
+                        "path": path.display().to_string(),
+                        "ok": !report.has_errors(),
+                        "errors": report.error_count(),
+                        "lines": report.lines(),
+                    })
+                    .print_json()?;
+                } else {
+                    let mut out = std::io::stdout();
+                    for line in report.lines() {
+                        out.write_all(line.as_bytes()).context(error::WriteStdoutSnafu)?;
+                        out.write_all(b"\n").context(error::WriteStdoutSnafu)?;
+                    }
+                }
+                if report.has_errors() {
+                    return Err(Error::ConfigValidation {
+                        filename: path,
+                        errors: report.error_count(),
+                    });
+                }
+            }
+            ConfigCommand::Init { force } => {
+                let path =
+                    self.config_file.as_ref().map_or_else(Config::default_path, Clone::clone);
+                init_config_file(&path, *force)?;
+                if matches!(format, OutputFormat::Json) {
+                    serde_json::json!({
+                        "path": path.display().to_string(),
+                        "initialized": true,
+                    })
+                    .print_json()?;
+                } else {
+                    std::io::stdout()
+                        .write_all(
+                            format!("Configuration file written to {}\n", path.display())
+                                .as_bytes(),
+                        )
+                        .context(error::WriteStdoutSnafu)?;
+                }
+            }
+        }
+        Ok(0)
+    }
+
     fn load_config(&self) -> Result<Config, Error> {
         let (config_file, explicit) = self.config_file.as_ref().map_or_else(
             || (Config::search_config_file_path(), false),
@@ -279,15 +413,19 @@ impl Cli {
 
     pub fn run(self) -> Result<i32, Error> {
         let client_version = Self::command().get_version().unwrap_or_default().to_string();
+        let format = self.output_format();
+        let config_path =
+            self.config_file.as_ref().map_or_else(Config::search_config_file_path, Clone::clone);
+        let config_exists = config_path.exists();
 
         match &self.commands {
             Some(Commands::Version { client }) if *client => {
-                std::io::stdout()
-                    .write_all(Self::command().render_long_version().as_bytes())
-                    .context(error::WriteStdoutSnafu)?;
-                std::io::stdout()
-                    .write_all(format!("Client Version: {client_version}\n").as_bytes())
-                    .context(error::WriteStdoutSnafu)?;
+                let report = VersionOutput {
+                    client: client_version,
+                    server: String::new(),
+                    long_version: Self::command().render_long_version(),
+                };
+                output::render(format, &report)?;
                 return Ok(0);
             }
             Some(Commands::Completions { shell }) => {
@@ -297,75 +435,7 @@ impl Cli {
                 return Ok(0);
             }
             Some(Commands::Config { command }) => {
-                match command {
-                    ConfigCommand::Show => {
-                        let config = self.load_config()?;
-                        let toml =
-                            toml::to_string_pretty(&config).context(error::SerializeConfigSnafu)?;
-                        std::io::stdout()
-                            .write_all(toml.as_bytes())
-                            .context(error::WriteStdoutSnafu)?;
-                    }
-                    ConfigCommand::Cat => {
-                        let path = self
-                            .config_file
-                            .as_ref()
-                            .map_or_else(Config::search_config_file_path, Clone::clone);
-                        let data = std::fs::read(&path)
-                            .context(error::ReadConfigFileSnafu { filename: path })?;
-                        std::io::stdout().write_all(&data).context(error::WriteStdoutSnafu)?;
-                        if !data.ends_with(b"\n") {
-                            std::io::stdout().write_all(b"\n").context(error::WriteStdoutSnafu)?;
-                        }
-                    }
-                    ConfigCommand::DefaultTemplate => {
-                        std::io::stdout()
-                            .write_all(config::DEFAULT_CONFIG_TOML)
-                            .context(error::WriteStdoutSnafu)?;
-                    }
-                    ConfigCommand::Path => {
-                        let path = self
-                            .config_file
-                            .as_ref()
-                            .map_or_else(Config::search_config_file_path, Clone::clone);
-                        std::io::stdout()
-                            .write_all(format!("{}\n", path.display()).as_bytes())
-                            .context(error::WriteStdoutSnafu)?;
-                    }
-                    ConfigCommand::Check => {
-                        let path = self
-                            .config_file
-                            .as_ref()
-                            .map_or_else(Config::search_config_file_path, Clone::clone);
-                        let report = config::validate_file(&path)
-                            .map_err(|source| Error::Config { source })?;
-                        let mut out = std::io::stdout();
-                        for line in report.lines() {
-                            out.write_all(line.as_bytes()).context(error::WriteStdoutSnafu)?;
-                            out.write_all(b"\n").context(error::WriteStdoutSnafu)?;
-                        }
-                        if report.has_errors() {
-                            return Err(Error::ConfigValidation {
-                                filename: path,
-                                errors: report.error_count(),
-                            });
-                        }
-                    }
-                    ConfigCommand::Init { force } => {
-                        let path = self
-                            .config_file
-                            .as_ref()
-                            .map_or_else(Config::default_path, Clone::clone);
-                        init_config_file(&path, *force)?;
-                        std::io::stdout()
-                            .write_all(
-                                format!("Configuration file written to {}\n", path.display())
-                                    .as_bytes(),
-                            )
-                            .context(error::WriteStdoutSnafu)?;
-                    }
-                }
-                return Ok(0);
+                return self.run_config_command(command, format);
             }
             _ => {}
         }
@@ -373,21 +443,27 @@ impl Cli {
         let config = self.load_config()?;
         config.log.registry();
 
-        Runtime::new().context(error::InitializeTokioRuntimeSnafu)?.block_on(Self::execute(
-            self.commands,
-            config,
-            client_version,
-        ))
+        Runtime::new().context(error::InitializeTokioRuntimeSnafu)?.block_on(async move {
+            match self.commands {
+                Some(Commands::Doctor) => {
+                    doctor::run(&config, &config_path, config_exists, &client_version, format).await
+                }
+                commands => Self::execute(commands, config, client_version, format).await,
+            }
+        })
     }
 
     async fn execute(
         commands: Option<Commands>,
         config: Config,
         client_version: String,
+        format: OutputFormat,
     ) -> Result<i32, Error> {
-        let session = Session::connect(&config).await?;
+        let session = Session::connect(&config, format).await?;
         match commands {
-            Some(Commands::Version { .. }) => session.print_version(&client_version).await,
+            Some(Commands::Version { .. }) => {
+                session.print_version(&client_version, &Self::command().render_long_version()).await
+            }
             None => session.list(false).await,
             Some(Commands::List { no_id }) => session.list(no_id).await,
             Some(Commands::Get { id }) => session.get(id).await,
@@ -409,286 +485,23 @@ impl Cli {
             Some(Commands::DisableWatcher) => session.disable_watcher().await,
             Some(Commands::ToggleWatcher) => session.toggle_watcher().await,
             Some(Commands::GetWatcherState) => session.get_watcher_state().await,
-            Some(Commands::Completions { .. } | Commands::Config { .. }) => Ok(0),
-        }
-    }
-}
-
-struct Session {
-    client: Client,
-    preview_length: usize,
-    show_source_prefix: bool,
-}
-
-impl Session {
-    async fn connect(config: &Config) -> Result<Self, Error> {
-        let access_token = config.access_token();
-        let client = Client::builder()
-            .grpc_endpoint(config.server_endpoint.clone())
-            .access_token(access_token)
-            .max_decoding_message_size(config.grpc_max_message_size)
-            .build()
-            .await?;
-        Ok(Self {
-            client,
-            preview_length: config.preview_length,
-            show_source_prefix: config.show_source_prefix,
-        })
-    }
-
-    async fn print_version(&self, client_version: &str) -> Result<i32, Error> {
-        let server_version = self
-            .client
-            .get_version()
-            .await
-            .map_or_else(|_err| "unknown".to_string(), |version| version.to_string());
-        let info = format!("Client Version: {client_version}\nServer Version: {server_version}\n");
-        std::io::stdout()
-            .write_all(Cli::command().render_long_version().as_bytes())
-            .context(error::WriteStdoutSnafu)?;
-        std::io::stdout().write_all(info.as_bytes()).context(error::WriteStdoutSnafu)?;
-        Ok(0)
-    }
-
-    async fn list(&self, no_id: bool) -> Result<i32, Error> {
-        print_list(&self.client, self.preview_length, no_id, self.show_source_prefix).await?;
-        Ok(0)
-    }
-
-    async fn get(&self, id: Option<u64>) -> Result<i32, Error> {
-        let data = if let Some(id) = id {
-            self.client.get(id).await?.preview_information(None)
-        } else {
-            self.client
-                .list(self.preview_length)
-                .await?
-                .into_iter()
-                .find(|metadata| metadata.kind == ClipboardKind::Clipboard)
-                .map_or_default(|metadata| metadata.preview)
-        };
-        println!("{data}");
-        Ok(0)
-    }
-
-    async fn tail(&self, no_id: bool, lines: u64, follow: bool) -> Result<i32, Error> {
-        tail::run(&self.client, self.preview_length, self.show_source_prefix, no_id, lines, follow)
-            .await
-    }
-
-    async fn insert(&self, kinds: Vec<ClipboardKind>, data: &str) -> Result<i32, Error> {
-        for kind in normalize_kinds(kinds) {
-            let _id = self.client.insert(data.as_bytes(), mime::TEXT_PLAIN_UTF_8, kind).await?;
-        }
-        Ok(0)
-    }
-
-    async fn load(
-        &self,
-        kinds: Vec<ClipboardKind>,
-        file_path: Option<PathBuf>,
-        mime: mime::Mime,
-    ) -> Result<i32, Error> {
-        let (data, mime) = load_file_or_read_stdin(file_path, mime).await?;
-        for kind in normalize_kinds(kinds) {
-            let _id = self.client.insert(&data, mime.clone(), kind).await?;
-        }
-        Ok(0)
-    }
-
-    async fn save(&self, file_path: Option<PathBuf>, kind: ClipboardKind) -> Result<i32, Error> {
-        let data = self.client.get_current_clip(kind).await?.encoded()?;
-        save_file_or_write_stdout(file_path, data).await?;
-        Ok(0)
-    }
-
-    async fn length(&self) -> Result<i32, Error> {
-        println!("{len}", len = self.client.length().await?);
-        Ok(0)
-    }
-
-    async fn remove(&self, ids: Vec<String>) -> Result<i32, Error> {
-        let ids = parse_ids(ids);
-        if ids.is_empty() {
-            println!("Nothing is removed");
-            return Ok(0);
-        }
-        drop(self.client.batch_remove(&ids).await?);
-        Ok(0)
-    }
-
-    async fn clear(&self) -> Result<i32, Error> {
-        self.client.clear().await?;
-        Ok(0)
-    }
-
-    async fn edit(&self, id: u64, editor: String) -> Result<i32, Error> {
-        let data = self.client.get(id).await?;
-        if data.is_utf8_string() {
-            let editor = ExternalEditor::new(editor);
-            let data =
-                editor.execute(&data.as_utf8_string()).await.context(error::CallEditorSnafu)?;
-            let (ok, new_id) =
-                self.client.update(id, data.as_bytes(), mime::TEXT_PLAIN_UTF_8).await?;
-            if ok {
-                println!("{new_id:016x}");
-            }
-            let _ok = self.client.mark(new_id, ClipboardKind::Clipboard).await?;
-        } else {
-            println!(
-                "{id:016x} is a {}, you could not edit with text editor",
-                data.mime().essence_str()
-            );
-        }
-        Ok(0)
-    }
-
-    async fn update(&self, id: u64, data: &str) -> Result<i32, Error> {
-        let (ok, new_id) = self.client.update(id, data.as_bytes(), mime::TEXT_PLAIN_UTF_8).await?;
-        if ok {
-            println!("{new_id:016x}");
-        }
-        Ok(0)
-    }
-
-    async fn mark(&self, id: u64, kinds: Vec<ClipboardKind>) -> Result<i32, Error> {
-        for kind in normalize_kinds(kinds) {
-            if self.client.mark(id, kind).await? {
-                println!("Ok ({kind})");
-            }
-        }
-        Ok(0)
-    }
-
-    async fn enable_watcher(&self) -> Result<i32, Error> {
-        print_watcher_state(self.client.enable_watcher().await?);
-        Ok(0)
-    }
-
-    async fn disable_watcher(&self) -> Result<i32, Error> {
-        print_watcher_state(self.client.disable_watcher().await?);
-        Ok(0)
-    }
-
-    async fn toggle_watcher(&self) -> Result<i32, Error> {
-        print_watcher_state(self.client.toggle_watcher().await?);
-        Ok(0)
-    }
-
-    async fn get_watcher_state(&self) -> Result<i32, Error> {
-        print_watcher_state(self.client.get_watcher_state().await?);
-        Ok(0)
-    }
-}
-
-fn normalize_kinds(mut kinds: Vec<ClipboardKind>) -> Vec<ClipboardKind> {
-    if kinds.is_empty() {
-        kinds.push(ClipboardKind::Clipboard);
-    } else {
-        kinds.sort_unstable();
-        kinds.dedup();
-    }
-    kinds
-}
-
-fn parse_ids(ids: Vec<String>) -> Vec<u64> {
-    ids.into_iter()
-        .filter_map(|id| match parse_hex(&id) {
-            Ok(id) => Some(id),
-            Err(err) => {
-                eprintln!("Failed to parse ID {id}, error: {err}");
-                None
-            }
-        })
-        .collect()
-}
-
-async fn load_file_or_read_stdin(
-    file_path: Option<PathBuf>,
-    mime: mime::Mime,
-) -> Result<(bytes::BytesMut, mime::Mime), Error> {
-    let mut content = bytes::BytesMut::new();
-
-    if let Some(file_path) = file_path {
-        let mut file = tokio::fs::OpenOptions::new()
-            .read(true)
-            .open(&file_path)
-            .await
-            .context(error::ReadFileSnafu { filename: file_path.clone() })?;
-        loop {
-            let size = file
-                .read_buf(&mut content)
-                .await
-                .context(error::ReadFileSnafu { filename: file_path.clone() })?;
-            if size == 0 {
-                break;
-            }
-        }
-    } else {
-        let mut file = tokio::io::stdin();
-        loop {
-            let size = file.read_buf(&mut content).await.context(error::ReadStdinSnafu)?;
-            if size == 0 {
-                break;
+            Some(Commands::Completions { .. } | Commands::Config { .. } | Commands::Doctor) => {
+                Ok(0)
             }
         }
     }
 
-    if mime.type_() == mime::TEXT {
-        let _unused = simdutf8::basic::from_utf8(&content).context(error::CheckUtf8StringSnafu)?;
+    #[must_use]
+    pub fn output_format(&self) -> OutputFormat {
+        if self.json { OutputFormat::Json } else { self.output_format.into() }
     }
 
-    Ok((content, mime))
+    #[must_use]
+    pub fn json_output(&self) -> bool { matches!(self.output_format(), OutputFormat::Json) }
 }
 
-async fn save_file_or_write_stdout<Data>(
-    file_path: Option<PathBuf>,
-    data: Data,
-) -> Result<(), Error>
-where
-    Data: AsRef<[u8]> + Send + Unpin,
-{
-    if let Some(file_path) = file_path {
-        tokio::fs::write(&file_path, data)
-            .await
-            .context(error::ReadFileSnafu { filename: file_path.clone() })
-    } else {
-        tokio::io::stdout().write_all(data.as_ref()).await.context(error::WriteStdoutSnafu)
-    }
-}
-
-#[inline]
-fn print_watcher_state(state: ClipboardWatcherState) {
-    let project_name = clipcat_base::PROJECT_NAME_WITH_INITIAL_CAPITAL;
-    let msg = match state {
-        ClipboardWatcherState::Enabled => format!("{project_name} is watching clipboard."),
-        ClipboardWatcherState::Disabled => format!("{project_name} is not watching clipboard."),
-    };
-    println!("{msg}");
-}
-
-fn format_metadata_line(
-    metadata: &ClipEntryMetadata,
-    no_id: bool,
-    show_source_prefix: bool,
-) -> String {
-    let ClipEntryMetadata { id, preview, kind, .. } = metadata;
-    let prefix = if show_source_prefix { format!("{} ", kind.prefix()) } else { String::new() };
-    if no_id { format!("{prefix}{preview}\n") } else { format!("{id:016x}: {prefix}{preview}\n") }
-}
-
-async fn print_list(
-    client: &Client,
-    preview_length: usize,
-    no_id: bool,
-    show_source_prefix: bool,
-) -> Result<(), Error> {
-    let metadata_list = client.list(preview_length).await?;
-    let mut stdout = tokio::io::stdout();
-    for metadata in metadata_list {
-        let line = format_metadata_line(&metadata, no_id, show_source_prefix);
-        stdout.write_all(line.as_bytes()).await.context(error::WriteStdoutSnafu)?;
-    }
-    Ok(())
+const fn parse_hex(src: &str) -> Result<u64, std::num::ParseIntError> {
+    u64::from_str_radix(src, 16)
 }
 
 fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
@@ -715,8 +528,6 @@ fn init_config_file(path: &std::path::Path, force: bool) -> Result<(), Error> {
         .context(error::InitConfigSnafu { filename: path.to_path_buf() })?;
     Ok(())
 }
-
-const fn parse_hex(src: &str) -> Result<u64, ParseIntError> { u64::from_str_radix(src, 16) }
 
 #[cfg(test)]
 mod tests {
@@ -761,9 +572,36 @@ mod tests {
     }
 
     #[test]
+    fn parse_global_json_flag() {
+        let cli = Cli::try_parse_from(["clipcatctl", "--json", "list"]).unwrap();
+        assert!(cli.json);
+        assert!(matches!(cli.commands, Some(Commands::List { no_id: false })));
+    }
+
+    #[test]
+    fn parse_global_output_format_flag() {
+        let cli = Cli::try_parse_from(["clipcatctl", "--output-format", "json", "list"]).unwrap();
+        assert_eq!(cli.output_format, super::OutputFormatArg::Json);
+        assert!(matches!(cli.commands, Some(Commands::List { no_id: false })));
+    }
+
+    #[test]
     fn parse_config_check() {
         let cli = Cli::try_parse_from(["clipcatctl", "config", "check"]).unwrap();
         assert!(matches!(cli.commands, Some(Commands::Config { command: ConfigCommand::Check })));
+    }
+
+    #[test]
+    fn parse_doctor() {
+        let cli = Cli::try_parse_from(["clipcatctl", "doctor"]).unwrap();
+        assert!(matches!(cli.commands, Some(Commands::Doctor)));
+    }
+
+    #[test]
+    fn parse_doctor_json() {
+        let cli = Cli::try_parse_from(["clipcatctl", "--json", "doctor"]).unwrap();
+        assert!(cli.json);
+        assert!(matches!(cli.commands, Some(Commands::Doctor)));
     }
 
     #[test]

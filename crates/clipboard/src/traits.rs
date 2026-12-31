@@ -41,6 +41,33 @@ pub trait Store {
     fn clear(&self) -> Result<(), Error>;
 }
 
+/// Stores clipboard content and blocks until the selection is replaced or
+/// serving ends.
+pub trait StoreBlocking {
+    /// Stores the provided clipboard content and blocks until ownership is
+    /// lost or the backend stops serving the selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns a backend-specific [`Error`] variant when the content cannot be
+    /// stored.
+    fn store_blocking(&self, content: ClipboardContent) -> Result<(), Error>;
+
+    /// Stores the provided clipboard content, invokes `on_ready` once ownership
+    /// is claimed and serving is ready, then blocks until ownership is lost or
+    /// the backend stops serving the selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns a backend-specific [`Error`] variant when the content cannot be
+    /// stored.
+    fn store_blocking_with_ready(
+        &self,
+        content: ClipboardContent,
+        on_ready: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), Error>;
+}
+
 /// Waits for a clipboard change notification.
 pub trait Wait {
     /// Blocks until a clipboard change is observed.

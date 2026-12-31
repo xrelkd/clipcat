@@ -21,6 +21,9 @@ pub enum Error {
     #[snafu(display("Could not serialize configuration, error: {source}"))]
     SerializeConfig { source: toml::ser::Error },
 
+    #[snafu(display("Could not serialize JSON output, error: {source}"))]
+    SerializeJson { source: serde_json::Error },
+
     #[snafu(display("Could not initialize configuration file {}, error: {source}", filename.display()))]
     InitConfig { filename: PathBuf, source: std::io::Error },
 
@@ -50,6 +53,30 @@ pub enum Error {
 
     #[snafu(display("{source}"))]
     CheckUtf8String { source: Utf8Error },
+}
+
+impl Error {
+    #[must_use]
+    pub const fn error_code(&self) -> &'static str {
+        match self {
+            Self::ReadFile { .. } => "read_file",
+            Self::ReadStdin { .. } => "read_stdin",
+            Self::WriteStdout { .. } => "write_stdout",
+            Self::ReadConfigFile { .. } => "read_config_file",
+            Self::SerializeConfig { .. } => "serialize_config",
+            Self::SerializeJson { .. } => "serialize_json",
+            Self::InitConfig { .. } => "init_config",
+            Self::ConfigFileExists { .. } => "config_file_exists",
+            Self::ConfigValidation { .. } => "config_validation",
+            Self::Config { .. } => "config",
+            Self::InitializeTokioRuntime { .. } => "initialize_tokio_runtime",
+            Self::CallEditor { .. } => "call_editor",
+            Self::Client { .. } => "client",
+            Self::Operation { .. } => "operation",
+            Self::EncodeData { .. } => "encode_data",
+            Self::CheckUtf8String { .. } => "check_utf8_string",
+        }
+    }
 }
 
 impl From<clipcat_external_editor::Error> for Error {

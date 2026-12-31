@@ -1,5 +1,5 @@
 [workspace.package]
-version      = "0.33.0"
+version      = "0.34.0"
 authors      = ["xrelkd <46590321+xrelkd@users.noreply.github.com>"]
 repository   = "https://github.com/xrelkd/clipcat"
 readme       = "README.md"
@@ -15,9 +15,10 @@ name = "clipcat"
 [workspace]
 resolver = "2"
 members = [
+  "clipcat-clip",
+  "clipcat-gui",
   "clipcat-menu",
   "clipcat-notify",
-  "clipcat-gui",
   "clipcatctl",
   "clipcatd",
 
@@ -100,7 +101,7 @@ egui_system_font_provider = "0.38"
 http = "1"
 humansize = "2"
 image = "0.25"
-ksni = "0.3"
+ksni = "0.4"
 rfd = { version = "0.16", default-features = false, features = [
   "tokio",
   "xdg-portal",

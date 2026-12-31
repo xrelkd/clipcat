@@ -195,6 +195,12 @@
               packager = "rpm";
               arch = "x86_64";
             };
+            archlinux-x86_64 = pkgs.callPackage ./devshell/package-nfpm.nix {
+              inherit name version;
+              clipcat-distro = distro-x86_64;
+              packager = "archlinux";
+              arch = "x86_64";
+            };
             tarball-x86_64 = pkgs.callPackage ./devshell/package-tarball.nix {
               inherit name version;
               clipcat-distro = distro-x86_64;

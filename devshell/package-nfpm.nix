@@ -39,7 +39,7 @@ stdenv.mkDerivation {
     mkdir -p "$staging/usr/share/applications"
     mkdir -p "$staging/usr/share/icons/hicolor/scalable/apps"
 
-    for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui; do
+    for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-clip clipcat-gui; do
       cp ${clipcat-distro}/bin/$cmd "$staging/usr/bin/"
       cp "${clipcat-distro}/share/bash-completion/completions/$cmd.bash" "$staging/usr/share/bash-completion/completions/"
       cp "${clipcat-distro}/share/fish/vendor_completions.d/$cmd.fish" "$staging/usr/share/fish/vendor_completions.d/"

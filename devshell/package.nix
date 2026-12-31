@@ -21,6 +21,19 @@
   completions ? null,
 }:
 
+let
+  rpathLibs = lib.optionals stdenv.hostPlatform.isLinux [
+    libGL
+    libx11
+    libxcb
+    libxcursor
+    libxi
+    libxkbcommon
+    libxrandr
+    wayland
+  ];
+in
+
 rustPlatform.buildRustPackage {
   pname = name;
   inherit version;
@@ -45,17 +58,11 @@ rustPlatform.buildRustPackage {
     writableTmpDirAsHomeHook
   ];
 
-  buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
-    dbus
-    libGL
-    libx11
-    libxcb
-    libxcursor
-    libxi
-    libxkbcommon
-    libxrandr
-    wayland
-  ];
+  buildInputs =
+    rpathLibs
+    ++ lib.optionals stdenv.hostPlatform.isLinux [
+      dbus
+    ];
 
   postInstall =
     (
@@ -66,7 +73,7 @@ rustPlatform.buildRustPackage {
         ''
       else
         ''
-          for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui; do
+          for cmd in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui clipcat-clip; do
             installShellCompletion --cmd $cmd \
               --bash <($out/bin/$cmd completions bash) \
               --fish <($out/bin/$cmd completions fish) \
@@ -76,12 +83,7 @@ rustPlatform.buildRustPackage {
         ''
     )
     + lib.optionalString stdenv.hostPlatform.isLinux ''
-      if [ -f assets/desktop/clipcat-gui.desktop ]; then
-        install -Dm644 assets/desktop/clipcat-gui.desktop \
-          $out/share/applications/clipcat-gui.desktop
-        substituteInPlace $out/share/applications/clipcat-gui.desktop \
-          --replace-fail "Exec=clipcat-gui" "Exec=$out/bin/clipcat-gui"
-      fi
+      install -Dm644 assets/desktop/clipcat-gui.desktop $out/share/applications/clipcat-gui.desktop
 
       for size in 16 22 24 32 48 64 128 256 512; do
         icon="assets/icons/hicolor/''${size}x''${size}/apps/clipcat.png"
@@ -99,24 +101,13 @@ rustPlatform.buildRustPackage {
     '';
 
   postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
-    for program in clipcatd clipcat-notify; do
+    for program in clipcatd clipcat-notify clipcat-clip; do
       wrapProgram "$out/bin/$program" \
         --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ wayland ]}"
     done
 
     wrapProgram "$out/bin/clipcat-gui" \
-      --prefix LD_LIBRARY_PATH : "${
-        lib.makeLibraryPath [
-          libGL
-          libx11
-          libxcb
-          libxcursor
-          libxi
-          libxkbcommon
-          libxrandr
-          wayland
-        ]
-      }"
+      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath rpathLibs}"
   '';
 
   meta = with lib; {

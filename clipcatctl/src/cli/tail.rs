@@ -4,11 +4,13 @@ use clipcat_base::ClipEntryMetadata;
 use clipcat_client::{Client, Clips};
 use futures::StreamExt;
 use lru::LruCache;
+use serde::Serialize;
 use snafu::ResultExt;
+use time::format_description::well_known::Rfc3339;
 use tokio::io::AsyncWriteExt as _;
 
 use crate::{
-    cli::format_metadata_line,
+    cli::output::format_metadata_line,
     error::{self, Error},
 };
 
@@ -16,27 +18,31 @@ const TAIL_BACKOFF_INITIAL: Duration = Duration::from_millis(100);
 const TAIL_BACKOFF_MAX: Duration = Duration::from_secs(5);
 const TAIL_PRINTED_IDS_CAP: NonZeroUsize = NonZeroUsize::new(1024).expect("1024 is non-zero");
 
-pub async fn run(
-    client: &Client,
-    preview_length: usize,
-    show_source_prefix: bool,
-    no_id: bool,
-    lines: u64,
-    follow: bool,
-) -> Result<i32, Error> {
+#[derive(Serialize)]
+struct TailEvent<'a> {
+    event: &'a str,
+    id: String,
+    kind: String,
+    mime: String,
+    preview: &'a str,
+    timestamp: String,
+}
+
+#[derive(Clone, Copy)]
+pub struct TailOptions {
+    pub preview_length: usize,
+    pub show_source_prefix: bool,
+    pub no_id: bool,
+    pub lines: u64,
+    pub follow: bool,
+    pub format: crate::cli::output::OutputFormat,
+}
+
+pub async fn run(client: &Client, options: TailOptions) -> Result<i32, Error> {
     let mut state = TailState::new();
-    if follow {
+    if options.follow {
         loop {
-            let maybe_result = run_session(
-                client,
-                no_id,
-                lines,
-                preview_length,
-                show_source_prefix,
-                &mut state,
-                true,
-            )
-            .await;
+            let maybe_result = run_session(client, options, &mut state).await;
             match maybe_result {
                 Ok(()) => return Ok(0),
                 Err(err) => {
@@ -52,29 +58,24 @@ pub async fn run(
     }
 
     // Single-shot: fail fast if the daemon is unreachable.
-    run_session(client, no_id, lines, preview_length, show_source_prefix, &mut state, false)
-        .await
-        .map(|()| 0)
+    run_session(client, options, &mut state).await.map(|()| 0)
 }
 
 async fn run_session(
     client: &Client,
-    no_id: bool,
-    lines: u64,
-    preview_length: usize,
-    show_source_prefix: bool,
+    options: TailOptions,
     state: &mut TailState,
-    follow: bool,
 ) -> Result<(), Error> {
     // Subscribe before listing so events in the gap are buffered and deduped
     // via printed_ids. On reconnect, we skip listing entirely and only emit
     // entries from the new stream.
-    let stream = if follow { Some(client.subscribe(preview_length).await?) } else { None };
+    let stream =
+        if options.follow { Some(client.subscribe(options.preview_length).await?) } else { None };
 
     if state.is_first_session {
-        let take = usize::try_from(lines).unwrap_or(0);
+        let take = usize::try_from(options.lines).unwrap_or(0);
         if take > 0 {
-            let snapshot = client.list(preview_length).await?;
+            let snapshot = client.list(options.preview_length).await?;
 
             // `client.list` returns newest first. We take the most recent
             // `take` entries and iterate in reverse so output reads
@@ -85,7 +86,13 @@ async fn run_session(
                 if state.printed_ids.contains(&metadata.id) {
                     continue;
                 }
-                write_metadata_line(metadata, no_id, show_source_prefix).await?;
+                write_metadata_line(
+                    metadata,
+                    options.no_id,
+                    options.show_source_prefix,
+                    options.format,
+                )
+                .await?;
                 let _ = state.printed_ids.put(metadata.id, ());
             }
         }
@@ -108,7 +115,8 @@ async fn run_session(
         if state.printed_ids.contains(&metadata.id) {
             continue;
         }
-        write_metadata_line(&metadata, no_id, show_source_prefix).await?;
+        write_metadata_line(&metadata, options.no_id, options.show_source_prefix, options.format)
+            .await?;
         let _ = state.printed_ids.put(metadata.id, ());
         state.reset_backoff();
     }
@@ -120,8 +128,26 @@ async fn write_metadata_line(
     metadata: &ClipEntryMetadata,
     no_id: bool,
     show_source_prefix: bool,
+    format: crate::cli::output::OutputFormat,
 ) -> Result<(), Error> {
-    let line = format_metadata_line(metadata, no_id, show_source_prefix);
+    let line = if matches!(format, crate::cli::output::OutputFormat::Json) {
+        let event = TailEvent {
+            event: "clip_added",
+            id: format!("{:016x}", metadata.id),
+            kind: metadata.kind.as_str().to_ascii_lowercase(),
+            mime: metadata.mime.to_string(),
+            preview: &metadata.preview,
+            timestamp: metadata
+                .timestamp
+                .format(&Rfc3339)
+                .unwrap_or_else(|_| metadata.timestamp.to_string()),
+        };
+        let mut s = serde_json::to_string(&event).context(error::SerializeJsonSnafu)?;
+        s.push('\n');
+        s
+    } else {
+        format_metadata_line(metadata, no_id, show_source_prefix)
+    };
     tokio::io::stdout().write_all(line.as_bytes()).await.context(error::WriteStdoutSnafu)?;
     Ok(())
 }

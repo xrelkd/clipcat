@@ -11,17 +11,29 @@ mod shadow {
 use self::cli::Cli;
 
 fn main() {
-    match Cli::default().run() {
+    let cli = Cli::default();
+    let json = cli.json_output();
+    match cli.run() {
         Ok(exit_code) => {
             std::process::exit(exit_code);
         }
         Err(err) => {
-            let error_msg = clipcat_cli::error_helpers::format_error_with_help(
-                &err,
-                "clipcatctl",
-                "clipcatctl.toml",
-            );
-            eprintln!("Error: {error_msg}");
+            if json {
+                let payload = serde_json::json!({
+                    "error": {
+                        "code": err.error_code(),
+                        "message": err.to_string(),
+                    }
+                });
+                eprintln!("{payload}");
+            } else {
+                let error_msg = clipcat_cli::error_helpers::format_error_with_help(
+                    &err,
+                    "clipcatctl",
+                    "clipcatctl.toml",
+                );
+                eprintln!("Error: {error_msg}");
+            }
             std::process::exit(1);
         }
     }

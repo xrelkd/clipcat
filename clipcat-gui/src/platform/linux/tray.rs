@@ -41,7 +41,7 @@ impl ksni::Tray for ClipcatTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_activation_token: Option<String>) {
         drop(self.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::Clips }));
     }
 
@@ -61,7 +61,7 @@ impl ksni::Tray for ClipcatTray {
                 let id = clip.id;
                 items.push(MenuItem::Standard(StandardItem {
                     label,
-                    activate: Box::new(move |tray: &mut Self| {
+                    activate: Box::new(move |tray: &mut Self, _xdg_activation_token| {
                         drop(tray.event_tx.send(Event::PromoteClip { id }));
                     }),
                     ..StandardItem::default()
@@ -74,7 +74,7 @@ impl ksni::Tray for ClipcatTray {
             label: String::from("Open Clip Manager"),
             icon_name: String::from("clipcat"),
             icon_data: EMBEDDED_TRAY_ICON_PNG.to_vec(),
-            activate: Box::new(|tray: &mut Self| {
+            activate: Box::new(|tray: &mut Self, _xdg_activation_token| {
                 drop(
                     tray.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::Clips }),
                 );
@@ -84,7 +84,7 @@ impl ksni::Tray for ClipcatTray {
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("System Status..."),
             icon_name: String::from("dialog-information"),
-            activate: Box::new(|tray: &mut Self| {
+            activate: Box::new(|tray: &mut Self, _xdg_activation_token| {
                 drop(
                     tray.event_tx
                         .send(Event::OpenManager { page: crate::cli::ManagerPage::Status }),
@@ -95,7 +95,7 @@ impl ksni::Tray for ClipcatTray {
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("About..."),
             icon_name: String::from("help-about"),
-            activate: Box::new(|tray: &mut Self| {
+            activate: Box::new(|tray: &mut Self, _xdg_activation_token| {
                 drop(
                     tray.event_tx.send(Event::OpenManager { page: crate::cli::ManagerPage::About }),
                 );
@@ -106,7 +106,7 @@ impl ksni::Tray for ClipcatTray {
         items.push(MenuItem::Standard(StandardItem {
             label: String::from("Quit"),
             icon_name: String::from("application-exit"),
-            activate: Box::new(|tray: &mut Self| {
+            activate: Box::new(|tray: &mut Self, _xdg_activation_token| {
                 drop(tray.event_tx.send(Event::Quit));
             }),
             ..StandardItem::default()

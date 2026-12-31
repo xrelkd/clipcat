@@ -42,16 +42,27 @@ pub fn load(kind: ClipboardKind, mime: Option<mime::Mime>) -> Result<ClipboardCo
 /// Returns an [`Error`] when the requested clipboard kind is unsupported or
 /// when writing to the Wayland clipboard fails.
 pub fn store(kind: ClipboardKind, content: ClipboardContent) -> Result<(), Error> {
-    let clipboard = match kind {
-        ClipboardKind::Clipboard => copy::ClipboardType::Regular,
-        ClipboardKind::Primary => copy::ClipboardType::Primary,
-        ClipboardKind::Secondary => {
-            return Err(Error::ClipboardKindNotSupported { kind });
-        }
-    };
+    do_store(kind, content, false)
+}
 
-    let mut opts = CopyOptions::new();
-    let _ = opts.clipboard(clipboard).serve_requests(ServeRequests::Unlimited).foreground(false);
+/// Stores clipboard content in the Wayland backend, invokes `on_ready` before
+/// entering the blocking serve loop, then blocks until selection ownership is
+/// lost or serving ends.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when the requested clipboard kind is unsupported or
+/// when writing to the Wayland clipboard fails.
+pub fn store_blocking_with_ready<F>(
+    kind: ClipboardKind,
+    content: ClipboardContent,
+    on_ready: F,
+) -> Result<(), Error>
+where
+    F: FnOnce(),
+{
+    let (opts, _clipboard) = build_copy_options(kind, true)?;
+    on_ready();
 
     let result = match content {
         ClipboardContent::Plaintext(text) => {
@@ -97,6 +108,39 @@ pub fn list_mime_types(kind: ClipboardKind) -> Result<Vec<String>, Error> {
         }
         Err(source) => Err(Error::Read { source }),
     }
+}
+
+fn build_copy_options(
+    kind: ClipboardKind,
+    foreground: bool,
+) -> Result<(CopyOptions, copy::ClipboardType), Error> {
+    let clipboard = match kind {
+        ClipboardKind::Clipboard => copy::ClipboardType::Regular,
+        ClipboardKind::Primary => copy::ClipboardType::Primary,
+        ClipboardKind::Secondary => {
+            return Err(Error::ClipboardKindNotSupported { kind });
+        }
+    };
+
+    let mut opts = CopyOptions::new();
+    let _ =
+        opts.clipboard(clipboard).serve_requests(ServeRequests::Unlimited).foreground(foreground);
+    Ok((opts, clipboard))
+}
+
+fn do_store(kind: ClipboardKind, content: ClipboardContent, foreground: bool) -> Result<(), Error> {
+    let (opts, _clipboard) = build_copy_options(kind, foreground)?;
+
+    let result = match content {
+        ClipboardContent::Plaintext(text) => {
+            opts.copy(Source::Bytes(text.into_bytes().into()), MimeType::Text)
+        }
+        ClipboardContent::Image { bytes, mime, .. } => opts.copy_multi(vec![MimeSource {
+            source: Source::Bytes(bytes.to_vec().into_boxed_slice()),
+            mime_type: MimeType::Specific(mime.essence_str().to_owned()),
+        }]),
+    };
+    result.map_err(|source| Error::Write { source })
 }
 
 fn format_error_chain(err: &dyn std::error::Error) -> String {

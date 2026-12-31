@@ -26,7 +26,7 @@ stdenv.mkDerivation {
 
     mkdir -p $out/bin $out/share
 
-    for bin in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-gui; do
+    for bin in clipcatd clipcatctl clipcat-menu clipcat-notify clipcat-clip clipcat-gui; do
       src="${clipcat}/bin/$bin"
       if [ -f "${clipcat}/bin/.$bin-wrapped" ]; then
         src="${clipcat}/bin/.$bin-wrapped"
@@ -41,12 +41,6 @@ stdenv.mkDerivation {
     done
 
     cp -r ${clipcat}/share/. $out/share/
-
-    desktop_file="$out/share/applications/clipcat-gui.desktop"
-    if [ -f "$desktop_file" ]; then
-      substituteInPlace "$desktop_file" \
-        --replace-fail "Exec=${clipcat}/bin/clipcat-gui" "Exec=clipcat-gui"
-    fi
 
     runHook postInstall
   '';
